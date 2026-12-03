@@ -1,0 +1,20 @@
+{
+	"compilerOptions": {
+		"target": "ES2022",
+		// The code the package ships is checked against the ES2022 library: it runs
+		// on Node ^20.19 and, through `ri()`, in the browser. The scripts and the
+		// tests run on the Node that develops them, and take ES2023
+		// (scripts/tsconfig.json, __tests__/tsconfig.json).
+		"lib": ["ES2022", "DOM", "DOM.Iterable"],
+		"module": "NodeNext",
+		"moduleResolution": "NodeNext",
+		"types": ["node"],
+		"strict": true,
+		"verbatimModuleSyntax": true,
+		"isolatedModules": true,
+		"forceConsistentCasingInFileNames": true,
+		"skipLibCheck": true,
+		"noEmit": true
+	},
+	"include": ["src"]
+}

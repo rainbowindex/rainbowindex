@@ -1,0 +1,12 @@
+node_modules/
+dist/
+coverage/
+*.log
+*.tsbuildinfo
+.DS_Store
+.ri-cache*/
+.vitest-attachments/
+.svelte-kit/
+.astro/
+.next/
+bench/fixtures/

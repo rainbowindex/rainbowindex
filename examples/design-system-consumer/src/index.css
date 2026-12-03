@@ -1,0 +1,19 @@
+@import "rainbowindex";
+/* The design system's tokens, by package specifier. The analyzer resolves it
+   through the package's `exports` map and reads its directives — @color,
+   @rounded and @utility all apply as if they were written here. */
+@import "@rainbowindex-example/design-system/rainbow.css";
+
+/* A consumer's own tokens sit beside the package's: its colour, and the size
+   and weight of its heading (`text-2xl font-bold`). */
+@color {
+	brand: 0.18 330;
+}
+
+@text {
+	\32 xl: 1.5rem, calc(2 / 1.5);
+}
+
+@weight {
+	bold: 700;
+}

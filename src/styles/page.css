@@ -1,0 +1,64 @@
+/*
+ * What every shipped theme applies to the page of its own accord, beside its
+ * values: the controls' touch height, and still playback under either
+ * reduced-motion preference.
+ *
+ * Not a theme, and no entry point of the package: each theme
+ * (`rainbowindex/themes/<name>.css`) imports it after `controls.css`,
+ * `@import "../page.css";`. The shared controls read both rules —
+ * `action-control` the touch height, `press-give` and `loader-mark` the
+ * reduced-motion reset — so they are written once for every theme: a theme
+ * that carried its own copy and lost it would leave its controls moving for a
+ * person who asked them not to. They are not in `controls.css`, which holds no
+ * rule of its own and emits only what a stylesheet applies.
+ */
+
+/* The touch size, under a coarse pointer. Popup triggers and actions inherit
+   it; components with explicit size variants refine it in their own skins. */
+@media (pointer: coarse) {
+	:root {
+		--control-height: 40px;
+	}
+}
+
+/* System and application preferences both select the design's instant
+   reduced playback. JS-driven components read the same media preference;
+   these rules also stop CSS paint transitions and native smooth scrolling,
+   and take the give out of a press (`press-give`). A skin needs no
+   reduced-motion rule of its own unless it draws a different still state.
+
+   The two rule sets below are one reset under two conditions, written out
+   for each: a nested rule would put the reset under a selector rather than
+   under the query or the attribute, where a reader of the compiled sheet
+   looks for it. A change to one is a change to the other. */
+/* biome-ignore-start lint/complexity/noImportantStyles: the reduced-motion reset must win over every animation and transition a utility or skin sets */
+@media (prefers-reduced-motion: reduce) {
+	:root {
+		--press-scale: 1;
+	}
+
+	:root *,
+	:root *::before,
+	:root *::after {
+		animation-duration: 0s !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0s !important;
+		scroll-behavior: auto !important;
+	}
+}
+
+/* Put data-reduced-motion="true" on the document element for an application
+   preference that requests still controls independently of system settings. */
+:root[data-reduced-motion="true"] {
+	--press-scale: 1;
+}
+
+:root[data-reduced-motion="true"] *,
+:root[data-reduced-motion="true"] *::before,
+:root[data-reduced-motion="true"] *::after {
+	animation-duration: 0s !important;
+	animation-iteration-count: 1 !important;
+	transition-duration: 0s !important;
+	scroll-behavior: auto !important;
+}
+/* biome-ignore-end lint/complexity/noImportantStyles: the reduced-motion reset, above */

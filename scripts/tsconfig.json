@@ -1,0 +1,14 @@
+{
+	// The build-time scripts, which Node runs as they are: the generators, the
+	// public-API snapshot, the benchmark harness and `examples/verify.mjs`.
+	// Plain `.mjs`, checked through their JSDoc, so a script's types are written
+	// where its code is. The modules outside `scripts/` are here because they
+	// import `lib/` by path and have no type boundary of their own.
+	"extends": "../tsconfig.json",
+	"compilerOptions": {
+		"lib": ["ES2023", "DOM", "DOM.Iterable"],
+		"allowJs": true,
+		"checkJs": true
+	},
+	"include": ["*.mjs", "lib/*.mjs", "../bench/src/**/*.mjs", "../examples/verify.mjs"]
+}

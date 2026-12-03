@@ -1,0 +1,29 @@
+name: Set up the workspace
+description: >
+  pnpm, Node.js with the pnpm store cached, and a frozen-lockfile install — the
+  three steps every job that builds or tests starts with. The install runs the
+  root `prepare` script, which builds the engine: that is every job's engine
+  build. (`pnpm check` makes one more, in `test:artifacts`, which has to build
+  for a local run.) The checkout stays in each job, so its
+  `persist-credentials` is visible where the token is.
+
+inputs:
+  node-version:
+    description: The Node.js version to install.
+    default: "24"
+
+runs:
+  using: composite
+  steps:
+    - name: Set up pnpm
+      uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+
+    - name: Set up Node.js
+      uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: pnpm
+
+    - name: Install dependencies
+      shell: bash
+      run: pnpm install --frozen-lockfile

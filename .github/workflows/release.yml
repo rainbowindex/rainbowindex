@@ -1,0 +1,170 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+# Read-only by default, so a job has to ask for a write token in writing. Only
+# `release` asks, and only for `contents`, to create the GitHub release. `gate`
+# and `pack` run every devDependency's code and `publish` holds a registry
+# credential; none of them has any use for a token that can push to main.
+permissions:
+  contents: read
+
+# Serialize runs so two near-simultaneous pushes can't race to create the same release.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # What this push has to release, asked before anything is installed or built.
+  # `scripts/release.mjs` reads the version, asks GitHub and npm whether they
+  # have it, and reads the release notes when the GitHub release is pending,
+  # failing here when CHANGELOG.md has none. Every job below reads its answer
+  # rather than asking again, and a push that releases nothing stops here. The
+  # one job before the gate, so it holds no write token, and it runs nothing but
+  # Node and the repository's own script: nothing is installed.
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
+      tag: ${{ steps.plan.outputs.tag }}
+      release: ${{ steps.plan.outputs.release }}
+      npm: ${{ steps.plan.outputs.npm }}
+      pending: ${{ steps.plan.outputs.pending }}
+      notes: ${{ steps.plan.outputs.notes }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          # setup-node v5 turns on caching for the package manager
+          # package.json's `packageManager` names, and asks pnpm where its
+          # store is. This job installs nothing, so there is no pnpm to ask.
+          package-manager-cache: false
+
+      - name: Ask what is pending
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release.mjs
+
+  # CI's own workflow, called whole: the gate a release passes is the gate every
+  # push and PR passes, by construction rather than by a second list kept in
+  # step with the first. Nothing below runs unless all of it passed.
+  gate:
+    needs: plan
+    if: needs.plan.outputs.pending == 'true'
+    uses: ./.github/workflows/ci.yml
+
+  # Builds the engine from the commit the gate passed — the same tree and
+  # lockfile, built again on this runner — and packs it. Besides `gate`, the
+  # only job here that installs a dependency or runs a build: `release` needs
+  # it, and `publish` ships the tarball packed here as it is, so what was packed
+  # is what is published.
+  pack:
+    runs-on: ubuntu-latest
+    needs: gate
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # Every devDependency's code runs in this job. Checkout stores the job
+          # token in .git/config by default, and nothing here uses git.
+          persist-credentials: false
+
+      - name: Set up the workspace
+        # Builds the engine too: the root `prepare` script runs during install.
+        uses: ./.github/actions/setup
+
+      # `--ignore-scripts` keeps `prepare`/`prepack` from building again;
+      # `dist/` is already there, from the install.
+      - name: Pack the tarball
+        env:
+          DEST: ${{ runner.temp }}/tarball
+        run: |
+          mkdir -p "$DEST"
+          npm pack --ignore-scripts --pack-destination "$DEST"
+          mv "$DEST"/*.tgz "$DEST/rainbowindex.tgz"
+
+      - name: Upload the tarball
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: tarball
+          path: ${{ runner.temp }}/tarball/rainbowindex.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    runs-on: ubuntu-latest
+    needs: [plan, pack]
+    if: needs.plan.outputs.release == 'true'
+    permissions:
+      # Required to create the GitHub release and its tag. The only job here
+      # that can write to the repository: it checks nothing out, installs
+      # nothing and runs no build. The notes are the plan's, read from
+      # CHANGELOG.md there.
+      contents: write
+    steps:
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+          NOTES: ${{ needs.plan.outputs.notes }}
+        run: |
+          printf '%s\n' "$NOTES" > "$RUNNER_TEMP/release-notes.md"
+          gh release create "v$VERSION" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "v$VERSION" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" \
+            --prerelease="$PRERELEASE"
+
+  # Checks nothing out, installs nothing and runs no build. It downloads the
+  # tarball `pack` built from the commit the gate passed and hands it to
+  # `npm publish --ignore-scripts`, so no third-party code ever runs in a job
+  # holding `id-token: write`.
+  publish:
+    runs-on: ubuntu-latest
+    needs: [plan, pack, release]
+    # `release` is skipped when the GitHub release already exists, and a skipped
+    # need skips this job too unless the condition says otherwise.
+    if: ${{ !cancelled() && !failure() && needs.plan.outputs.npm == 'true' }}
+    permissions:
+      contents: read
+      # Required for npm trusted publishing (OIDC), which also generates
+      # provenance attestation by default.
+      id-token: write
+    steps:
+      - name: Set up Node.js
+        # Publishing with the npm CLI (>= 11.5.1, bundled with Node 24). pnpm
+        # can do OIDC too, but npm's implementation is the reference one and
+        # this path is proven for this package; revisit only if pnpm gains
+        # something npm lacks. No `cache: pnpm` and no pnpm/action-setup: there
+        # is nothing to install here. No `registry-url` either: the .npmrc it
+        # writes reads an auth token from the environment, which conflicts with
+        # trusted publishing.
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+
+      - name: Download the tarball
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          name: tarball
+          path: ${{ runner.temp }}/tarball
+
+      # The dist-tag is the plan's (`next` for a prerelease). `--ignore-scripts`
+      # is what keeps the tarball's own lifecycle scripts from running beside
+      # the credential: the checks they would run have already run, in `gate`.
+      - name: Publish to npm
+        env:
+          DIST_TAG: ${{ needs.plan.outputs.tag }}
+        run: npm publish "$RUNNER_TEMP/tarball/rainbowindex.tgz" --ignore-scripts --tag "$DIST_TAG"

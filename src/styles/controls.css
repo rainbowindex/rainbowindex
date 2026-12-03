@@ -1,0 +1,976 @@
+/*
+ * The controls every shipped theme shares: the states a control answers, and
+ * the `@utility` controls a skin applies.
+ *
+ * Not a theme, and no entry point of the package: each theme
+ * (`rainbowindex/themes/<name>.css`) imports it as its first line,
+ * `@import "../controls.css";`, and states the roles it is written over. Every
+ * rule here reads a role's variable or applies a role's class and holds no
+ * value of its own, so one copy serves every theme, and a theme that draws a
+ * control its own way redeclares that one `@utility` after the import.
+ *
+ * It holds no rule of its own: the page-wide rules its controls read — the
+ * touch height and reduced motion — are `page.css`, which every theme imports
+ * after this file. The sections are its seams: the states, the primitives each
+ * control is built from, then the composed controls — fields, triggers,
+ * popups, choices, check boxes, buttons and data.
+ */
+
+/* What the controls of a design system share, as utilities: the edge that
+   marks focus, a field in each of its states, and a control that refuses a
+   press. They are roles like the theme's tokens and are built from them, so
+   a second theme can draw any of them its own way and no class in a skin
+   changes. The names are compounds on purpose: an app may already put a class
+   such as `disabled` on its own markup, and a utility of that name would
+   restyle it. One `@utility` each, because Biome cannot format a group.
+
+   Each writes its declarations over the variables the theme's roles set, and
+   applies a class only where no variable holds what it needs: the rings the
+   compiler composes with any other shadow, and another utility here. An
+   applied class costs the app nothing on its own — it is expanded into the
+   utility, not emitted beside it — so an app that imports a theme and uses
+   none of it pays for the tokens alone. */
+
+/* The states a control answers, each named once as a variant over the
+   attributes the headless parts write. A utility below paints a state under
+   its name (`@a hover:pressable:bg-…`), and so can a skin or an app.
+
+   `refused` is a control that refuses a press: natively, by `:disabled`, or
+   by `data-disabled` or `aria-disabled="true"` on one that keeps its focus.
+   `pressable` is one that takes a press, so `hover:pressable:` is the pointer
+   over it and `active:pressable:` the press. A field adds the engine's own
+   `aria-invalid:` and `disabled:` to two of its own: `field-held`, under the
+   pointer while it takes input, or holding its list open, and
+   `field-focused`, keyboard focus while no list is open, since the list's
+   marked row shows where the keys are. A box that holds its field
+   (`field-host`) reads them from the `input` or `textarea` inside it:
+   `host-field` is that field, and `host-held`, `host-focused`,
+   `host-invalid` and `host-refused` the box while its field says so.
+   `chosen` is the one of a set that is chosen: a pressed toggle, the checked
+   mode of a field.
+
+   The classes one `@a` applies under one state are one rule, in the order
+   the cascade gives them, and every rule an `@a` emits comes before the
+   rules a body nests itself, wherever they stand. So each state below is an
+   `@a` of its own, in the order the states win, and only a state no name
+   above covers stays a nested rule, after them. */
+@custom refused (&:is(:disabled, [data-disabled], [aria-disabled="true"]));
+@custom pressable (&:not(:disabled, [data-disabled], [aria-disabled="true"]));
+@custom field-held (&:is(:hover:where(:read-write, button:enabled), [data-state="open"]));
+@custom field-focused (&:focus-visible:where(:not([data-state="open"])));
+@custom host-field (& :is(input, textarea));
+@custom host-held (&:hover:where(:has(:read-write)));
+@custom host-focused (&:is(:has(:is(input, textarea):focus-visible), [data-state="open"]));
+@custom host-invalid (&:has(:is(input, textarea)[aria-invalid="true"]));
+@custom host-refused (&:is([data-disabled], :has(:is(input, textarea):disabled)));
+@custom chosen (&:is([data-status="pressed"], [data-status="checked"]));
+
+/* Keyboard focus is a 2px accent outline on the control's own edge. An
+   outline takes no room and composes with every shadow, so focus never moves
+   the box or replaces its elevation. Forced colours keep the system
+   Highlight. */
+@utility focus-ring {
+	outline: 2px solid var(--color-accent-border-focus);
+	outline-offset: 0;
+
+	@media (forced-colors: active) {
+		outline-color: Highlight;
+	}
+}
+
+/* A native element's own paint, reset: the border, fill, padding, font and
+   focus edge a browser draws on a button, a field or a list, gone, and the
+   box measured from its border. A skin applies it to its parts inside its own
+   `@layer base`, where an applied utility's declarations land, so every class
+   an app puts on a part still wins over it:
+
+     @layer base { [data-ui="kbd"] { @a native-reset; } }
+
+   It is not part of `control-base`, which a skin applies among its own
+   rules, above the base layer: a reset there would undo an app's classes. */
+@utility native-reset {
+	all: unset;
+	box-sizing: border-box;
+	border-width: 0;
+	border-style: solid;
+}
+
+/* The box geometry of a control, which composes with every size. A part that
+   no native paint resets, such as a span, takes it alone. */
+@utility control-base {
+	box-sizing: border-box;
+}
+
+/* Nested fields let the composite host own every edge and focus state. */
+@utility bare-field {
+	@a control-base;
+	min-width: 0;
+	width: 100%;
+	background-color: transparent;
+	color: inherit;
+	caret-color: inherit;
+	box-shadow: none;
+	outline: none;
+}
+
+/* A field at rest: a raised white control, lifted by the default shadow, with
+   a 0.5px inset edge that is clear until something colours it. Under the
+   pointer it takes `field-hover`; focused, `field-focus` rings it in the
+   accent, inside and out. */
+@utility field-box {
+	@a control-base paint-transition shadow-default inset-ring-[0.5px] inset-ring-transparent;
+	width: 100%;
+	min-width: 0;
+	background-color: var(--color-component-on-container-strong);
+	color: var(--color-primary-foreground);
+	caret-color: var(--color-secondary-foreground);
+	font-family: var(--font-sans);
+	font-weight: var(--weight-normal);
+	outline: none;
+
+	@media (forced-colors: active) {
+		forced-color-adjust: none;
+		/* biome-ignore-start lint/complexity/noImportantStyles: host hover and validation rules must keep the system palette */
+		background-color: Canvas !important;
+		color: CanvasText !important;
+		/* biome-ignore-end lint/complexity/noImportantStyles: the system palette, above */
+		@a inset-ring inset-ring-[CanvasText];
+	}
+}
+
+@utility field-hover {
+	background-color: var(--color-component-on-container-strong-hover);
+}
+
+@utility field-focus {
+	@a ring-1 ring-accent-border-focus inset-ring-accent-border-focus;
+	background-color: var(--color-component-on-container-subtle-hover);
+
+	@media (forced-colors: active) {
+		background-color: Canvas;
+		@a ring-[Highlight] inset-ring-[Highlight];
+	}
+}
+
+/* Validation tints the field and edges it in critical, and drops the lift;
+   what the field says quietly (`field-quiet-ink`) takes the critical
+   placeholder. A component applies `field-invalid-focus` after this state, so
+   a focused invalid field keeps its critical colour and gains the outer
+   ring. */
+@utility field-invalid {
+	@a shadow-none inset-ring-[0.5px] inset-ring-critical-border-subtle;
+	background-color: var(--color-critical-subtle);
+	color: var(--color-on-critical-subtle-foreground);
+	caret-color: var(--color-on-critical-subtle-foreground);
+	--field-quiet-ink: var(--color-critical-placeholder-foreground);
+
+	@media (forced-colors: active) {
+		forced-color-adjust: none;
+		@a inset-ring-2 inset-ring-[Highlight];
+	}
+}
+
+@utility field-invalid-hover {
+	background-color: var(--color-critical-subtle-hover);
+}
+
+@utility field-invalid-focus {
+	@a ring-1 ring-critical-border-subtle inset-ring-critical-border-default;
+	background-color: var(--color-critical-subtle-hover);
+}
+
+/* A field that refuses input: its own fill and ink, and the disabled ink for
+   what it says quietly too, no lift, no pointer. */
+@utility field-disabled {
+	@a shadow-none inset-ring-transparent;
+	background-color: var(--color-field-disabled);
+	color: var(--color-disabled-foreground);
+	caret-color: var(--color-disabled-foreground);
+	cursor: not-allowed;
+	user-select: none;
+	--field-quiet-ink: var(--color-disabled-foreground);
+}
+
+/* A control that refuses a press. The component refuses it; this greys its
+   ink and lets the cursor say so. A skin sets the disabled fill itself,
+   because a control with no fill of its own keeps none. Forced colours give
+   every word the one colour of text, so the ink there is the palette's own
+   grey for a refusal. */
+@utility control-disabled {
+	color: var(--color-disabled-foreground);
+	cursor: not-allowed;
+
+	@media (forced-colors: active) {
+		color: GrayText;
+	}
+}
+
+/* The edge of a part that only a fill or a lift sets apart from what is around
+   it, such as a chip or a card. Forced colours drop both, so the part keeps a
+   1px edge in the colour of text, inside its box, where it moves nothing.
+   Apply it to the part. */
+@utility forced-edge {
+	@media (forced-colors: active) {
+		outline: 1px solid CanvasText;
+		outline-offset: -1px;
+	}
+}
+
+/* The same edge on a button, in the colour of a button's text. A look that
+   draws a box applies it, a fill or a lift: `primary-control`,
+   `tertiary-control` and `trigger-control`. `transparent-control` draws no
+   box, so it keeps none. */
+@utility forced-button-edge {
+	@media (forced-colors: active) {
+		outline: 1px solid ButtonText;
+		outline-offset: -1px;
+	}
+}
+
+/* A line or a bar drawn as a fill, such as a divider, the bar of a meter or
+   the line of a handle. Forced colours paint a fill as the page, which would
+   erase it, so it keeps its fill in the colour of text. Apply it to the
+   part. */
+@utility forced-fill {
+	@media (forced-colors: active) {
+		forced-color-adjust: none;
+		background-color: CanvasText;
+	}
+}
+
+/* The default action surface used by disclosure and popup triggers: the
+   design's secondary button. Native behaviour belongs to the part; only the
+   shared resting paint lives here. */
+@utility action-control {
+	@a button-shape rounded-lg shadow-default text-primary-foreground cursor-pointer;
+	height: var(--control-height, 32px);
+	padding-inline: 12px;
+	background-color: var(--color-component-on-container-strong);
+	transition:
+		color var(--duration-fast) var(--ease-standard),
+		background-color var(--duration-fast) var(--ease-standard);
+}
+
+/* The utilities below carry their states as well as their paint: each binds
+   the state utilities above to the states named above, or to the attributes
+   the headless parts write where no name fits, in nested rules under the
+   selector that applies it. So a skin applies one utility to a part and
+   writes only what is its own, and when a field or a trigger answers the
+   pointer, focus and validation is decided here, once. */
+
+/* A field drawn as its own box: an `input`, a `textarea`, or the button of a
+   `select`. `field-box`, with each state applied when the control says so:
+   the hover of a field that takes input, or of a button that takes a press,
+   which an open list holds (`field-held`); the accent ring of keyboard
+   focus, which an open list drops (`field-focused`); the critical tint of
+   `aria-invalid="true"`; the grey of `:disabled`. A hover sits under
+   `:where()`, so it never outweighs focus. The placeholder takes the field's
+   quiet ink (`field-quiet-ink`), which each state sets.
+
+   `field-host` below is the same ladder, read from the field inside a box:
+   a state added to one is added to the other, in the same place, because the
+   order of the `@a` lines is the order the states win in. */
+@utility field-control {
+	@a field-box;
+	--field-quiet-ink: var(--color-tertiary-foreground);
+	@a placeholder:[color:var(--field-quiet-ink)];
+	@a field-held:field-hover;
+	@a field-focused:field-focus;
+	@a aria-invalid:field-invalid;
+	@a aria-invalid:field-held:field-invalid-hover;
+	@a aria-invalid:field-focused:field-invalid-focus;
+	@a disabled:field-disabled;
+}
+
+/* A box that holds its field beside marks or buttons of its own, such as an
+   affix, a toggle or the button of a list: the same states, read from the
+   `input` or `textarea` inside it (`host-field`). Only the field rings the
+   box, so a button in it keeps its own focus edge, and a box that refuses
+   input as a whole says so with `data-disabled`. Each line is the
+   `field-control` line above it, under the host's name for the state. */
+@utility field-host {
+	@a field-box;
+	--field-quiet-ink: var(--color-tertiary-foreground);
+	@a host-field:placeholder:[color:var(--field-quiet-ink)];
+	@a host-held:field-hover;
+	@a host-focused:field-focus;
+	@a host-invalid:field-invalid;
+	@a host-invalid:host-held:field-invalid-hover;
+	@a host-invalid:host-focused:field-invalid-focus;
+	@a host-refused:field-disabled;
+}
+
+/* The ink of what a field says quietly beside its value: a unit, a sign, the
+   value a select shows before one is chosen. It follows the field's state,
+   tertiary at rest, then the critical placeholder, then the disabled ink, inside
+   a `field-control` or a `field-host`. */
+@utility field-quiet-ink {
+	color: var(--field-quiet-ink, var(--color-tertiary-foreground));
+}
+
+/* What a field holds beside its value in its own box: a unit, a sign or a
+   currency, in the quiet ink, as wide as it is written, and out of the
+   pointer's way, so a press on it reaches the field. */
+@utility field-affix {
+	@a field-quiet-ink flex-none whitespace-pre pointer-events-none;
+}
+
+/* A control inside a field's box, such as the button that shows a password or
+   opens a list: the box's height less 4px above and below, and the box's
+   corner less the same 4px, both read from `field-size`, so a small field
+   holds a smaller control on a tighter corner. A mark inside it reads
+   `--field-inset-mark`, 16px and 12px in a small field. */
+@utility field-inset-control {
+	inline-size: calc(var(--field-height) - 8px);
+	block-size: calc(var(--field-height) - 8px);
+	border-radius: var(--field-inset-corner);
+}
+
+/* The design's four field heights, read from `data-size` on the field, or on
+   the field a box holds, the `input` or `textarea` inside it at any depth, as
+   `field-host` reads its states: `sm` 24px, `md` 28px, `lg` 32px with no
+   attribute, and `xl` 40px, each with its inset, corner and type. A finger
+   gets 40px at the default size, and type large enough that a phone does not
+   zoom into the field. The size lives in variables, so a box pads itself or
+   the field inside it, and a button inside it is 8px less than
+   `--field-height` (`field-inset-control`). The field a box holds counts under `:where()`, so a size
+   weighs one attribute either way. */
+@utility field-size {
+	--field-height: 32px;
+	--field-inline-start: 10px;
+	--field-inline-end: 8px;
+	--field-inset-corner: var(--rounded-sm);
+	--field-inset-mark: 16px;
+	@a rounded-lg text-body-sm;
+	height: var(--field-height);
+	padding-inline: var(--field-inline-start) var(--field-inline-end);
+
+	&:is([data-size="sm"], :has(:where(input, textarea)[data-size="sm"])) {
+		--field-height: 24px;
+		--field-inline-start: 6px;
+		--field-inline-end: 4px;
+		--field-inset-corner: var(--rounded-xs);
+		--field-inset-mark: 12px;
+		@a rounded-md text-caption-lg;
+	}
+
+	&:is([data-size="md"], :has(:where(input, textarea)[data-size="md"])) {
+		--field-height: 28px;
+		--field-inline-start: 8px;
+		--field-inline-end: 6px;
+	}
+
+	&:is([data-size="xl"], :has(:where(input, textarea)[data-size="xl"])) {
+		--field-height: 40px;
+		--field-inline-start: 12px;
+		--field-inline-end: 10px;
+	}
+
+	@media (pointer: coarse) {
+		@a text-body-lg;
+
+		&:not(
+				[data-size="sm"],
+				[data-size="md"],
+				[data-size="xl"],
+				:has(:where(input, textarea):is([data-size="sm"], [data-size="md"], [data-size="xl"]))
+			) {
+			--field-height: 40px;
+		}
+	}
+}
+
+/* A field with no box at rest, for a toolbar, a table cell or a sentence that
+   is already the surface: the `ghost` look. Focus draws a 1px ring in the
+   accent, or in critical while the field is invalid, which also says so in its
+   ink; an open list draws none, as on `field-control` (`field-focused`). Apply
+   it after `field-control`. */
+@utility field-ghost {
+	@a shadow-none inset-ring-transparent bg-transparent;
+	@a hover:(bg-transparent inset-ring-transparent);
+	@a field-focused:(bg-transparent inset-ring-transparent ring-1 ring-accent-border-focus);
+	@a aria-invalid:text-on-critical-subtle-foreground;
+	@a aria-invalid:field-focused:ring-critical-border-subtle;
+	@a disabled:bg-transparent;
+}
+
+/* `field-ghost` that fills under the pointer and while it holds focus: the
+   `inline` look. The fill is one rule for both, which no state above names,
+   so it is a nested rule. */
+@utility field-inline {
+	@a field-ghost;
+
+	&:hover:where(:read-write, button:enabled),
+	&:is(:focus-visible, [data-state="open"]) {
+		@a bg-transparent-hover;
+	}
+}
+
+/* The design's secondary button as the trigger of a panel or a disclosure:
+   `action-control` with its states. The hover fill, which the press keeps and
+   an open panel holds, so the control it came from stays marked; the grey of
+   a trigger that refuses a press (`refused`); the focus edge, after the
+   refusal, so a refused trigger that keeps its focus still shows it; and, in
+   forced colours, which drop the fill and the lift, the button's edge
+   (`forced-button-edge`), in the palette's grey while it refuses. */
+@utility trigger-control {
+	@a action-control forced-button-edge;
+	@a hover:pressable:bg-component-on-container-strong-hover;
+	@a active:pressable:bg-component-on-container-strong-hover;
+	@a data-[state=open]:bg-component-on-container-strong-hover;
+	@a refused:(control-disabled shadow-none bg-disabled);
+	@a refused:forced-colors:[outline-color:GrayText];
+	@a focus-visible:focus-ring;
+}
+
+/* Keyboard focus on a part whose edge is the edge of something else, such as
+   a panel, a row or a handle: the accent ring 2px inside the edge, where
+   nothing around the part can cut it. `focus-ring-inset` carries its own
+   `:focus-visible`; `focus-ring-inside` is the ring alone, for a skin that
+   says when it shows, such as on a row that a key marks while focus stays in
+   a field. */
+@utility focus-ring-inside {
+	@a focus-ring;
+	outline-offset: -2px;
+}
+
+@utility focus-ring-inset {
+	@a focus-visible:focus-ring-inside;
+}
+
+/* Keyboard focus on a control's own edge (`focus-ring`), carrying its own
+   `:focus-visible`, as `focus-ring-inset` carries the ring inside. */
+@utility focus-ring-outer {
+	@a focus-visible:focus-ring;
+}
+
+/* An icon in a control: 16px, and its own size however the row it sits in
+   shrinks. */
+@utility control-icon {
+	@a size-4 flex-none;
+}
+
+/* An icon at an edge of a box sits closer to that edge than words do, so the
+   box looks evenly inset either way, and an icon alone sits that close to
+   both. The box states the room its words keep from each edge,
+   `--edge-inset`, and how much closer an icon comes, `--icon-offset`. A box
+   that squares itself round a lone icon says so in a rule after this one.
+
+   It sees an icon as an `svg` child of the box, so the words beside one are
+   wrapped in an element of their own. `data-icon="start"`, `"end"` or
+   `"only"` says where an icon is outright, for one it cannot see, and
+   outranks what it sees. What it sees weighs no more than the box, under
+   `:where()`, so a rule the skin writes for the box after it still wins. */
+@utility icon-edge {
+	&[data-icon="start"],
+	&:where(:not([data-icon]):has(> svg:first-child:not(:last-child))) {
+		padding-inline-start: calc(var(--edge-inset) - var(--icon-offset));
+	}
+
+	&[data-icon="end"],
+	&:where(:not([data-icon]):has(> svg:last-child:not(:first-child))) {
+		padding-inline-end: calc(var(--edge-inset) - var(--icon-offset));
+	}
+
+	&[data-icon="only"],
+	&:where(:not([data-icon]):has(> svg:only-child)) {
+		padding-inline: calc(var(--edge-inset) - var(--icon-offset));
+	}
+}
+
+/* The chevron of a disclosure, 16px (`control-icon`), that turns over while
+   what it opens is open: when it carries `data-state="open"` itself, or when
+   the trigger it sits in directly does. It turns on the curve of something
+   that unfolds, with the panel. */
+@utility disclosure-mark {
+	@a control-icon;
+	transition: rotate var(--duration-normal) var(--ease-out);
+
+	&[data-state="open"],
+	[data-state="open"] > & {
+		@a rotate-180;
+	}
+}
+
+/* The surface of a panel that pops out of a control, or of a card that stands
+   on the page as one: 10px corners, the sunken fill and the extra-large lift,
+   in the body type. It grows out of the point its positioner names, and a
+   panel that takes the focus itself rings inside its edge. Forced colours drop
+   the fill and the lift, so the panel keeps its edge (`forced-edge`). */
+@utility popup-surface {
+	@a focus-ring-inset forced-edge rounded-xl bg-component-on-sunken shadow-extra-large font-sans
+		text-body-sm text-primary-foreground;
+	transform-origin: var(--popper-transform-origin, center);
+}
+
+/* The surface of a modal window, a dialog's: 16px corners, the modal fill and
+   the default lift, in the body type, on the modal layer as its veil is
+   (`modal-veil`). The window takes the focus itself, so it rings inside its
+   edge. Forced colours drop the fill and the lift, so the window keeps its
+   edge (`forced-edge`). Where it stands and how wide it is are the part's. */
+@utility modal-surface {
+	@a focus-ring-inset forced-edge z-modal rounded-2xl bg-modal shadow-default font-sans
+		text-body-sm text-primary-foreground;
+}
+
+/* The veil behind a modal window, a dialog's or a sheet's: the overlay fill
+   over the whole screen, on the modal layer under the window. It fades in as
+   it arrives, and out while it says `data-state="closed"`, both on
+   `--veil-duration` and `--veil-ease`: the normal duration on the standard
+   curve, unless the part sets its own, as a sheet that travels does. */
+@utility modal-veil {
+	@a fixed inset-0 z-modal bg-overlay animate-overlay-in;
+	animation-duration: var(--veil-duration, var(--duration-normal));
+	animation-timing-function: var(--veil-ease, var(--ease-standard));
+	transition: opacity var(--veil-duration, var(--duration-normal))
+		var(--veil-ease, var(--ease-standard));
+
+	&[data-state="closed"] {
+		@a opacity-0;
+	}
+}
+
+/* A row of a popup list, a listbox's or a menu's: 28px or taller, 6px
+   corners, medium words. A row that refuses, `data-disabled`, greys its ink.
+   A finger gets 40px rows. */
+@utility popup-row {
+	@a paint-transition relative flex items-center gap-2 min-h-7 py-1 ps-2 pe-4 rounded-md
+		text-primary-foreground font-medium cursor-pointer select-none;
+	@a data-disabled:control-disabled;
+
+	@media (pointer: coarse) {
+		@a min-h-10;
+	}
+}
+
+/* The row of a popup list that a key would take: the quiet fill, and in forced
+   colours, which paint the fill as the list, the focus ring inside its edge.
+   The skin says which row that is: a menu's row that holds focus. */
+@utility popup-row-marked {
+	@a bg-transparent-hover;
+
+	@media (forced-colors: active) {
+		@a focus-ring-inside;
+	}
+}
+
+/* A row of a listbox, whose focus stays in its field or on its button: the
+   popup row (`popup-row`), marked while it is `data-active`. */
+@utility option-row {
+	@a popup-row;
+	@a data-active:popup-row-marked;
+}
+
+/* The mark that says which row of a popup list is the chosen one: a 16px
+   check 8px in from the end of the row (`option-row`), as a menu's radio row
+   draws it, in the secondary ink, centred on the row. In a row that refuses, `data-disabled`, it greys as the row's
+   words do (`control-disabled`), in forced colours too. An icon inside fills
+   it, and anything else sits at its centre. It stands out of the flow, so the
+   row holds the column for it, whether or not the row is the chosen one, and
+   the words of every row start on one line. */
+@utility option-indicator {
+	@a absolute end-2 top-1/2 -translate-y-1/2 inline-flex items-center justify-center size-4
+		text-secondary-foreground;
+
+	& > svg {
+		@a size-full;
+	}
+
+	[data-disabled] > & {
+		@a control-disabled;
+	}
+}
+
+/* The name of a group of rows in a popup list: a small uppercase caption. */
+@utility option-caption {
+	@a px-2 pt-1.5 pb-0.5 font-sans text-caption-sm font-medium uppercase tracking-wider
+		text-secondary-foreground select-none;
+}
+
+/* The words of a control: the medium weight of the small body, the type of a
+   button, a tab, a row of a menu or a field's label. Every control speaks in
+   it, so a second theme that sets its controls' words differently sets them
+   here. */
+@utility control-label {
+	@a font-sans text-body-sm font-medium;
+}
+
+/* The words that name a choice, a checkbox, a radio or a switch: the medium
+   body in the secondary ink, which takes the primary ink while the choice is
+   made (`choice-label-checked`) and the grey of a refusal (`control-disabled`).
+   Only the ink changes, on the curve of a change in place, so the words keep
+   their weight and never shift. The skin says when: a label reads the control
+   beside it, a row its own state. */
+@utility choice-label {
+	@a control-label text-secondary-foreground;
+	transition: color var(--duration-fast) var(--ease-standard);
+}
+
+@utility choice-label-checked {
+	@a text-primary-foreground;
+}
+
+/* A list of choices, the rows of a checkbox group or a radio group: 2px
+   apart, over the bar that marks the row under the pointer, whose corners it
+   gives the rows' 6px (`highlight`). */
+@utility choice-group {
+	--highlight-corner: 6px;
+	@a flex flex-col gap-0.5;
+}
+
+/* One row of a list of choices: its control beside its words, 28px or taller,
+   6px corners, and the whole row the press area. */
+@utility choice-row {
+	@a relative flex items-center gap-2 min-h-7 px-2 rounded-md cursor-pointer select-none;
+}
+
+/* The raised chip under the choice of a set of segments: a pressed toggle,
+   the mode that a field reads, the hour on a clock, the bar under the chosen
+   row of a group (`highlight`). The chip is a field's fill with the edge of
+   an indicator; a chip that holds words gives them the primary ink beside
+   it. */
+@utility choice-chip {
+	@a bg-component-on-container-strong inset-ring inset-ring-indicator-border;
+}
+
+/* The chip of a choice that refuses a press, over `choice-chip`: it keeps its
+   place in the muted fill of a refusal, with no edge, as every filled control
+   of the theme refuses (`primary-control`, `tertiary-control`). A refused
+   toggle that is pressed, the mode of a refused field, the range of a refused
+   slider. */
+@utility choice-chip-disabled {
+	@a bg-disabled inset-ring-transparent;
+}
+
+/* The well a set of segments sits in, edge to edge: the toggles of a toolbar,
+   the pair of modes in a field, the track of a slider, the bar a highlight
+   moves along. A grey fill, with its segments on its middle line. Its corners
+   are the skin's, from the size of its segments, so they meet the corners of
+   the segments inside it. */
+@utility segmented-track {
+	@a inline-flex items-center bg-component;
+}
+
+/* One segment of a set, a toggle or the mode a field reads: no fill and the
+   secondary ink at rest, the primary ink under the pointer, and the chip
+   (`choice-chip`) in the primary ink while it is `chosen`, pressed or
+   checked. The pointer leaves the chosen one as it is. A segment that
+   refuses a press greys its ink (`control-disabled`), chosen or not, and a
+   chosen one that refuses keeps its place in the muted fill of a refusal
+   (`choice-chip-disabled`). Forced colours paint the chip as the page, so
+   the chosen segment takes the palette's pair for a chosen thing
+   (`forced-chosen`), under the pointer too, after the refusal; a chosen
+   segment that refuses takes the grey of a refusal instead
+   (`forced-chosen-disabled`). The choice and the refusal weigh one each, so
+   the order decides between them; a chosen segment that refuses is both, and
+   outweighs either wherever it stands. Fill, edge and ink change on the normal
+   duration. */
+@utility segment-button {
+	@a bg-transparent text-secondary-foreground cursor-pointer select-none;
+	transition:
+		background-color var(--duration-normal) var(--ease-standard),
+		box-shadow var(--duration-normal) var(--ease-standard),
+		color var(--duration-normal) var(--ease-standard);
+	@a hover:pressable:not-chosen:text-primary-foreground;
+	@a chosen:(choice-chip text-primary-foreground);
+	@a refused:control-disabled;
+	@a refused:chosen:(choice-chip-disabled forced-chosen-disabled);
+	@a chosen:([forced-color-adjust:none] forced-chosen);
+}
+
+/* The box of a checkbox, alone or at the start of a menu row: 14px, 4px
+   corners and a 1.5px inset edge. It fills with the accent on a spring as it
+   turns on (`check-box-on`), and a refused box loses its edge and keeps its
+   state in the muted fills (`check-box-disabled`, and `check-box-on-disabled`
+   over `check-box-on`). An empty box takes the strong edge under more
+   contrast (`check-box-off`, after the others). The skin says when, because a checkbox keys the box on
+   its own state and a menu row on the row's. Forced colours paint a fill as
+   the page and keep the colour an SVG names, so the box takes the palette:
+   an edge in the colour of text, the pair for a chosen thing while it is on,
+   and the grey of a refusal. */
+@utility check-box {
+	@a size-3.5 rounded-sm inset-ring-[1.5px] inset-ring-border-default;
+	transition:
+		background-color var(--duration-normal) var(--ease-spring),
+		box-shadow var(--duration-normal) var(--ease-spring);
+
+	@media (forced-colors: active) {
+		forced-color-adjust: none;
+		@a inset-ring-[CanvasText];
+	}
+}
+
+@utility check-box-on {
+	@a inset-ring-transparent bg-accent-solid;
+
+	@media (forced-colors: active) {
+		background-color: Highlight;
+		@a inset-ring-[Highlight];
+	}
+}
+
+@utility check-box-disabled {
+	@a inset-ring-transparent bg-disabled;
+
+	@media (forced-colors: active) {
+		@a inset-ring-[GrayText];
+	}
+}
+
+@utility check-box-on-disabled {
+	@a bg-accent-solid-disabled;
+}
+
+/* An empty box edges itself in the strong border for a person who asked for
+   more contrast, as the design does, refused or not. */
+@utility check-box-off {
+	@media (prefers-contrast: more) {
+		@a inset-ring-border-strong;
+	}
+}
+
+/* A mark that wipes in from its start, the check and the dash of a checkbox
+   or of a menu row: a clip that covers the whole icon hides it (`drawn-mark`),
+   and a clip of none shows it, uncovered from the start of its line as a pen
+   would draw it (`drawn-mark-shown`). It goes at once. Apply them to the
+   icon itself: they read no stroke, so any icon a provider puts in its place
+   wipes in the same way. */
+@utility drawn-mark {
+	clip-path: inset(0 100% 0 0);
+}
+
+@utility drawn-mark-shown {
+	clip-path: inset(0);
+	transition: clip-path var(--duration-normal) var(--ease-out);
+}
+
+/* The current page, tab, day or row in forced colours, which paint every
+   fill as the page: the palette's own pair for a chosen thing, which they
+   keep as named. Apply it to the part; it carries its own media query.
+
+   The pair holds under the pointer and under a press as well, on a part that
+   takes one (`hover:pressable:`, `active:pressable:`), where it weighs two
+   pseudo-classes more than the part. A skin's hover or press rule for the
+   part, such as `:hover:not([data-disabled])` on a tab, would otherwise
+   outweigh the pair and take it off while the pointer rests on the part. A
+   part that refuses a press keeps whatever its refusal draws
+   (`forced-chosen-disabled`). */
+@utility forced-chosen {
+	@a hover:pressable:forced-colors:([background-color:Highlight] [color:HighlightText]);
+	@a active:pressable:forced-colors:([background-color:Highlight] [color:HighlightText]);
+
+	@media (forced-colors: active) {
+		background-color: Highlight;
+		color: HighlightText;
+	}
+}
+
+/* A chosen thing that refuses a press, in forced colours: the page under it,
+   its words in the grey of a refusal, and a 1px edge inside it in that grey,
+   which tells it from the things beside it that are not chosen. It reads the
+   edge from a shadow, so a part that takes it keeps its own colours there
+   (`forced-color-adjust: none`), as one that takes `forced-chosen` does. */
+@utility forced-chosen-disabled {
+	@media (forced-colors: active) {
+		background-color: Canvas;
+		color: GrayText;
+		@a inset-ring inset-ring-[GrayText];
+	}
+}
+
+/* How a control changes: its ink, its fill and its shadow fast, on the curve
+   for a change in place, and the give of a press (`press-give`) on the curve
+   of something that arrives. The list is `--paint-transition` as well, so a
+   part that also moves something else writes a transition of its own, in a
+   declaration after the `@a`, with that list first. */
+@utility paint-transition {
+	--paint-transition:
+		color var(--duration-fast) var(--ease-standard),
+		background-color var(--duration-fast) var(--ease-standard),
+		box-shadow var(--duration-fast) var(--ease-standard),
+		scale var(--duration-normal) var(--ease-out);
+	transition: var(--paint-transition);
+}
+
+/* The design's press: a control gives a little under the finger, to 97% of its
+   size, timed by `paint-transition`. A person who asked for less motion,
+   through the system or the app, gets no give: the reduced-motion rules
+   every theme imports (`page.css`) set `--press-scale` to 1. */
+@utility press-give {
+	@a active:pressable:[scale:var(--press-scale,_0.97)];
+}
+
+/* The design's primary button, for a control another item draws: the
+   inverted fill and its ink, a deeper fill under the pointer and deeper again
+   pressed, and the grey fill and ink of a control that refuses a press.
+   Forced colours drop the fill, so it keeps the button's edge
+   (`forced-button-edge`). Focus is the part's own: `focus-ring-outer`, or
+   `focus-ring-inset`. */
+@utility primary-control {
+	@a paint-transition bg-inverted-solid text-on-inverted-foreground cursor-pointer
+		forced-button-edge;
+	@a hover:pressable:bg-inverted-solid-hover;
+	@a active:pressable:bg-inverted-solid-active;
+	@a refused:(control-disabled bg-disabled);
+}
+
+/* The design's tertiary button, for a control another item draws: a quiet
+   fill and the secondary ink, a deeper fill under the pointer and deeper again
+   pressed, the grey fill and ink of a control that refuses a press, and the
+   button's edge in forced colours, which drop the fill. */
+@utility tertiary-control {
+	@a paint-transition bg-component text-secondary-foreground cursor-pointer forced-button-edge;
+	@a hover:pressable:bg-component-hover;
+	@a active:pressable:bg-component-active;
+	@a refused:(control-disabled bg-disabled);
+}
+
+/* The design's transparent button, for a control another item draws: no fill
+   at rest and the secondary ink, the transparent fills under the pointer and
+   pressed with the primary ink, and no fill and grey ink for a control that
+   refuses a press. It has no box, so forced colours give it no edge. */
+@utility transparent-control {
+	@a paint-transition bg-transparent text-secondary-foreground cursor-pointer;
+	@a hover:pressable:(bg-transparent-hover text-primary-foreground);
+	@a active:pressable:(bg-transparent-active text-primary-foreground);
+	@a refused:control-disabled;
+}
+
+/* The shape of a button, for a control another item draws: its words and its
+   mark side by side in the middle of it, 6px apart, in the words of a control
+   (`control-label`), and no selection when a press lands on it. A look
+   (`primary-control` and the rest) and a size (`control-md` and the rest)
+   complete it. */
+@utility button-shape {
+	@a control-base inline-flex items-center justify-center gap-1.5 control-label select-none;
+}
+
+/* The design's button sizes, for a control another item draws: the height,
+   the corner and the mark inside it. `sm` is 24px, `md` 28px and `lg` 32px. A
+   finger gets 40px from `md` and `lg`; a `sm` control keeps its size and takes
+   a press around it, which the skin draws. Each states its height once, as
+   `--control-size`, which is also the side of a square control
+   (`control-square`). */
+@utility control-sm {
+	@a rounded-md;
+	--control-size: calc(6 * var(--spacing));
+	height: var(--control-size);
+
+	& > svg {
+		@a size-3.5 flex-none;
+	}
+}
+
+/* What `md` and `lg` share: the height `--control-size` states, the mark at
+   the control's icon size, and the touch height under a finger. Each states
+   its own size and corner. */
+@utility control-size {
+	height: var(--control-size);
+
+	& > svg {
+		@a control-icon;
+	}
+
+	@media (pointer: coarse) {
+		--control-size: calc(10 * var(--spacing));
+	}
+}
+
+@utility control-md {
+	@a rounded-md control-size;
+	--control-size: calc(7 * var(--spacing));
+}
+
+@utility control-lg {
+	@a rounded-lg control-size;
+	--control-size: calc(8 * var(--spacing));
+}
+
+/* A control that holds only its mark: as wide as its size is high
+   (`--control-size`), under a finger too, with no inset, and its own width
+   however the row it sits in shrinks. Apply it with a size, `control-md` or
+   another. */
+@utility control-square {
+	inline-size: var(--control-size);
+	padding: 0;
+	flex: none;
+}
+
+/* The surface rows of data sit on, a table's or a grouped table's: the
+   container, cut at an 8px corner, with no edge and no lift. */
+@utility data-surface {
+	@a rounded-lg bg-container;
+}
+
+/* A band of its own across rows of data: the head row of a table, the header
+   of a group. The component fill, as a layer over whatever fill the part
+   has, so a band that holds over rows that scroll beneath it paints the
+   surface under it (`data-surface`) and stays opaque, and one that does not
+   lets the surface show through. Either way it reads apart from the rows and
+   their stripes. Forced colours paint every fill as the page, so the band
+   drops its layer, and what the skin draws beside it, a rule or a weight,
+   sets it apart. */
+@utility data-band {
+	background-image: linear-gradient(var(--color-component), var(--color-component));
+
+	@media (forced-colors: active) {
+		background-image: none;
+	}
+}
+
+/* A row of data, on its surface (`data-surface`): the pointer over it, focus
+   inside it and its choice (`aria-selected="true"`) tint it with the tint of
+   a quiet control. The row holds the tint in `--data-row-tint` and paints
+   nothing itself, so its own fill, the stripe of a striped table, stays
+   where it is: what covers the row lays the tint over that fill
+   (`data-row-tint`), and the stripe still reads under the pointer. */
+@utility data-row {
+	&:is(:hover, :focus-within, [aria-selected="true"]) {
+		--data-row-tint: var(--color-transparent-hover);
+	}
+}
+
+/* The press of a row of data that takes one: its tint deepens to a
+   control's under the pointer while it is pressed. Apply it after
+   `data-row`, which it outranks by coming later, and only where a row takes
+   a press, so a row that does nothing when pressed does not look as if it
+   did. */
+@utility data-row-press {
+	&:active {
+		--data-row-tint: var(--color-component-hover);
+	}
+}
+
+/* The tint of a row of data (`data-row`) on what covers the row: a table's
+   cells, or a layer a row that is one box lays over itself. A fill, so it
+   changes on whatever transition the part gives its fill, and forced colours
+   paint it as the page. A part that holds over what scrolls under it paints
+   an opaque surface first, and lays the variable over it itself. */
+@utility data-row-tint {
+	background-color: var(--data-row-tint, transparent);
+}
+
+/* The box of a chip, a short label beside the thing it describes: a badge,
+   or the reference in a row of a grouped table. 20px tall, 6px of room at
+   each end and 4px corners, held in `--chip-height`, `--chip-room` and
+   `--chip-corner`, so a part that comes in sizes or shapes sets them, and
+   what it holds reads them. */
+@utility chip-box {
+	--chip-height: 20px;
+	--chip-room: 6px;
+	--chip-corner: var(--rounded-sm);
+	block-size: var(--chip-height);
+	padding-inline: var(--chip-room);
+	border-radius: var(--chip-corner);
+}
+
+/* The turning mark of work whose length nobody knows: the `loader` icon's ring
+   of spokes, each dimmer than the one before, turned one spoke at a time so
+   the brightest seems to travel round. The spokes dim the way the hands of a
+   clock run, so the mark is turned over once and then turned forward, and the
+   brightest leads. Less motion holds it still, by the reduced-motion rules
+   in `page.css`, and a still mark still says that work runs. */
+@utility loader-mark {
+	@a animate-turn;
+	scale: -1 1;
+}

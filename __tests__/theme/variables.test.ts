@@ -1,0 +1,183 @@
+/**
+ * The theme's variables (theme/variables.ts) are one table that `:root`,
+ * `--theme()` and the token scan all read. These tests hold the readers to the
+ * table rather than to each other: what `:root` writes is what `--theme()`
+ * knows, value for value, and a family the table lists is one the scan records
+ * and `:root` writes when a stylesheet reads it.
+ */
+
+import postcss from "postcss";
+import { describe, expect, it } from "vitest";
+import { createTokenUsage, recordTokenReferences } from "../../src/theme/token-refs.js";
+import { THEME_VARIABLES } from "../../src/theme/variables.js";
+import { compileFunctions, functionValue, themeValue } from "../helpers/functions.js";
+import { holdRule } from "../helpers/policy.js";
+import { readRepoFile, sourceFiles, stringsOf } from "../helpers/repo.js";
+import { compileStylesheet } from "../helpers/stylesheet.js";
+import { themeOf } from "../helpers/theme.js";
+import { rootVariables } from "../helpers/compiled-css.js";
+
+/** A theme with at least one token in every family the table lists. */
+const THEME_CSS = `
+@spacing { base: 0.3rem; }
+@fluid { min: 20rem; max: 80rem; }
+@fluid text { min: 22rem; }
+@fluid card { min: 10rem; max: 30rem; }
+@color { brand: 0.2 250; ink2: #111; duo: red / blue; alias2: brand; kw: currentColor; }
+@text { lg: 1.125rem, 1.75; tiny: 0.5rem; }
+@font {
+  display { family: "Inter"; from: google; weight: 300 700; features: "ss01"; }
+  body: Georgia, serif;
+}
+@shadow { DEFAULT: 0 1px 2px red; soft: 0 0 8px var(--color-brand-500); }
+@rounded { DEFAULT: 0.25rem; roof: 24px; }
+@animate { spin { animation: spin 1s linear infinite; @keyframes spin { to { rotate: 360deg; } } } }
+@duration { quick: 120ms; }
+@ease { snappy: cubic-bezier(0.2, 0, 0, 1); }
+@breakpoint { tab: 40rem; }
+@weight { heavy: 900; }
+@tracking { tight: -0.02em; }
+@leading { snug: 1.3; }
+@blur { soft: 2px; }
+@z { modal: 50; }
+@opacity { dim: 50%; }
+`;
+
+const theme = themeOf(THEME_CSS);
+
+describe("THEME_VARIABLES", () => {
+	it("has a row for every family a theme writes, each with variables in this theme", () => {
+		for (const family of THEME_VARIABLES) {
+			expect(family.variables(theme).length, family.prefix).toBeGreaterThan(0);
+		}
+	});
+
+	it("is what `:root` writes, value for value, when a stylesheet reads every variable", async () => {
+		const names = THEME_VARIABLES.flatMap((family) =>
+			family.variables(theme).map(({ name }) => name),
+		);
+		const reader = `.reader {\n${names.map((name, i) => `  --r${i}: var(${name});`).join("\n")}\n}`;
+		const { css } = await compileStylesheet(`${THEME_CSS}\n${reader}`);
+		const root = rootVariables(postcss.parse(css));
+		expect(Object.keys(root).length).toBeGreaterThan(40);
+
+		// Every variable `:root` writes is one `--theme()` knows, holding what
+		// `--theme(… inline)` would write where the theme states a literal.
+		for (const [name, value] of Object.entries(root)) {
+			expect(themeValue(name, theme), name).toBe(`var(${name})`);
+			const inline = themeValue(name, theme, true);
+			if (inline !== null) expect(inline, name).toBe(value);
+		}
+		// And every variable whose value the theme states is written.
+		for (const family of THEME_VARIABLES) {
+			for (const { name, value } of family.variables(theme)) {
+				if (value !== null) expect(root[name], name).toBe(value);
+			}
+		}
+	});
+
+	it("gives the token scan every family `:root` writes only when read", () => {
+		// A read of a family's variable lands in the family's own set, and a read
+		// of a family `:root` writes whole lands nowhere.
+		for (const { prefix, used } of THEME_VARIABLES) {
+			const usage = createTokenUsage();
+			recordTokenReferences(`var(--${prefix}-probe)`, usage);
+			const recorded = Object.entries(usage).flatMap(([set, names]) =>
+				names.size === 0 ? [] : [[set, [...names]]],
+			);
+			expect(recorded, prefix).toEqual(used === null ? [] : [[used, ["probe"]]]);
+		}
+	});
+});
+
+describe("a font slot's settings variables", () => {
+	const settings = themeOf(`
+@font {
+  display { family: "Inter"; from: google; features: "ss01"; }
+  mono { family: "Fira Code"; from: google; variation: "wght" 450; }
+  body: Georgia, serif;
+}
+`);
+	const known = (name: string) => themeValue(name, settings) !== null;
+
+	it("are known to --theme() exactly where `:root` writes them", () => {
+		expect(known("--font-display--features")).toBe(true);
+		expect(known("--font-mono--variations")).toBe(true);
+		// A slot whose @font sets neither, a slot @font leaves alone, and the
+		// setting a slot's @font does not give it: nothing writes these.
+		for (const name of [
+			"--font-display--variations",
+			"--font-mono--features",
+			"--font-body--features",
+			"--font-body--variations",
+			"--font-sans--features",
+			"--font-sans--variations",
+		]) {
+			expect(known(name), name).toBe(false);
+		}
+	});
+
+	it("reports RI-2001 for one `:root` never writes, and none for one it does", () => {
+		expect(functionValue("--theme(--font-display--features)", settings)).toBe(
+			"var(--font-display--features)",
+		);
+		expect(compileFunctions("--theme(--font-sans--features)", settings).codes).toEqual(["RI-2001"]);
+	});
+});
+
+describe("the readers of the table", () => {
+	it("spell no family's variable: a family's naming rule is its row's", () => {
+		// A colour stop, a fluid family's fallback, a size's leading and a slot's
+		// settings each used to be a rule in one of the readers, keyed by the
+		// family's prefix — so a font setting read as a slot of its own name, and
+		// `generate-tokens` kept a type table beside the rows. Each is a field of
+		// its row now (`beyond`, `suffixes`, `path`, `type`). Every module is
+		// read, so the next reader is held from the day it lands.
+		const spelled = sourceFiles().flatMap((file) =>
+			stringsOf(readRepoFile(file), file)
+				.filter((text) => THEME_VARIABLES.some(({ prefix }) => text.startsWith(`--${prefix}-`)))
+				.map((text) => ({ where: file, text })),
+		);
+		holdRule(
+			spelled,
+			{
+				allowed: [
+					{ where: "src/theme/variables.ts", why: "the rows themselves" },
+					{
+						where: "src/fonts/model.ts",
+						why: "`fontSlot`: the slot's names, which the font row reads",
+					},
+					{
+						where: "src/theme/fluid.ts",
+						why: "the fluid families' bounds, which the fluid row reads",
+					},
+					{
+						where: "src/merge/prefix-props.generated.ts",
+						why: "generated from the rows (`pnpm gen claims`)",
+					},
+					{
+						where: "src/migrate/theme.ts",
+						why: "Tailwind's own theme namespaces, which a migration reads",
+					},
+					{
+						where: "src/migrate/preset-scales.ts",
+						why: "Tailwind's own theme namespaces, which a migration reads",
+					},
+				],
+				pending: [
+					{
+						where: "src/utilities/spacing.ts",
+						count: 2,
+						to: "`fluidBoundVariables` and the scope names in theme/fluid.ts",
+					},
+					{
+						where: "src/cascade/property-groups.ts",
+						count: 2,
+						to: "the scope names in theme/fluid.ts",
+					},
+				],
+			},
+			"read the family's variable off its THEME_VARIABLES row",
+		);
+	});
+});

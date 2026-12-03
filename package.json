@@ -1,0 +1,177 @@
+{
+	"name": "rainbowindex",
+	"version": "1.0.0",
+	"description": "CSS-first system for building and maintaining consistent user interfaces",
+	"keywords": [
+		"css",
+		"utility-css",
+		"atomic-css",
+		"design-tokens",
+		"design-system",
+		"theming",
+		"dark-mode",
+		"oklch",
+		"fluid-typography",
+		"google-fonts",
+		"postcss",
+		"postcss-plugin",
+		"vite-plugin",
+		"vite-plus",
+		"oxlint",
+		"class-merge",
+		"classnames",
+		"tailwind",
+		"tailwindcss",
+		"cli"
+	],
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/rainbowindex/rainbowindex.git"
+	},
+	"author": "rainbowindex (https://github.com/rainbowindex)",
+	"homepage": "https://rainbowindex.dev",
+	"bugs": "https://github.com/rainbowindex/rainbowindex/issues",
+	"type": "module",
+	"packageManager": "pnpm@12.4.2",
+	"main": "./dist/index.mjs",
+	"types": "./dist/index.d.ts",
+	"style": "./dist/index.css",
+	"scripts": {
+		"build": "tsup",
+		"prepare": "pnpm build",
+		"prepublishOnly": "pnpm check",
+		"check": "pnpm format:check && pnpm typecheck && pnpm lint && pnpm test && pnpm test:compat && pnpm test:artifacts",
+		"test": "vitest run --project unit",
+		"test:coverage": "vitest run --coverage --project unit",
+		"test:compat": "vitest run --project compat",
+		"test:artifacts": "pnpm build && vitest run --project artifacts",
+		"test:golden:update": "vitest run __tests__/golden -u",
+		"test:watch": "vitest",
+		"bench": "pnpm --filter @rainbowindex/bench run bench",
+		"bench:cli": "pnpm --filter @rainbowindex/bench run bench:cli",
+		"bench:parity": "pnpm --filter @rainbowindex/bench run bench:parity",
+		"bench:profile": "pnpm --filter @rainbowindex/bench run bench:profile",
+		"examples:build": "pnpm --filter \"@rainbowindex-example/*\" run build && pnpm --filter \"@rainbowindex-example/*\" --if-present run typecheck && node examples/verify.mjs",
+		"typecheck": "tsc --noEmit && tsc --noEmit -p __tests__/tsconfig.json && tsc -p scripts",
+		"lint": "biome lint .",
+		"lint:fix": "biome lint --write .",
+		"api": "node scripts/public-api.mjs --check",
+		"api:update": "node scripts/public-api.mjs",
+		"gen": "node scripts/generators.mjs",
+		"format": "biome format --write .",
+		"format:check": "biome format ."
+	},
+	"exports": {
+		".": {
+			"types": {
+				"browser": "./dist/browser.d.ts",
+				"default": "./dist/index.d.ts"
+			},
+			"style": "./dist/index.css",
+			"browser": "./dist/browser.mjs",
+			"node": "./dist/index.mjs",
+			"default": "./dist/index.mjs"
+		},
+		"./index.css": "./dist/index.css",
+		"./tailwind.css": "./dist/tailwind.css",
+		"./themes/*.css": "./dist/themes/*.css",
+		"./editor": {
+			"types": "./dist/editor.d.ts",
+			"default": "./dist/editor.mjs"
+		},
+		"./vite": {
+			"types": "./dist/vite.d.ts",
+			"default": "./dist/vite.mjs"
+		},
+		"./unplugin": {
+			"types": "./dist/unplugin.d.ts",
+			"default": "./dist/unplugin.mjs"
+		},
+		"./rollup": {
+			"types": "./dist/rollup.d.ts",
+			"default": "./dist/rollup.mjs"
+		},
+		"./webpack": {
+			"types": "./dist/webpack.d.ts",
+			"default": "./dist/webpack.mjs"
+		},
+		"./rspack": {
+			"types": "./dist/rspack.d.ts",
+			"default": "./dist/rspack.mjs"
+		},
+		"./esbuild": {
+			"types": "./dist/esbuild.d.ts",
+			"default": "./dist/esbuild.mjs"
+		},
+		"./farm": {
+			"types": "./dist/farm.d.ts",
+			"default": "./dist/farm.mjs"
+		},
+		"./oxlint": {
+			"types": "./dist/oxlint.d.ts",
+			"default": "./dist/oxlint.mjs"
+		},
+		"./eslint": {
+			"types": "./dist/eslint.d.ts",
+			"default": "./dist/eslint.mjs"
+		},
+		"./recipe": {
+			"types": "./dist/recipe.d.ts",
+			"default": "./dist/recipe.mjs"
+		},
+		"./package.json": "./package.json"
+	},
+	"bin": {
+		"rainbowindex": "dist/cli.mjs"
+	},
+	"files": [
+		"dist",
+		"CHANGELOG.md",
+		"NOTICE.md",
+		"public-api.txt"
+	],
+	"sideEffects": [
+		"**/*.css"
+	],
+	"engines": {
+		"node": "^20.19.0 || >=22.12.0"
+	},
+	"license": "MIT",
+	"dependencies": {
+		"chokidar": "^5.0.0",
+		"lightningcss": "^1.33.0",
+		"tinyglobby": "^0.2.17",
+		"unplugin": "^3.3.0"
+	},
+	"peerDependencies": {
+		"postcss": "^8.5.0",
+		"vite": "^8.2.2"
+	},
+	"peerDependenciesMeta": {
+		"vite": {
+			"optional": true
+		}
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.5.12",
+		"@capsizecss/metrics": "^4.2.0",
+		"@rspack/core": "^2.2.3",
+		"@types/node": "^25.9.5",
+		"@vitest/coverage-v8": "^4.1.11",
+		"esbuild": "^0.28.2",
+		"eslint": "^10.10.0",
+		"js-yaml": "^4.3.2",
+		"oxfmt": "^0.67.0",
+		"postcss": "^8.5.28",
+		"prettier": "^3.9.6",
+		"rollup": "^4.63.1",
+		"stylelint": "^17.15.0",
+		"tsup": "^8.5.1",
+		"typescript": "^6.0.3",
+		"vite": "8.2.2",
+		"vitest": "^4.1.11",
+		"vscode-css-languageservice": "^6.3.10",
+		"vscode-languageserver-textdocument": "^1.0.14",
+		"webpack": "^5.110.3"
+	}
+}

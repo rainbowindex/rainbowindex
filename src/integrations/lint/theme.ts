@@ -1,0 +1,85 @@
+/**
+ * Finding a project's theme from inside a linter.
+ *
+ * A lint rule that knows what a class *means* needs the compiled theme, and a
+ * linter gives it no build context — just a file and a working directory. So
+ * this locates the CSS entry the way every command does (the same candidate
+ * list, the same activation test), reads it with the same `@import` inliner a
+ * build uses, and hands back an `EditorSession` over it: the session the
+ * editor toolkit publishes, which answers what the rules ask of a class — the
+ * classes the project's own rules style among it — so a rule and an editor
+ * host cannot answer differently. This module is the lint host's file access;
+ * what it imports beside that is what `rainbowindex/editor` exports.
+ *
+ * One session is kept per project (project/project.ts), because a lint run
+ * calls into it once per file and rebuilding the theme each time would dominate
+ * the run. The project is read again when a file it rests on changes its mtime
+ * — the entry, every file it imports, every config file an alias among those
+ * was read from, every candidate path — and a new project is a new session, so
+ * a watching linter picks up a token change, or an alias remapped, without a
+ * restart.
+ */
+
+import { createEditorSession, type EditorSession } from "../../editor/session.js";
+import { weakMemo } from "../../memo.js";
+import { findingsAbout } from "../../project/entry-findings.js";
+import { KEPT_FOR_LINTING, nodeReading, type Project } from "../../project/project.js";
+
+export interface ThemeSourceOptions {
+	/**
+	 * The project's CSS entry, absolute or relative to `cwd`. Set it when the
+	 * entry is somewhere the candidate list does not look, or to decide which
+	 * file it is; the stylesheets the lookup would have compared it with are
+	 * still read, so a second entry beside it is reported (RI-1619). It comes
+	 * before `css` in `rainbowindex.json`.
+	 */
+	css?: string;
+	/** Where the search starts. Defaults to the linter's working directory. */
+	cwd?: string;
+}
+
+/**
+ * The session a theme-aware rule reads a project through, or null when there is
+ * nothing to validate against: no Rainbow Index entry was found, or the project
+ * names one that cannot be used (RI-1613, RI-1605).
+ *
+ * Returning rather than throwing is the point: a rule that cannot find a theme
+ * has nothing to say, and a linter run over a repository that does not use
+ * Rainbow Index must stay silent rather than fail.
+ */
+export function getProjectTheme(options: ThemeSourceOptions = {}): EditorSession | null {
+	// The Node reading every surface without a bundler's resolver reads
+	// through (project/project.ts), kept as a lint run wants it. `namedBy` is
+	// read only beside a name, so it is passed whether or not one was given.
+	const project = nodeReading(options.cwd ?? process.cwd(), {
+		named: options.css,
+		namedBy: "the `css` option",
+		...KEPT_FOR_LINTING,
+	}).project();
+	return project.lookup.kind === "answered" ? sessionOf(project) : null;
+}
+
+/**
+ * The session for each project read, or null when it has no entry. A project is
+ * kept while nothing it read has changed and read again — a new object — when
+ * something has, so the session it keys is rebuilt exactly then, and never
+ * checked against a stamp of its own.
+ *
+ * What the lookup found comes first among its diagnostics
+ * (`findingsAbout`) — the candidate the walk passed over (RI-1620), a
+ * candidate it could not read (RI-1404) and, in development, a second entry
+ * (RI-1619), as `build` says them. The project's own resolver reads the entry's
+ * imports, so the session reads what the lookup read, and finds the project's own
+ * selectors in the same files.
+ */
+const sessionOf = weakMemo((project: Project): EditorSession | null => {
+	const { lookup } = project;
+	if (lookup.kind === "stopped" || lookup.entry?.kind !== "read") return null;
+	const { sheet } = lookup.entry;
+	return createEditorSession({
+		css: sheet.text,
+		cssPath: sheet.path,
+		resolveImport: project.imports,
+		diagnostics: findingsAbout(lookup),
+	});
+});

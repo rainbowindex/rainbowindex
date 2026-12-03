@@ -1,0 +1,39 @@
+# Supply-chain hardening. These keys need pnpm >= 10.21 (minimumReleaseAge
+# landed in 10.16, trustPolicy in 10.21) and are silently ignored by anything
+# older, so packageManager in package.json must stay at or above that floor.
+#
+# Hold back freshly published dependency versions for 7 days so malware that
+# gets caught and unpublished within hours never reaches an install.
+minimumReleaseAge: 10080
+# Refuse updates whose trust signals (provenance, signatures) are weaker than
+# the version already in the lockfile.
+trustPolicy: no-downgrade
+# The exceptions, each one a package whose latest release carries weaker signals
+# than its own earlier ones — a real downgrade, and a deliberate one upstream,
+# not a takeover. Listing them keeps the policy on for everything else; pnpm
+# prunes an entry here once nothing resolves to it any more.
+trustPolicyExclude:
+  # Watcher under Vite and Rollup. 4.0.3 dropped the trusted publisher its
+  # earlier releases had; it is the example pnpm's own documentation uses.
+  - "chokidar@4.0.3"
+trustPolicyExcludePrune: true
+
+# Keep dependency files in pnpm's per-user store. On shared checkouts, copying
+# large packages and thousands of small icon files into the workspace is slow.
+enableGlobalVirtualStore: true
+
+# The benchmark harness is a workspace package so it can depend on the
+# engine under test as `workspace:*` and on the engines it compares against at
+# pinned versions. It is `private` and outside the root `files` list, so it
+# never reaches the published tarball.
+packages:
+  - "."
+  - "bench"
+  - "examples/*"
+# Install scripts, one decision per package. Both of these ship prebuilt
+# binaries for this platform and have never run their scripts in this
+# repository — every build, test and benchmark here was produced with them
+# ignored — so the answer is the one that changes nothing.
+allowBuilds:
+  "@parcel/watcher": false
+  esbuild: false

@@ -1,0 +1,27 @@
+import { describe, expect, test } from "vitest";
+import { validateGlobPattern } from "../../src/scanner/glob-utils.js";
+
+describe("validateGlobPattern", () => {
+	test.each([
+		["an absolute POSIX path", "/Users/me/src/**/*.tsx", "must be relative"],
+		["an absolute Windows path", "C:\\repo\\src\\**\\*.tsx", "must be relative"],
+		["a leading parent traversal", "../src/**/*.tsx", '(".."'],
+		["a parent traversal mid-path", "src/../../escape/**", '(".."'],
+		["a Windows parent traversal", "..\\..\\src\\**\\*.tsx", '(".."'],
+		["an empty pattern", "", "is empty"],
+		["a pattern of whitespace", "  ", "is empty"],
+		["a null byte", "src/\0/*.tsx", "null byte"],
+	])("rejects %s", (_case, pattern, reason) => {
+		expect(validateGlobPattern(pattern)).toContain(reason);
+	});
+
+	test.each([
+		"./src/**/*.tsx",
+		"src/**/*.tsx",
+		"**/*.ts",
+		// A segment that only starts with dots climbs nowhere.
+		"src/..hidden/**",
+	])("allows %s", (pattern) => {
+		expect(validateGlobPattern(pattern)).toBeNull();
+	});
+});

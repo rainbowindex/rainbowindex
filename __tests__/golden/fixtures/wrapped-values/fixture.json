@@ -1,0 +1,3 @@
+{
+	"note": "Values wider than a formatter's line: Prettier wraps them after the slash at 80 columns and Oxfmt at 100. The line break must not end the entry, so formatted.test.ts reads each of these as the same colour once it is wrapped."
+}

@@ -1,0 +1,302 @@
+/**
+ * `Regions` (scanner/regions.ts) — what each part of a file is, as its
+ * dialect reads it: code, a tag, a literal, a comment, or text.
+ *
+ * Each row is a file and the regions it reads into, written as the text of
+ * each region in order, marked by its kind — two tags with nothing between
+ * them are one tag region, and an empty literal (`''`) is none:
+ *
+ *   C«code»  <«tag»  L«literal»  #«comment»  T«text»
+ *
+ * The collectors ask these regions where a quote opens a literal and whether a
+ * site is in a comment, so a row here is an answer every one of them shares.
+ */
+
+import { describe, expect, test } from "vitest";
+import type { RegionKind } from "../../src/scanner/region-reader.js";
+import { type Dialect, Regions } from "../../src/scanner/regions.js";
+import { siteAt } from "../../src/scanner/sites.js";
+import { expectLinear } from "../helpers/linear.js";
+
+const MARK: Readonly<Record<RegionKind, string>> = {
+	code: "C",
+	tag: "<",
+	literal: "L",
+	comment: "#",
+	text: "T",
+};
+
+/** The dialect each fixture's file is read in: the scanner's own table is dialects.test.ts's to hold. */
+const DIALECT_OF: Readonly<Record<string, Dialect>> = {
+	"a.ts": "script",
+	"a.tsx": "jsx",
+	"a.html": "html",
+	"a.vue": "vue",
+	"a.svelte": "svelte",
+	"a.astro": "astro",
+	"a.md": "markdown",
+	"a.mdx": "mdx",
+};
+
+/** The regions of `content` read as the file at `path` is, in the notation above. */
+function regions(path: string, content: string): string {
+	const read = new Regions(content, DIALECT_OF[path] ?? null);
+	const out: string[] = [];
+	for (let i = 0; i < content.length; ) {
+		const region = read.regionAt(i);
+		const end = read.endOf(region);
+		out.push(`${MARK[read.kindOf(region)]}«${content.slice(i, end)}»`);
+		i = Math.max(end, i + 1);
+	}
+	return out.join(" ");
+}
+
+test("a file with no dialect is one code region", () => {
+	expect(regions("a.css", `a "b`)).toBe(`C«a "b»`);
+});
+
+describe("script", () => {
+	test.each([
+		["a string, its quotes code", `a("b")`, `C«a("» L«b» C«")»`],
+		[
+			"a quote that does not close ends on its line",
+			`a('it\nb("c")`,
+			`C«a('» L«it» C«\nb("» L«c» C«")»`,
+		],
+		[
+			"a template's text, and its interpolations code",
+			// biome-ignore lint/suspicious/noTemplateCurlyInString: the fixture is source text whose template literal must carry a real ${…} interpolation
+			"`a ${b} c`",
+			// biome-ignore lint/suspicious/noTemplateCurlyInString: the regions of that same fixture
+			"C«`» L«a » C«${b}» L« c» C«`»",
+		],
+		[
+			"a template in an interpolation in a template",
+			// biome-ignore lint/suspicious/noTemplateCurlyInString: the fixture is source text whose template literals must carry real ${…} interpolations
+			"`a ${`b ${c}`} d`",
+			// biome-ignore lint/suspicious/noTemplateCurlyInString: the regions of that same fixture
+			"C«`» L«a » C«${`» L«b » C«${c}`}» L« d» C«`»",
+		],
+		[
+			"a regular expression, whose quote opens nothing",
+			`r = /'/; k = "x"`,
+			`C«r = /» L«'» C«/; k = "» L«x» C«"»`,
+		],
+		["division, after an operand", `a / b / "c"`, `C«a / b / "» L«c» C«"»`],
+		["a line and a block comment", "a // b\nc /* d */ e", "C«a » #«// b\n» C«c » #«/* d */» C« e»"],
+		[
+			"a `<` in TypeScript, which has no JSX",
+			`const a = <T>b; "c"`,
+			`C«const a = <T>b; "» L«c» C«"»`,
+		],
+	])("%s", (_case, content, expected) => {
+		expect(regions("a.ts", content)).toBe(expected);
+	});
+});
+
+describe("JSX", () => {
+	test.each([
+		[
+			"an element's text, its attribute values markup",
+			`f = () => <p className="a\n b">Don't</p>;`,
+			`C«f = () => » <«<p className="» L«a\n b» <«">» T«Don't» <«</p>» C«;»`,
+		],
+		[
+			"a fragment, and nested elements",
+			`(<><b>it's</b><i /></>)`,
+			"C«(» <«<><b>» T«it's» <«</b><i /></>» C«)»",
+		],
+		[
+			"an expression container, with an element inside",
+			`x = <div>{a ? <b>y</b> : 'z'}</div>`,
+			"C«x = » <«<div>» C«{a ? » <«<b>» T«y» <«</b>» C« : '» L«z» C«'}» <«</div>»",
+		],
+		[
+			"a spread and an expression value",
+			`x = <a {...p} b={c} d='e' />`,
+			"C«x = » <«<a » C«{...p}» <« b=» C«{c}» <« d='» L«e» <«' />»",
+		],
+		["a comparison is no element", `if (a <b && "c") {}`, `C«if (a <b && "» L«c» C«") {}»`],
+		[
+			"type parameter lists are no elements",
+			`const f = <T,>(x: T) => x; type F = <T>(x: T) => T; g = <T extends U>(o: T) => "s";`,
+			`C«const f = <T,>(x: T) => x; type F = <T>(x: T) => T; g = <T extends U>(o: T) => "» L«s» C«";»`,
+		],
+		[
+			"an end tag closes the innermost element of its name",
+			`x = <a><b>c</a>; "d"`,
+			`C«x = » <«<a><b>» T«c» <«</a>» C«; "» L«d» C«"»`,
+		],
+		[
+			"an element that never closes is code, and the file reads on",
+			`x = <a>b; "c"`,
+			`C«x = <a>b; "» L«c» C«"»`,
+		],
+	])("%s", (_case, content, expected) => {
+		expect(regions("a.tsx", content)).toBe(expected);
+	});
+});
+
+describe("markup", () => {
+	test.each([
+		[
+			"HTML: text, a comment, tags and their values",
+			"a.html",
+			`<!-- it's --><p class="a\n b" id=x>Don't</p>`,
+			`#«<!-- it's -->» <«<p class="» L«a\n b» <«" id=» L«x» <«>» T«Don't» <«</p>»`,
+		],
+		[
+			"HTML: a script block is script, a style block text",
+			"a.html",
+			`<script>a = "b"</script><style>p{content:"'"}</style>`,
+			`<«<script>» C«a = "» L«b» C«"» <«</script><style>» T«p{content:"'"}» <«</style>»`,
+		],
+		[
+			"Vue: an interpolation is code, a binding's value a literal",
+			"a.vue",
+			`<p :class="{ a: b }">{{ c + 'd' }} it's</p>`,
+			`<«<p :class="» L«{ a: b }» <«">» C«{{ c + '» L«d» C«' }}» T« it's» <«</p>»`,
+		],
+		[
+			"Svelte: expressions in text, values and quoted values; a block's end",
+			"a.svelte",
+			`<p class="a {b ? 'c' : ''}" class:d={e}>{#if f}it's{/if}</p>`,
+			`<«<p class="» L«a » C«{b ? '» L«c» C«' : ''}» <«" class:d=» C«{e}» <«>» C«{#if f}» T«it's» C«{/if}» <«</p>»`,
+		],
+		[
+			"Astro: the frontmatter is script, an expression holds JSX",
+			"a.astro",
+			`---\nconst a = "b";\n---\n<ul>{c.map((d) => <li class="e">{d}</li>)}</ul>`,
+			`T«---» C«\nconst a = "» L«b» C«";\n» T«---\n» <«<ul>» C«{c.map((d) => » <«<li class="» L«e» <«">» C«{d}» <«</li>» C«)}» <«</ul>»`,
+		],
+	])("%s", (_case, path, content, expected) => {
+		expect(regions(path, content)).toBe(expected);
+	});
+});
+
+describe("tags, each read by its dialect's grammar", () => {
+	test.each([
+		[
+			"JSX: a value may be an element",
+			"a.tsx",
+			`x = <A icon=<I /> b="c" />`,
+			`C«x = » <«<A icon=<I /> b="» L«c» <«" />»`,
+		],
+		[
+			"JSX: a `/` not before the `>`, or a bare value, makes the tag none",
+			"a.tsx",
+			`x = <a / b>; y = <a b=c>; "d"`,
+			`C«x = <a / b>; y = <a b=c>; "» L«d» C«"»`,
+		],
+		[
+			"HTML: a `{` is a name's or a bare value's, and a `/` is passed over",
+			"a.html",
+			`<p {a}="b" c={d} / e=f/>g</p >`,
+			`<«<p {a}="» L«b» <«" c=» L«{d}» <« / e=» L«f/» <«>» T«g» <«</p >»`,
+		],
+		[
+			"Svelte: a spread, a value and the braces in a quoted value are code",
+			"a.svelte",
+			`<p {...a} b={c} d="e{f}">g</p>`,
+			`<«<p » C«{...a}» <« b=» C«{c}» <« d="» L«e» C«{f}» <«">» T«g» <«</p>»`,
+		],
+		[
+			"Astro: a spread and a value are code, with elements in them; a quoted value's braces are literal",
+			"a.astro",
+			`<p {...a} b={<i />} d="e{f}">g</p>`,
+			`<«<p » C«{...a}» <« b=» C«{» <«<i />» C«}» <« d="» L«e{f}» <«">» T«g» <«</p>»`,
+		],
+	])("%s", (_case, path, content, expected) => {
+		expect(regions(path, content)).toBe(expected);
+	});
+});
+
+describe("Markdown", () => {
+	test.each([
+		[
+			"prose, a fenced block in its language, a code span and raw HTML",
+			"a.md",
+			'```js\nconst a = \'b\';\n```\n\nDon\'t `x = "y"` <i class="z">w</i>',
+			'T«```js\n» C«const a = \'» L«b» C«\';\n» T«```\n\nDon\'t `» C«x = "» L«y» C«"» T«` » <«<i class="» L«z» <«">» T«w» <«</i>»',
+		],
+		[
+			"a fence in a language that holds no class list is text",
+			"a.md",
+			"```sh\necho 'hi'\n```\n",
+			"T«```sh\necho 'hi'\n```\n»",
+		],
+		[
+			"a `<` that opens no tag, and a tag its paragraph does not close, are prose",
+			"a.md",
+			"a < b and <c d\n\ne",
+			"T«a < b and <c d\n\ne»",
+		],
+		[
+			"a tag whose quoted value never closes is prose, though its paragraph ends in `>`",
+			"a.md",
+			'a <i title="b>',
+			'T«a <i title="b>»',
+		],
+		[
+			"MDX: an ESM block is script, a JSX tag's values markup or code, an expression code",
+			"a.mdx",
+			'import { X } from "x";\n\nDon\'t {y} <X a="b" c={d}>it\'s</X>',
+			'C«import { X } from "» L«x» C«";» T«\n\nDon\'t » C«{y}» T« » <«<X a="» L«b» <«" c=» C«{d}» <«>» T«it\'s» <«</X>»',
+		],
+	])("%s", (_case, path, content, expected) => {
+		expect(regions(path, content)).toBe(expected);
+	});
+});
+
+describe("siteAt", () => {
+	test("a site in code or a tag is written, by its region's quote rule; elsewhere it is read within its region", () => {
+		const content = `// cn("a")\nconst b = cn("c"); x = <p className="d">e</p>`;
+		const read = new Regions(content, "jsx");
+		expect(siteAt(read, content.indexOf("cn("))).toEqual({
+			written: false,
+			rule: "markup",
+			to: content.indexOf("\n") + 1,
+		});
+		expect(siteAt(read, content.lastIndexOf("cn("))).toEqual({
+			written: true,
+			rule: "script",
+			to: content.length,
+		});
+		expect(siteAt(read, content.indexOf("className"))).toEqual({
+			written: true,
+			rule: "markup",
+			to: content.length,
+		});
+		// A site in a string is written — markup in a string is markup — and read within it.
+		const html = 'h = `<div class="f">`;';
+		const inString = siteAt(new Regions(html, "script"), html.indexOf("class"));
+		expect(inString).toEqual({ written: true, rule: "markup", to: html.lastIndexOf("`") });
+	});
+});
+
+describe("a file that turns out not to be what a `<` began", () => {
+	test("reads in linear time however many type parameter lists it holds", () => {
+		// A `<` read as an element reads ahead until it is known not to be one;
+		// what those reads may cost is bounded by the file's length.
+		expectLinear(
+			"the regions of a file of type parameter lists",
+			(n) => "type F = <T>(x: T) => T;\n".repeat(n),
+			(content) => regions("a.tsx", content),
+			1_250,
+		);
+	});
+});
+
+describe("a template nested in its interpolations", () => {
+	test("is read however deep, as the expression walk reads it", () => {
+		// The walk keeps templates on a stack of its own (js-cursor.ts), so a
+		// region reading follows them as far as an expression's walk does, and
+		// the innermost interpolation is code with its string a literal.
+		const depth = 200;
+		const content = `${"`a${".repeat(depth)}on ? "p-2" : x${"}`".repeat(depth)}`;
+		const read = new Regions(content, "script");
+		expect(read.kindAt(content.indexOf("on ?"))).toBe("code");
+		expect(read.kindAt(content.indexOf("p-2"))).toBe("literal");
+		expect(read.kindAt(content.indexOf("a"))).toBe("literal");
+	});
+});

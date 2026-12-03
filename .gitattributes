@@ -1,0 +1,18 @@
+# Line endings are LF in the index and LF on checkout, on every platform.
+#
+# Three checks in this repository compare bytes, and every one of them fails
+# with a message that blames the wrong thing on a CRLF checkout:
+#
+#   - the golden fixtures (`__tests__/golden/fixtures/*/expected.css`), which
+#     are compared against freshly compiled CSS;
+#   - the generated files (`scripts/generators.mjs` lists them), which
+#     `__tests__/generated.test.ts` compares with what their generators write;
+#   - `pnpm api`, which splits `public-api.txt` on "\n" and would report every
+#     recorded name as removed or renamed.
+#
+# `eol=lf` is what makes that hold: `text=auto` alone still honours a
+# `core.autocrlf=true` checkout, which is the default a Windows install ships.
+# The binary files tracked here are test output that is to leave the index
+# (the screenshots under `.vitest-attachments/`); `text=auto` detects a binary
+# file and leaves it alone, so none needs a line of its own.
+* text=auto eol=lf

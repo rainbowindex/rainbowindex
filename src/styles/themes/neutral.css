@@ -1,0 +1,439 @@
+/*
+ * rainbowindex/themes/neutral.css — a complete semantic theme.
+ *
+ * Rainbow Index ships no scales of its own, on purpose: a token you did not
+ * define is a token nobody has to reason about. `rainbowindex/tailwind.css` is
+ * one opt-in opposite — Tailwind's names, for a project arriving from there.
+ * This is the other, and a different kind of thing: not a scale of literal
+ * values (`gray-500`, `text-lg`) but a set of **roles**.
+ *
+ *   @import "rainbowindex";
+ *   @import "rainbowindex/themes/neutral.css";
+ *
+ * That is the whole setup. No components, no JavaScript, no build step beyond
+ * the one you already have.
+ *
+ * ## Why roles rather than a palette
+ *
+ * `bg-gray-100` says what a thing looks like. `bg-component` says what it is
+ * for, and a second theme can answer differently without a single class
+ * changing anywhere in your markup. Every name below, and every control the
+ * theme imports, is part of a contract that `__tests__/styles/themes.test.ts`
+ * pins: any theme shipped here defines exactly this set, so a component styled
+ * against one is styled against all of them.
+ *
+ * That is also what makes the values swappable. Redeclare any token after this
+ * import and the later block wins:
+ *
+ *   @import "rainbowindex/themes/neutral.css";
+ *   @color { accent-solid: oklch(0.55 0.2 280) / oklch(0.75 0.14 280); }
+ *
+ * A role that is the same color as another by intent is an alias of it, as
+ * `accent-border-focus` is of `accent-solid`, and follows it. Every other step
+ * of the accent is a value of its own, so a retint redeclares each one.
+ *
+ * ## What this theme looks like
+ *
+ * Near-monochrome, in the Interfere design language: a white page on a grey
+ * shell (black in dark mode), translucent component fills that read on any
+ * surface, a three-step foreground (primary, secondary, tertiary) and one
+ * accent, oklch(0.6 0.08 250) in light and oklch(0.74 0.063 236) in
+ * dark. Colour beyond the accent is reserved for meaning: positive, warning,
+ * critical. The one exception is highlighted code, whose `syntax-*` roles
+ * colour a token by its kind.
+ *
+ * Every value is oklch or another role, and light and dark are declared as
+ * pairs throughout, so `dark:` needs no second theme and no class toggling. See
+ * docs/theming.md for how to drive that off a class or an attribute instead
+ * of `prefers-color-scheme`.
+ *
+ * Fills, edges and surfaces carry the design's values exactly, but for the
+ * warning fill, a step deeper so that clear words on it hold 3:1 as they do
+ * on the other status fills, and the hover and press steps of a status fill
+ * whose label the design set below 3:1, which move just far enough to hold
+ * it. Text roles whose design value
+ * misses WCAG 2.2 AA (4.5:1) on a light surface take the nearest darker step
+ * of the same hue, as the design does under `prefers-contrast: more`; the
+ * opaque tertiary mark and the critical placeholder move just far enough to
+ * clear 3:1; the dark warning and critical inks take their scale's text step,
+ * which clears the compiler's APCA floor (RI-1106); the light focus edge is
+ * the opaque accent, so it clears 3:1; and the dark accent fill, which is
+ * light, carries a dark label.
+ * `__tests__/styles/theme-contrast.test.ts` holds all of it.
+ *
+ * ## Why two files
+ *
+ * A theme is one file at one path because its path is the import contract:
+ * `rainbowindex/themes/<name>.css` activates the compiler, and a nested theme
+ * path is refused, so nothing climbs out of the directory. What the theme
+ * holds is its values: the roles, the scales and motion, below. The controls a
+ * skin applies — the named states and the `@utility` controls built over the
+ * roles — are written over role variables and role classes alone, so they are
+ * the same for every theme, and live in one package file beside the themes,
+ * `controls.css`, which this one imports first. The rules a theme applies to
+ * the page of its own accord, the touch height and still playback under
+ * reduced motion, hold no value of a theme's either, and are `page.css`, which
+ * it imports next. A second theme imports both and restates only the values.
+ * A reader of the theme reads it through its imports, as the compiler does.
+ */
+
+@import "../controls.css";
+@import "../page.css";
+
+@color {
+	/* Surfaces, from the furthest to the nearest. `shell` is the backdrop the
+	   app sits on; `page` and `container` the panels on it; `modal` a
+	   floating panel; `standout` the inverted surface of a tooltip or a
+	   toast. `card` and `sunken` are translucent, so they tint whatever they
+	   sit on. */
+	page: oklch(1 0 0) / oklch(0.15 0 0);
+	shell: oklch(0.973 0 0) / oklch(0 0 0);
+	container: oklch(1 0 0) / oklch(0.178 0 0);
+	container-recessed: oklch(0.991 0 0) / oklch(0.178 0 0);
+	modal: oklch(1 0 0) / oklch(0.252 0 0);
+	card: oklch(0 0 0 / 0.024) / oklch(1 0 0 / 0.035);
+	sunken: oklch(0 0 0 / 0.051) / oklch(0 0 0 / 0.4);
+	standout: oklch(0.244 0 0) / oklch(0.252 0 0);
+	overlay: oklch(0 0 0 / 0.4) / oklch(0 0 0 / 0.6);
+
+	/* The fill of a control, at rest, under the pointer and pressed. The
+	   `on-*` fills are for a control that sits on a surface of that kind:
+	   `strong` is a raised control on a container (a secondary button, a
+	   field), `subtle` a quieter one. */
+	component: oklch(0 0 0 / 0.059) / oklch(1 0 0 / 0.071);
+	component-hover: oklch(0 0 0 / 0.09) / oklch(1 0 0 / 0.106);
+	component-active: oklch(0 0 0 / 0.122) / oklch(1 0 0 / 0.133);
+	component-on-sunken: oklch(1 0 0) / oklch(0.285 0 0);
+	component-on-inverted: oklch(1 0 0 / 0.102) / oklch(0 0 0 / 0.102);
+	component-on-container-subtle: oklch(1 0 0) / oklch(1 0 0 / 0.035);
+	component-on-container-subtle-hover: oklch(1 0 0) / oklch(1 0 0 / 0.071);
+	component-on-container-strong: oklch(1 0 0) / oklch(1 0 0 / 0.071);
+	component-on-container-strong-hover: oklch(0.982 0 0) / oklch(1 0 0 / 0.106);
+
+	/* A control with no fill of its own, under the pointer and pressed. */
+	transparent-hover: oklch(0 0 0 / 0.059) / oklch(1 0 0 / 0.106);
+	transparent-active: oklch(0 0 0 / 0.059) / oklch(1 0 0 / 0.071);
+
+	/* Ink, in three steps and a disabled one. The translucent steps take
+	   their contrast from whatever is under them; the `-solid` steps are the
+	   same greys made opaque, for marks drawn over other marks. */
+	primary-foreground: oklch(0 0 0 / 0.875) / oklch(1 0 0 / 0.929);
+	paragraph-foreground: oklch(0 0 0 / 0.875) / oklch(1 0 0 / 0.8);
+	secondary-foreground: oklch(0 0 0 / 0.608) / oklch(1 0 0 / 0.686);
+	secondary-foreground-solid: oklch(0.493 0 0) / oklch(0.77 0 0);
+	tertiary-foreground: oklch(0 0 0 / 0.447) / oklch(1 0 0 / 0.392);
+	tertiary-foreground-solid: oklch(0.64 0 0) / oklch(0.554 0 0);
+	disabled-foreground: oklch(0 0 0 / 0.267) / oklch(1 0 0 / 0.333);
+
+	/* The accent, rebuilt from the design's blue around one hue. `-solid`
+	   is a fill and `on-accent-solid-foreground` the mark or label on it; the
+	   dark fill is light, so its label is dark. `-subtle` is a tint, and
+	   `on-accent-subtle-foreground` the text on it. */
+	accent-solid: oklch(0.6 0.08 250) / oklch(0.74 0.063 236);
+	accent-solid-hover: oklch(0.575 0.076 250) / oklch(0.769 0.055 236);
+	accent-solid-active: oklch(0.514 0.067 250) / oklch(0.825 0.041 236);
+	accent-solid-disabled: oklch(0.6 0.08 250 / 0.631) / oklch(0.74 0.063 236 / 0.725);
+	accent-subtle: oklch(0.6 0.08 250 / 0.098) / oklch(0.74 0.063 236 / 0.227);
+	accent-subtle-hover: oklch(0.6 0.08 250 / 0.165) / oklch(0.74 0.063 236 / 0.341);
+	accent-subtle-active: oklch(0.6 0.08 250 / 0.239) / oklch(0.74 0.063 236 / 0.42);
+	accent-foreground: oklch(0.535 0.078 250) / oklch(0.785 0.055 236);
+	on-accent-solid-foreground: oklch(1 0 0) / oklch(0.2 0.03 236);
+	on-accent-subtle-foreground: oklch(0.495 0.08 250) / oklch(0.871 0.041 236);
+
+	/* Status, in the same parts as the accent. */
+	positive-solid: oklch(0.641 0.133 157.7);
+	positive-solid-hover: oklch(0.611 0.127 158.2) / oklch(0.646 0.141 157.7);
+	positive-solid-active: oklch(0.543 0.112 159.5) / oklch(0.647 0.165 157.3);
+	positive-subtle: oklch(0.625 0.192 145.9 / 0.098) / oklch(0.881 0.211 155.4 / 0.118);
+	positive-subtle-hover: oklch(0.637 0.193 146.3 / 0.161) / oklch(0.88 0.212 155.8 / 0.176);
+	positive-subtle-active: oklch(0.604 0.178 147.2 / 0.231) / oklch(0.884 0.202 157.3 / 0.235);
+	positive-foreground: oklch(0.52 0.126 157.7) / oklch(0.885 0.193 156.9 / 0.671);
+	on-positive-solid-foreground: oklch(0.994 0.004 157.2) / oklch(1 0 0);
+	on-positive-subtle-foreground: oklch(0.481 0.127 154.5) / oklch(0.886 0.191 157 / 0.831);
+
+	/* The warning fill sits a step deeper than the design's orange, so clear
+	   words on it clear 3:1, as they do on the positive and critical fills. */
+	warning-solid: oklch(0.66 0.18 45);
+	warning-solid-hover: oklch(0.635 0.178 43.5) / oklch(0.672 0.172 47);
+	warning-solid-active: oklch(0.6 0.165 42.7) / oklch(0.678 0.162 49);
+	warning-subtle: oklch(0.777 0.173 66.1 / 0.161) / oklch(0.695 0.197 45.4 / 0.145);
+	warning-subtle-hover: oklch(0.759 0.177 60.6 / 0.29) / oklch(0.68 0.214 39.8 / 0.224);
+	warning-subtle-active: oklch(0.749 0.18 57.8 / 0.396) / oklch(0.69 0.208 42 / 0.29);
+	warning-foreground: oklch(0.556 0.188 37.6) / oklch(0.789 0.143 56.2);
+	on-warning-solid-foreground: oklch(0.994 0.004 45) / oklch(1 0 0);
+	on-warning-subtle-foreground: oklch(0.505 0.171 39.6) / oklch(0.789 0.143 56.2);
+
+	critical-solid: oklch(0.627 0.194 33.3);
+	critical-solid-hover: oklch(0.603 0.195 33.2) / oklch(0.664 0.179 34.1);
+	critical-solid-active: oklch(0.566 0.198 32.7) / oklch(0.683 0.131 34.9);
+	critical-subtle: oklch(0.636 0.25 30.7 / 0.031) / oklch(0.678 0.212 33.2 / 0.059);
+	critical-subtle-hover: oklch(0.624 0.237 31.9 / 0.094) / oklch(0.649 0.237 29.9 / 0.169);
+	critical-subtle-active: oklch(0.643 0.244 32 / 0.239) / oklch(0.646 0.238 29.9 / 0.325);
+	critical-foreground: oklch(0.558 0.195 33.2) / oklch(0.779 0.131 34.9);
+	critical-placeholder-foreground:
+		oklch(0.573 0.218 31.9 / 0.756) / oklch(0.779 0.131 34.9 / 0.655);
+	on-critical-solid-foreground: oklch(0.993 0.003 17.2) / oklch(1 0 0);
+	on-critical-subtle-foreground: oklch(0.528 0.195 33.4) / oklch(0.779 0.131 34.9);
+
+	/* The inverted action: near-black in light, near-white in dark. Text on
+	   `standout` uses its own two steps. */
+	inverted-solid: oklch(0 0 0 / 0.949) / oklch(1 0 0 / 0.949);
+	inverted-solid-hover: oklch(0 0 0 / 0.8) / oklch(1 0 0 / 0.8);
+	inverted-solid-active: oklch(0 0 0 / 0.702) / oklch(1 0 0 / 0.702);
+	on-inverted-foreground: oklch(1 0 0) / oklch(0 0 0);
+	on-standout-primary-foreground: oklch(1 0 0) / oklch(1 0 0 / 0.929);
+	on-standout-secondary-foreground: oklch(1 0 0 / 0.502);
+	border-on-standout: oklch(1 0 0 / 0.102) / oklch(1 0 0 / 0.051);
+
+	/* A control that refuses a press: its fill and its ink. A field's
+	   disabled fill is one step stronger in dark. */
+	disabled: oklch(0 0 0 / 0.059) / oklch(1 0 0 / 0.035);
+	field-disabled: oklch(0 0 0 / 0.059) / oklch(1 0 0 / 0.102);
+
+	/* Lines. `border-default` separates, `subtle` barely, `strong` draws the
+	   edge of an empty control. `accent-border-focus` is keyboard focus. */
+	border-default: oklch(0 0 0 / 0.059) / oklch(1 0 0 / 0.071);
+	border-subtle: oklch(0 0 0 / 0.024) / oklch(1 0 0 / 0.035);
+	border-strong: oklch(0 0 0 / 0.149) / oklch(1 0 0 / 0.173);
+	border-strong-solid: oklch(0.885 0 0) / oklch(0.348 0 0);
+	border-inverted: oklch(0 0 0) / oklch(1 0 0);
+	indicator-border: oklch(0.885 0 0) / oklch(0.402 0 0);
+	accent-border-default: oklch(0.6 0.08 250 / 0.325) / oklch(0.74 0.063 236 / 0.498);
+	accent-border-subtle: oklch(0.6 0.08 250 / 0.239) / oklch(0.74 0.063 236 / 0.42);
+	accent-border-focus: accent-solid;
+	positive-border-default: oklch(0.587 0.169 148.3 / 0.322) / oklch(0.889 0.189 158.3 / 0.294);
+	positive-border-subtle: oklch(0.604 0.178 147.2 / 0.231) / oklch(0.884 0.202 157.3 / 0.235);
+	warning-border-default: oklch(0.733 0.185 53.4 / 0.49) / oklch(0.713 0.191 48.8 / 0.361);
+	warning-border-subtle: oklch(0.749 0.18 57.8 / 0.396) / oklch(0.69 0.208 42 / 0.29);
+	critical-border-default: oklch(0.632 0.239 32.1 / 0.314) / oklch(0.672 0.216 30.8 / 0.392);
+	critical-border-subtle: oklch(0.648 0.24 32.9 / 0.173) / oklch(0.633 0.248 29.7 / 0.259);
+
+	/* A code block's well and the rule between its header and body, at the
+	   top level and nested inside a raised surface. */
+	code-divider: oklch(0.955 0 0) / oklch(0.252 0 0);
+	code-background-nested: oklch(1 0 0) / oklch(0.313 0 0);
+	code-divider-nested: oklch(0.955 0 0) / oklch(0.348 0 0);
+
+	/* The ink of each kind of token in highlighted code, one role for each
+	   category a highlighter paints, as with `::highlight(ri-<category>)`.
+	   Eight hues in all: a keyword is violet, a function blue, a string
+	   green, a literal orange, a type gold, a name coral, an operator cyan,
+	   and a comment the opaque secondary grey. Each reads at 4.5:1 on every code well in both modes. */
+	syntax-string: oklch(0.5 0.13 145) / oklch(0.82 0.12 145);
+	syntax-comment: secondary-foreground-solid;
+	syntax-regexp: oklch(0.51 0.1 225) / oklch(0.8 0.09 220);
+	syntax-punctuation: syntax-comment;
+	syntax-operator: syntax-regexp;
+	syntax-keyword: oklch(0.5 0.19 320) / oklch(0.79 0.12 320);
+	syntax-constant: oklch(0.53 0.12 60) / oklch(0.8 0.1 60);
+	syntax-number: syntax-constant;
+	syntax-variable: oklch(0.52 0.15 22) / oklch(0.78 0.1 22);
+	syntax-property: syntax-regexp;
+	syntax-attribute: syntax-constant;
+	syntax-selector: syntax-variable;
+	syntax-tag: syntax-variable;
+	syntax-type: oklch(0.52 0.11 82) / oklch(0.85 0.1 85);
+	syntax-function: oklch(0.51 0.17 262) / oklch(0.79 0.1 255);
+
+	/* The colours the `@shadow` block composes. A shadow lights the two
+	   modes differently, so a layer that only one mode draws is transparent
+	   in the other: light mode drops a soft shadow, dark mode draws a faint
+	   light edge instead. */
+	shadow-inner: oklch(0 0 0 / 0) / oklch(1 0 0 / 0.071);
+	shadow-drop-1: oklch(0 0 0 / 0.059) / oklch(0 0 0 / 0);
+	shadow-drop-2: oklch(0 0 0 / 0.102) / oklch(0 0 0 / 0);
+	shadow-drop-3: oklch(0 0 0 / 0.051) / oklch(0 0 0 / 0);
+	shadow-border: oklch(0 0 0 / 0.071) / oklch(1 0 0 / 0.071);
+	shadow-xl-inner: shadow-inner;
+	shadow-xl-drop-1: shadow-drop-1;
+	shadow-xl-drop-2: oklch(0 0 0 / 0.051);
+	shadow-xl-drop-3: oklch(0 0 0 / 0.149);
+	shadow-large-edge: oklch(0.845 0 0 / 0.294) / oklch(0 0 0 / 0);
+	shadow-large-edge-dark: oklch(0 0 0 / 0) / oklch(0.476 0 0 / 0.303);
+	shadow-large-key: oklch(0 0 0 / 0.059) / oklch(0 0 0 / 0.149);
+	shadow-large-near: oklch(0 0 0 / 0.102) / oklch(0 0 0 / 0);
+	shadow-large-near-dark: oklch(0 0 0 / 0) / oklch(0 0 0 / 0.4);
+	shadow-large-far: oklch(0 0 0 / 0.051) / oklch(0 0 0 / 0);
+	shadow-large-far-dark: oklch(0 0 0 / 0) / oklch(0 0 0 / 0.502);
+}
+
+/* Sizes only: a heading, a paragraph and a caption say how big they are, and
+   the weight is a separate choice. Captions are the small print of a
+   control; `code-*` sizes monospace text to sit beside the body sizes. */
+@text {
+	heading-1: 56px, 56px;
+	heading-2: 44px, 56px;
+	heading-3: 36px, 44px;
+	heading-4: 28px, 36px;
+	heading-5: 24px, 32px;
+	heading-6: 20px, 24px;
+	body-lg: 18px, 24px;
+	body-base: 15px, 24px;
+	body-sm: 13px, 20px;
+	caption-lg: 12px, 16px;
+	caption-base: 11px, 16px;
+	caption-sm: 10px, 16px;
+	caption-xs: 8px, 12px;
+	code-sm: 13px, 20px;
+	code-xs: 12px, 16px;
+}
+
+/* Two weights and no more: `normal` for text, `medium` for the other
+   elements — a control's label, a heading, a badge. A state never changes a
+   weight: a hovered, pressed, selected or disabled control keeps its own. */
+@weight {
+	normal: 400;
+	medium: 500;
+}
+
+/* `tight` is a heading's tracking; `wider` spaces an uppercase caption. */
+@tracking {
+	tight: -0.01em;
+	none: 0;
+	wider: 0.05em;
+}
+
+/* The design's radius scale, 2px to 24px. A nested corner is its parent's
+   radius less the inset between them, so a 12px well with a 4px inset holds
+   an 8px control. */
+@rounded {
+	xs: 2px;
+	sm: 4px;
+	md: 6px;
+	lg: 8px;
+	xl: 10px;
+	\32 xl: 12px;
+	\33 xl: 16px;
+	\34 xl: 20px;
+	\35 xl: 24px;
+}
+
+/* `border` is a hairline edge and nothing else. `default` lifts a control off
+   its surface, `large` a card or a panel, `extra-large` a popup. Each layer
+   reads a colour above, so a mode that does not draw it draws nothing. */
+@shadow {
+	border: 0 0 0 1px var(--color-shadow-border);
+	default:
+		0 0 0 0.5px var(--color-shadow-inner) inset,
+		0 0 0 0.5px var(--color-shadow-drop-1),
+		0 1px 1px -1px var(--color-shadow-drop-2),
+		0 1px 2px 0 var(--color-shadow-drop-3);
+	large:
+		0 0 0 0.5px var(--color-shadow-large-edge),
+		0 0 0 1px var(--color-shadow-large-edge-dark),
+		0 2px 3px -2px var(--color-shadow-large-key),
+		0 3px 12px -4px var(--color-shadow-large-near),
+		0 3px 8px -2px var(--color-shadow-large-near-dark),
+		0 4px 16px -8px var(--color-shadow-large-far),
+		0 4px 12px -4px var(--color-shadow-large-far-dark);
+	extra-large:
+		0 0 0 0.5px var(--color-shadow-xl-inner) inset,
+		0 0 0 0.5px var(--color-shadow-xl-drop-1),
+		0 8px 40px 0 var(--color-shadow-xl-drop-2),
+		0 12px 32px -16px var(--color-shadow-xl-drop-3);
+}
+
+@spacing {
+	base: 0.25rem;
+}
+
+/* The layers of the page, from the bar that stays in view to the toast over
+   everything: a modal window and its veil, then a popup, which can open from
+   inside one, then a tooltip, which can name a control inside either. A part
+   names its layer, never a number, so the order is kept in one place. */
+@z {
+	sticky: 40;
+	modal: 50;
+	popup: 60;
+	tooltip: 70;
+	toast: 80;
+}
+
+@breakpoint {
+	sm: 40rem;
+	md: 48rem;
+	lg: 64rem;
+	xl: 80rem;
+	\32 xl: 96rem;
+}
+
+/* Motion is part of the theme, not of a component: a dialog and a sheet should
+   agree about how fast this system moves. `fast` is for what answers the
+   pointer at once: a fill, an edge, a colour. `normal` is for a popup that
+   scales in and a panel that folds. `slow` is for what travels across the
+   screen, such as a drawer.
+
+   A skin reads each as a variable, `--duration-fast` or `--ease-standard`, in
+   a `transition` of its own, and not as a class. `duration-fast` sets one
+   `transition-duration` on the element, and a part that travels on one timing
+   and fades on another needs two of each, which one class cannot give it. It
+   leaves an animation alone: `animate-duration-*` is what times one. */
+@duration {
+	fast: 150ms;
+	normal: 200ms;
+	slow: 300ms;
+}
+
+/* `standard` is the design's default curve, for a change in place. `out`
+   decelerates, for something that arrives or unfolds. `spring` leaves fast
+   and settles long, with no overshoot, for something that travels. */
+@ease {
+	standard: cubic-bezier(0.4, 0, 0.2, 1);
+	out: cubic-bezier(0, 0, 0.2, 1);
+	spring: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+/* Every entrance names only its `from` state, so the resting state is whatever
+   the element already is, and is timed by the motion roles above, so a
+   project that retimes `normal` or `standard` retimes its popups with its
+   transitions. `pulse` and `turn` keep times of their own: a loop's period is
+   not a change's duration. */
+@animate {
+	pulse {
+		animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+
+		@keyframes pulse {
+			0%,
+			100% {
+				opacity: 1;
+			}
+
+			50% {
+				opacity: 0.5;
+			}
+		}
+	}
+
+	popup-in {
+		animation: popup-in var(--duration-normal) var(--ease-standard);
+
+		@keyframes popup-in {
+			from {
+				opacity: 0;
+				transform: scale(0.95);
+			}
+		}
+	}
+
+	overlay-in {
+		animation: overlay-in var(--duration-normal) var(--ease-standard);
+
+		@keyframes overlay-in {
+			from {
+				opacity: 0;
+			}
+		}
+	}
+
+	/* One spoke of eight at a time, for the mark of work whose length nobody
+	   knows: `loader-mark` below. */
+	turn {
+		animation: turn 800ms steps(8) infinite;
+
+		@keyframes turn {
+			to {
+				rotate: 360deg;
+			}
+		}
+	}
+}

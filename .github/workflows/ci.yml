@@ -1,0 +1,89 @@
+name: CI
+
+# This file is the gate, defined once. It runs on every push and PR, and
+# release.yml calls it whole (`workflow_call`) before it packs anything, so a
+# release passes exactly the checks a pull request does — a step added here is
+# added to both.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+# One run per ref: a force-push or a second commit on a PR cancels the run it
+# supersedes, so the queue never fills with stale checks. `github.workflow`
+# names the caller when release.yml runs this file, so the release's gate and
+# the CI run for the same push sit in different groups and never cancel each
+# other.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: check (node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["20.19", "24"]
+    env:
+      # No network in CI: font weights come from the bundled fallbacks instead
+      # of Google Fonts, so a Google outage can never turn the suite red.
+      RI_OFFLINE: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # Every job here runs the whole devDependency tree and none uses git,
+          # so the job token has no business sitting in .git/config.
+          persist-credentials: false
+
+      - name: Set up the workspace
+        uses: ./.github/actions/setup
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Check
+        # Format, types, lint, the unit suite and the built artifacts. The unit
+        # suite includes the published-surface check
+        # (`__tests__/entries/public-api.test.ts`): it reads sources, so it
+        # needs no build and no step of its own.
+        run: pnpm check
+
+  examples:
+    name: examples build
+    runs-on: ubuntu-latest
+    # A framework integration breaks in ways the unit suite cannot see — a
+    # plugin ordering change, a scan glob that misses a framework's source
+    # directory, a snapshot that does not survive a bundler's module boundary.
+    # Each example is a real build of a real app, and each app's stylesheet is
+    # then checked for the classes only its framework's path puts there.
+    timeout-minutes: 20
+    env:
+      RI_OFFLINE: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # As in `check`: third-party code, no git.
+          persist-credentials: false
+
+      - name: Set up the workspace
+        # Builds the engine too: the root `prepare` script runs during install,
+        # and it is the one build this job has. The ordering is load-bearing:
+        # pnpm links each example's `rainbowindex` bin from this package's `bin`
+        # field at install time and *silently skips* the link when dist/cli.mjs
+        # is not there yet, and a later build never creates it, so the
+        # examples' CLI steps would die with `rainbowindex: not found`. Do not
+        # move this build out of `prepare`.
+        uses: ./.github/actions/setup
+
+      - name: Build every example and check its stylesheet
+        # A scan that finds nothing still builds: an empty stylesheet is valid
+        # CSS. `examples:build` runs examples/verify.mjs after the builds, which
+        # is what fails instead.
+        run: pnpm examples:build
