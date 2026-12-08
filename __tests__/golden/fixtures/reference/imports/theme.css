@@ -1,0 +1,9 @@
+@import "rainbowindex";
+
+@color {
+	brand: 0.18 220;
+}
+
+@rounded {
+	card: 0.75rem;
+}

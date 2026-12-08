@@ -114,8 +114,8 @@ Both codes throw, and neither can be silenced.
 
 | Code | Cause | Fix |
 | --- | --- | --- |
-| `RI-0001` | The PostCSS plugin failed with an unexpected error. Thrown. The message carries the file, line, column and a hint. | Read the location. Correct the CSS near it, or correct the `@source` patterns or the `cwd` option. |
-| `RI-0002` | An integration's option can't be used. Thrown where the plugin or the rule is made. The PostCSS plugin's `cwd` isn't a string, holds null bytes or is relative, or its `aliases` isn't an object of paths (a key with a `*`, a value that isn't a path). A lint rule's option isn't an object, names a key the rule doesn't take or holds a value of another type. A bundler plugin's (`rainbowindex/unplugin`) options aren't an object or name a key it doesn't take, its `cwd` (or the deprecated `root`) isn't a string or its `snapshot` isn't a boolean. | Pass an absolute `cwd`, and write `aliases` as `{ "@": "./src" }`. Give a lint rule only the options [lint.md](lint.md#options) lists, each of its type. |
+| `RI-0001` | The PostCSS plugin failed with an unexpected error. Thrown. The message carries the file, the line and column where the failure has them, and for a CSS syntax error a hint. | Read the location. Correct the CSS near it, or correct the `@source` patterns or the `cwd` option. |
+| `RI-0002` | An integration's option can't be used. Thrown where the plugin or the rule is made. A `cwd` isn't a path: it isn't a string, or it holds a null byte. The PostCSS plugin, the bundler plugins and the lint rules read `cwd` alike, and all 3 say `"cwd" must be a path`. The PostCSS plugin's `aliases` isn't an object of paths (a key with a `*`, a value that isn't a path). A lint rule's option isn't an object, names a key the rule doesn't take or holds a value of another type. A bundler plugin's (`rainbowindex/unplugin`) options aren't an object or name a key other than `cwd`. | Pass `cwd` as a path, absolute or relative to the working directory, and write `aliases` as `{ "@": "./src" }`. Give a lint rule only the options [lint.md](lint.md#options) lists, each of its type. |
 
 ## 10xx · Compilation and directives
 
@@ -131,7 +131,7 @@ Both codes throw, and neither can be silenced.
 | `RI-1012` | A directive didn't parse. It was skipped. | Balance the braces. Add the semicolons. |
 | `RI-1013` | A warning limit was reached: the cap of 200, or the point where only the 20 slots held for errors are left. Further warnings were dropped. | Correct the earlier warnings. A flood usually has one root cause. |
 | `RI-1014` | `generate-types` can't write a name into a type literal, because it holds a quote, a backtick, a backslash or a `${`. No name a directive accepts does, so this is a backstop. | Rename the token. |
-| `RI-1015` | An `@utility` body above 10,000 characters. The directive was skipped. Also an invalid PostCSS `sources` glob. | Shrink the body. Correct the glob. |
+| `RI-1015` | An `@utility` body above 10,000 characters. The directive was skipped. | Shrink the body. |
 | `RI-1016` | An `@custom` selector above 2,000 characters. The directive was skipped. | Shorten it. |
 | `RI-1017` | An invalid `@custom` name, or none: `@custom { … }` names no variant. Also a name a built-in variant already answers, which is asked first, so the declaration never applies: `open`, a breakpoint the theme declares, any `data-…` or `aria-…`, `group-thing` once `thing` is a variant. The variant was skipped. | Start with a lowercase letter. Use ASCII letters, digits, hyphens and underscores. Rename a variant a built-in answers. |
 | `RI-1018` | `full` on a spacing-scale utility: padding, margin, gap, space or scroll padding. It resolves to `100%`, and the message names the class. | Use `p-[100%]` if that's the intent. |
@@ -143,7 +143,7 @@ Both codes throw, and neither can be silenced.
 | `RI-1024` | `@fluid` `max` isn't above `min`. | Make `max` larger. |
 | `RI-1025` | An invalid `@fluid` unit. | Use `vw`, `vi`, `vmin`, `vmax`, `cqw`, `cqi`, `cqmin` or `cqmax`. |
 | `RI-1026` | A `multiplier` on `@fluid text` or on a named range, or a value of 1 or less. | Use it only on spacing, with a number above 1. |
-| `RI-1027` | An invalid `@fluid` range name. | Use letters, digits, hyphens and underscores. |
+| `RI-1027` | An invalid `@fluid` range name. | Use letters, marks, digits, hyphens and underscores, the characters the source scanner reads in a class name. |
 | `RI-1028` | An `@register` name without `--`. | Add the `--` prefix. |
 | `RI-1029` | A typed `@register` entry without `initial-value`. Browsers ignore it, so it was dropped. | Add `initial-value` or use `syntax: "*"`. |
 | `RI-1030` | An `@register` name declared twice. The last wins. | Remove the earlier one. |
@@ -241,7 +241,7 @@ These carry no position in your CSS, so only the whole-file comment reaches them
 | `RI-1401` | No source files matched the globs. `rainbowindex scan`, which has nothing to show without one, stops on it. | Correct the `@source` paths, or the globs passed to the command. |
 | `RI-1402` | A glob failed or timed out after 30 seconds. | Correct the pattern. |
 | `RI-1403` | The scanner couldn't read a source file. | Check that it exists and its permissions. |
-| `RI-1404` | A pattern was rejected: absolute, empty, a null byte or `..`. Also an unreadable candidate CSS file. | Keep patterns relative and inside the project. |
+| `RI-1404` | A pattern was rejected: absolute, empty, a null byte or `..`. An `@source` pattern, a PostCSS `sources` pattern and a CLI glob alike. The pattern was skipped. Also an unreadable candidate CSS file. | Keep patterns relative and inside the project. |
 | `RI-1405` | A source file above 1 MB. Skipped. | Exclude it or split it. |
 | `RI-1406` | Inline `@source` content above 100 KB. Skipped. | Shrink it. |
 | `RI-1407` | Variant-group input above 500,000 characters. It's read as written, with its groups unexpanded. | Split the input. |

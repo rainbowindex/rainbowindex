@@ -9,25 +9,22 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { cliContext } from "../../src/cli/context.js";
 import { planTypes } from "../../src/cli/generate-types.js";
-import { parsed } from "../helpers/cli.js";
-import { captureTerminal } from "../helpers/console.js";
+import { MAX_DIRECTIVE_INPUT_SIZE } from "../../src/directives/extract.js";
+import { captureCommands } from "../helpers/cli.js";
 import { throwsDiagnostic } from "../helpers/diagnostics.js";
-import { ACTIVATE, read, testProject } from "../helpers/test-project.js";
+import { entry, read, testProject } from "../helpers/test-project.js";
 
-const THEME = `${ACTIVATE}@color { brand: oklch(0.7 0.2 250); }\n@text { lg: 1.25rem, 1.4; }\n@weight { bold: 700; }\n@utility card { padding: 1rem; }\n@utility tab-* { tab-size: var(--value); }\n`;
+const THEME = entry(
+	`@color { brand: oklch(0.7 0.2 250); }\n@text { lg: 1.25rem, 1.4; }\n@weight { bold: 700; }\n@utility card { padding: 1rem; }\n@utility tab-* { tab-size: var(--value); }\n`,
+);
 
 const FILE = "rainbowindex-env.d.ts";
 
-const out = captureTerminal();
-
-/** The context a command runs with in `root`, printing into `out`. */
-const contextIn = (root: string) => cliContext(root, { stdio: out });
+const cli = captureCommands();
 
 /** Run `rainbowindex generate-types <argv>` in `root`, as the command line runs it. */
-const generate = (root: string, ...argv: string[]) =>
-	parsed(["generate-types", ...argv]).runWith(contextIn(root));
+const generate = (root: string, ...argv: string[]) => cli.run(root, ["generate-types", ...argv]);
 
 describe("generateTypes", () => {
 	it("writes the declaration file for the resolved theme", async () => {
@@ -44,7 +41,7 @@ describe("generateTypes", () => {
 		expect(types).toContain(`| \`\${NumericRoot}-\${number}\``);
 		expect(types).toContain(`| \`tab-\${string}\``);
 		expect(types).toContain("| (string & {});");
-		expect(out.logs).toContain(`[rainbowindex] Wrote: ${FILE}`);
+		expect(cli.logs).toContain(`[rainbowindex] Wrote: ${FILE}`);
 	});
 
 	it("drops the escape hatch under --strict and rewrites its own output", async () => {
@@ -68,9 +65,11 @@ describe("generateTypes", () => {
 	 */
 	it("types a non-ASCII name, in every position it writes one", async () => {
 		const root = testProject({
-			"src/app.css": `${ACTIVATE}@color { café: 0.18 330; }\n@text { ふわっ: 1rem; }\n@weight { café: 650; }\n@breakpoint { café: 40rem; }\n@utility café-* { color: red; }\n`,
+			"src/app.css": entry(
+				"@color { café: 0.18 330; }\n@text { ふわっ: 1rem; }\n@weight { café: 650; }\n@breakpoint { café: 40rem; }\n@utility café-* { color: red; }\n",
+			),
 		});
-		const plan = await planTypes({ cssFile: "src/app.css", strict: true }, contextIn(root));
+		const plan = await planTypes({ cssFile: "src/app.css", strict: true }, cli.contextIn(root));
 		expect(plan.notes).toEqual([]);
 		await generate(root, "--css", "src/app.css", "--strict");
 
@@ -91,7 +90,7 @@ describe("generateTypes", () => {
 	});
 
 	it("rejects a CSS file over the size limit, as build does", async () => {
-		const root = testProject({ "big.css": "b".repeat(5_242_881) });
+		const root = testProject({ "big.css": "b".repeat(MAX_DIRECTIVE_INPUT_SIZE + 1) });
 		await expect(generate(root, "--css", "big.css")).rejects.toThrow(
 			throwsDiagnostic("RI-1019", "exceeds 5 MB limit"),
 		);

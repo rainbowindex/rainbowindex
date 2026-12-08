@@ -16,15 +16,30 @@ import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { BRAND_SPACING } from "../helpers/fixture-css.js";
-import { ACTIVATE } from "../helpers/test-project.js";
+import { entry } from "../helpers/test-project.js";
 import rainbowindexPostCSS from "../../src/integrations/postcss/index.js";
-import { compiledAs, declared, preflightsIn } from "../helpers/compiled-css.js";
+import {
+	compiledAs,
+	declarationsOf,
+	declared,
+	lastResetHeadings,
+	preflightsIn,
+	readRules,
+	rulesOn,
+	tokenLayer,
+	tokenLayersIn,
+} from "../helpers/compiled-css.js";
 import { describeOnBuild } from "../helpers/dist.js";
-import { linkedViteApp, viteBuild } from "../helpers/vite-app.js";
+import { expectInOrder } from "../helpers/order.js";
+import { linkedViteApp, viteBuild } from "./vite-app.js";
 
 const describeBuilt = describeOnBuild({ reads: ["dist/index.css"] });
 
-const ENTRY = `${ACTIVATE}${BRAND_SPACING}`;
+const ENTRY = entry(BRAND_SPACING);
+
+/** The declarations of the rule Vite renamed the CSS module's `.name` to (`._name_hash_1`), by property. */
+const moduleRule = (css: string, name: string) =>
+	readRules(css).find(({ selector }) => selector.startsWith(`._${name}_`))?.own;
 
 describeBuilt("vite build — a CSS module that applies classes", { timeout: 60_000 }, () => {
 	it("expands against the entry's theme and leaves the entry's tokens alone", async () => {
@@ -38,9 +53,10 @@ describeBuilt("vite build — a CSS module that applies classes", { timeout: 60_
 		const { css, codes } = await viteBuild(root);
 
 		// The module's own rule, with the project's role resolved.
-		const rule = /\._btn_[\w-]*\s*\{([^}]*)\}/.exec(css);
-		expect(rule?.[1]).toContain("background-color: var(--color-brand-500)");
-		expect(rule?.[1]).toContain("padding-inline: calc(4 * var(--spacing))");
+		expect(moduleRule(css, "btn")).toEqual({
+			"background-color": "var(--color-brand-500)",
+			"padding-inline": "calc(4 * var(--spacing))",
+		});
 		expect(codes).toEqual([]);
 
 		// One base in the bundle, not two: the project's spacing is what the app
@@ -48,14 +64,20 @@ describeBuilt("vite build — a CSS module that applies classes", { timeout: 60_
 		expect(declared(css, "spacing")).toEqual(["0.5rem"]);
 		expect(preflightsIn(css)).toBe(1);
 		// The entry's own compile, once.
-		expect(css.match(/\.flex\s*\{/g)).toHaveLength(1);
+		expect(rulesOn(css, ".flex")).toHaveLength(1);
 		// The stop is declared twice — the entry used it too, and the module cannot
 		// know that without the source scan its compile does not run — with the same
 		// value, and the module's copy at zero specificity, so the entry's `:root`
 		// wins wherever the two meet.
 		const [entryStop, moduleStop] = declared(css, "color-brand-500");
 		expect(moduleStop).toBe(entryStop);
-		expect(css.indexOf(":where(:root)")).toBeGreaterThan(css.indexOf(":root {"));
+		const rules = readRules(css);
+		const declaring = (selector: string) =>
+			rules.findIndex((rule) => rule.selector === selector && "--color-brand-500" in rule.own);
+		expectInOrder([
+			["the entry's :root", declaring(":root")],
+			["the module's :where(:root)", declaring(":where(:root)")],
+		]);
 	});
 
 	it("declares a token only the module applies, which the entry left out", async () => {
@@ -80,14 +102,18 @@ describeBuilt("vite build — a CSS module that applies classes", { timeout: 60_
 		]);
 		expect(declared(css, "text-huge")).toEqual(["4rem"]);
 		expect(declared(css, "text-huge-leading")).toEqual(["1.1"]);
-		expect(css).toMatch(/:where\(:root\)\s*\{[^}]*--color-brand-500:/);
+		expect(tokenLayer(css)).toContainEqual(expect.stringMatching(/^--color-brand-500: /));
 		// And still nothing else: one base in the bundle, the entry's.
 		expect(declared(css, "spacing")).toEqual(["0.5rem"]);
 		expect(preflightsIn(css)).toBe(1);
-		// One token layer in the bundle, the entry's: every other `:root` here is
-		// preflight's (the root defaults, and `interpolate-size`).
-		expect(css.match(/^:root \{$/gm)).toHaveLength(2);
-		expect(css.match(/:where\(:root\) \{/g)).toHaveLength(1);
+		// One `:root` of tokens in the bundle, the entry's: every other `:root` here
+		// is preflight's (the root defaults, and `interpolate-size`), and declares
+		// none. And one zero-specificity block, the module's.
+		const tokens = rulesOn(css, ":root").filter(({ own }) =>
+			Object.keys(own).some((prop) => prop.startsWith("--")),
+		);
+		expect(tokens).toHaveLength(1);
+		expect(tokenLayersIn(css)).toBe(1);
 	});
 
 	it("declares the baseline its rules read when the project has no entry", async () => {
@@ -103,9 +129,9 @@ describeBuilt("vite build — a CSS module that applies classes", { timeout: 60_
 
 		const { css, codes } = await viteBuild(root);
 
-		expect(css).toContain("padding-inline: calc(4 * var(--spacing))");
+		expect(moduleRule(css, "btn")).toEqual({ "padding-inline": "calc(4 * var(--spacing))" });
 		expect(declared(css, "spacing")).toEqual(["0.25rem"]);
-		expect(css).toMatch(/:where\(:root\)\s*\{/);
+		expect(tokenLayer(css)).toContain("--spacing: 0.25rem;");
 		// Still nothing an entry owns, and the reason is still reported.
 		expect(compiledAs(css)).toBe("referencing");
 		expect(codes).toEqual(["RI-1615"]);
@@ -134,8 +160,8 @@ describeBuilt("vite build — an entry whose theme lives in an @import", { timeo
 
 		expect(declared(css, "spacing")).toEqual(["0.5rem"]);
 		expect(compiledAs(css)).toBe("entry");
-		expect(css.match(/\.flex\s*\{/g)).toHaveLength(1);
-		expect(css).not.toContain(":where(:root)");
+		expect(rulesOn(css, ".flex")).toHaveLength(1);
+		expect(tokenLayersIn(css)).toBe(0);
 		expect(codes).toEqual([]);
 	});
 });
@@ -163,10 +189,16 @@ describeBuilt("vite build — a stylesheet is judged by its own source", { timeo
 	function expectOneEntry(css: string): void {
 		expect(compiledAs(css)).toBe("entry");
 		expect(declared(css, "spacing")).toEqual(["0.5rem"]);
-		expect(css.indexOf("font-size: 2rem")).toBeGreaterThan(
-			css.lastIndexOf("h1, h2, h3, h4, h5, h6 {"),
+		const h1 = readRules(css).find(
+			({ selector, own }) => selector === "h1" && own["font-size"] === "2rem",
 		);
-		expect(css).toMatch(/\n\.bg-brand-500\s*\{/);
+		expectInOrder([
+			["preflight's last heading reset", lastResetHeadings(css)],
+			["the author's h1", h1?.node.source?.start?.offset ?? -1],
+		]);
+		expect(declarationsOf(css, ".bg-brand-500")).toEqual({
+			"background-color": "var(--color-brand-500)",
+		});
 	}
 
 	it.each([

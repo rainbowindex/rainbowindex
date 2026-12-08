@@ -13,19 +13,26 @@ import {
 	createTokenUsage,
 	type ReadonlyTokenUsage,
 	recordTokenReferences,
-} from "../theme/token-refs.js";
+} from "../theme/tokens/token-refs.js";
 import type { Diagnostic } from "../diagnostics.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
-import { BoundedMap, weakMemo } from "../memo.js";
+import { perThemeCache } from "../memo.js";
 import type { CSSDeclaration } from "../utilities/result.js";
 import { resolveUtility } from "../utilities/index.js";
 import { parseUtility } from "../utilities/parser.js";
 import type { ParsedUtility } from "../utilities/result.js";
 import { unresolvedArbitraryWarning } from "./arbitrary-warning.js";
 import { collect } from "../report.js";
-import type { CascadeKey } from "../cascade/ordering.js";
+import { type CascadeKey, compareRules } from "../cascade/ordering.js";
 import { resolveClass, unresolvedInMarkup } from "../cascade/resolve-class.js";
-import { applyVariantWrappers, placeUnderBranch } from "../cascade/wrappers.js";
+import { resolveVariantStack } from "../cascade/variants.js";
+import {
+	type AppliedVariants,
+	applyVariantWrappers,
+	placeUnderBranch,
+	type VariantWrapper,
+} from "../cascade/wrappers.js";
+import { compareCodeUnits } from "../text.js";
 import { printRule } from "./rule-printer.js";
 import { SUPPORT_BLOCKS, type SupportBlock } from "./support-blocks.js";
 
@@ -55,10 +62,11 @@ interface EntryBase {
  * Everything compiling one class comes to, captured once per (theme, class)
  * and replayed on hits, so nothing in it is ever mutated.
  *
- * A marker (`group`, `peer/item`) is valid AND ruleless, and it is its own case
- * here rather than the inspector's to tell apart, because the compile loop and
- * `validate()` both read this one entry; the alternative is a validator that
- * passes a class the compiler discards.
+ * A class can be valid and ruleless: a marker (`group`, `peer/item`), or a
+ * defined class that declares nothing. Each is its own case here rather than a
+ * reader's to tell apart, and what every reader asks of the kinds — whether the
+ * class is valid ({@link isValidEntry}), where it sorts ({@link compareEntries})
+ * — is answered below, once.
  */
 export type ClassCompileEntry =
 	| (EntryBase & {
@@ -73,7 +81,15 @@ export type ClassCompileEntry =
 			readonly support: readonly SupportBlock[];
 	  })
 	/** A marker, or a defined class that declares nothing: valid, and ruleless (cascade/resolve-class.ts). */
-	| (EntryBase & { readonly kind: "marker" | "empty" })
+	| (EntryBase & {
+			readonly kind: "marker" | "empty";
+			/**
+			 * The selector the class shows in place of a rule: a marker's anchor, the
+			 * one a `group-*` or `peer-*` variant matches on its element (`.group`);
+			 * for a class that declares nothing, the selector its rule would have.
+			 */
+			readonly selector: string;
+	  })
 	| (EntryBase & {
 			readonly kind: "unknown-utility";
 			/** RI-1002, held back because it is only emitted for authored classes.
@@ -91,6 +107,11 @@ function recordOf(diagnostics: readonly Diagnostic[], tokenReading: string): Cla
 	const tokens = createTokenUsage();
 	const readsTokens = recordTokenReferences(tokenReading, tokens);
 	return diagnostics.length > 0 || readsTokens ? { ...tokens, diagnostics } : null;
+}
+
+/** The class's selector under each branch of its variants. */
+function branchesOf(parsed: ParsedUtility, wrappers: readonly VariantWrapper[]): AppliedVariants[] {
+	return applyVariantWrappers(`.${escapeSelector(parsed.raw)}`, wrappers);
 }
 
 /**
@@ -117,12 +138,19 @@ function compileClassEntry(raw: string, theme: ResolvedTheme): ClassCompileEntry
 					arbitraryWarning: unresolvedArbitraryWarning(parsed),
 					recorded,
 				};
-			default:
-				return { kind: resolved.reason, parsed, recorded };
+			case "marker":
+				return { kind: "marker", parsed, selector: `.${escapeSelector(parsed.utility)}`, recorded };
+			case "empty": {
+				// Its variants resolved, or the class would be an unknown variant.
+				const stack = resolveVariantStack(parsed.variants, theme);
+				const wrappers = stack.ok ? stack.wrappers : [];
+				const selector = branchesOf(parsed, wrappers)[0].selector;
+				return { kind: "empty", parsed, selector, recorded };
+			}
 		}
 	}
 
-	const branches = applyVariantWrappers(`.${escapeSelector(parsed.raw)}`, resolved.wrappers);
+	const branches = branchesOf(parsed, resolved.wrappers);
 	const text = printRule(
 		branches.map((branch) => placeUnderBranch(resolved.result, branch)),
 		theme,
@@ -140,12 +168,43 @@ function compileClassEntry(raw: string, theme: ResolvedTheme): ClassCompileEntry
 }
 
 /**
+ * Whether a class is valid: it has a rule, or it is ruleless by design — a
+ * marker, or a defined class that declares nothing.
+ */
+export function isValidEntry(
+	entry: ClassCompileEntry,
+): entry is Extract<ClassCompileEntry, { kind: "rule" | "marker" | "empty" }> {
+	return entry.kind === "rule" || entry.kind === "marker" || entry.kind === "empty";
+}
+
+/** Where an entry sorts before anything else is compared: see {@link compareEntries}. */
+function placeOf(entry: ClassCompileEntry): number {
+	return entry.kind === "rule" ? 2 : entry.kind === "marker" ? 1 : 0;
+}
+
+/**
+ * The emission order of two classes. Rules sort by their cascade key, then
+ * their selector (`compareRules`), then their text, so the order classes were
+ * listed in never reaches the output. A class with no rule sorts before every
+ * rule: first one nothing places — unknown, or declaring nothing — which keeps
+ * the place it was written in, then a marker, by the anchor it puts on its
+ * element. Two classes this leaves equal are one class, or two with no place.
+ */
+export function compareEntries(a: ClassCompileEntry, b: ClassCompileEntry): number {
+	if (a.kind === "rule" && b.kind === "rule") {
+		return compareRules(a, b) || compareCodeUnits(a.rule.css, b.rule.css);
+	}
+	if (a.kind === "marker" && b.kind === "marker") return compareCodeUnits(a.selector, b.selector);
+	return placeOf(a) - placeOf(b);
+}
+
+/**
  * Per-theme, per-class compile memo. A class's compile output is a pure
  * function of (raw class, theme) — the utility/variant resolvers read no other
  * mutable state — and entries (including CompiledRule objects) are never
  * mutated after creation, so sharing them across compilations and compiler
  * instances is safe. Watch rebuilds present the same theme identity (see
- * `analyzeProjectCSSMemo` in compile/analyze.ts) and skip re-parsing and
+ * `keptThemeAnalysis` in compile/analyze.ts) and skip re-parsing and
  * re-resolving every unchanged class.
  *
  * Steady-state size is the project's whole scanned token vocabulary, so the
@@ -153,9 +212,7 @@ function compileClassEntry(raw: string, theme: ResolvedTheme): ClassCompileEntry
  * rebuild and defeat the memo.
  */
 export const CLASS_COMPILE_MEMO_CAP = 50_000;
-const classMemoOf = weakMemo(
-	(_theme: ResolvedTheme) => new BoundedMap<string, ClassCompileEntry>(CLASS_COMPILE_MEMO_CAP),
-);
+const classMemoOf = perThemeCache<ResolvedTheme, string, ClassCompileEntry>(CLASS_COMPILE_MEMO_CAP);
 
 /**
  * One class compiled against a theme, from the memo: what the compile loop

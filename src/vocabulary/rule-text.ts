@@ -1,26 +1,22 @@
 /**
- * A class's text written into a rule: what refuses it, how it decodes, and the
- * text a declaration takes.
+ * The text a class writes into a rule, read once for every place it lands
+ * ({@link ruleText}): an arbitrary value, a value after a `/`, a variant's
+ * selector, a `@custom` declaration's selector, a functional utility's bare
+ * suffix.
  *
- * An arbitrary value, an arbitrary property's value, a functional utility's bare
- * suffix and a variant's selector text all land in a stylesheet, where a `;`
- * ends a declaration and a delimiter left open holds the rest of the file. A
- * class whose text cannot be written is refused whole, never edited: taking a
- * part out writes what nobody wrote, and what is left can spell what was taken
- * out. So {@link refusalOf} reads the text as it would be written, folded and
- * decoded, and {@link declarationText} answers with that same text.
+ * Each lands in a stylesheet, where a `;` ends a declaration and a delimiter
+ * left open holds the rest of the file. A class whose text cannot be written is
+ * refused whole, never edited: taking a part out writes what nobody wrote, and
+ * what is left can spell what was taken out. So every place reads its text the
+ * same way, in one order — capped, cleaned, decoded, then refused — and the
+ * refusal reads the very text the rule takes. What differs between places is
+ * data, one policy per {@link RuleTextKind}, never the order of the steps.
  *
- * Browser-safe, importing the class grammar and the leaves only: selector text
- * (vocabulary/selector-text.ts) reads it, and `ri()` reads selector text.
+ * Browser-safe, importing the class grammar and the leaves only.
  */
 
-import {
-	asciiLowercase,
-	CC_AT,
-	CC_PAREN_OPEN,
-	CSS_WHITESPACE_CHARS,
-	CSS_WHITESPACE_CLASS,
-} from "../chars.js";
+import { asciiLowercase, CC_AT, CC_PAREN_OPEN } from "../chars.js";
+import { CSS_WHITESPACE_CHARS, CSS_WHITESPACE_CLASS } from "../css/whitespace.js";
 import { unescapeIdent } from "../css/escape.js";
 import { CSS_NAME_CLASS } from "../css/names.js";
 import { arbitraryParts } from "./arbitrary.js";
@@ -66,7 +62,7 @@ const CONFUSABLE_RE = /[\uff01-\uff5e\ufe10-\ufe6f\u2028\u2029]/g;
  * become. Only those ranges: NFKC over the whole value would also rewrite
  * ligatures, CJK and emoji in a `content` value or a font name.
  */
-export function foldConfusables(text: string): string {
+function foldConfusables(text: string): string {
 	return text.replace(CONFUSABLE_RE, (ch) =>
 		ch === "\u2028" || ch === "\u2029" ? " " : ch.normalize("NFKC"),
 	);
@@ -151,17 +147,26 @@ function holdsVector(text: string): boolean {
 	);
 }
 
-/**
- * Why `folded` cannot be written into a rule, or null when it can. `folded` has
- * been through {@link foldConfusables}. Structure and an open delimiter come
- * first because selector text, which may hold an at-rule, refuses only those.
- */
-export function refusalOf(folded: string): Refusal | null {
-	if (STRUCTURE_BREAK_RE.test(folded)) return "structure";
-	if (!closesEveryDelimiter(folded)) return "unclosed";
-	if (holdsAtRule(folded)) return "at-rule";
-	return holdsVector(folded) ? "vector" : null;
+/** The refusals in the order one is named: the first that holds is the answer. */
+const REFUSALS: readonly Refusal[] = ["structure", "unclosed", "at-rule", "vector"];
+
+/** Whether folded text holds what each {@link Refusal} names. */
+const HOLDS: Readonly<Record<Refusal, (folded: string) => boolean>> = {
+	structure: (folded) => STRUCTURE_BREAK_RE.test(folded),
+	unclosed: (folded) => !closesEveryDelimiter(folded),
+	"at-rule": holdsAtRule,
+	vector: holdsVector,
+};
+
+/** The first of `refuses` that `folded` holds, in {@link REFUSALS} order, or null. */
+function refusalIn(folded: string, refuses: ReadonlySet<Refusal>): Refusal | null {
+	for (const refusal of REFUSALS) {
+		if (refuses.has(refusal) && HOLDS[refusal](folded)) return refusal;
+	}
+	return null;
 }
+
+const EVERY_REFUSAL: ReadonlySet<Refusal> = new Set(REFUSALS);
 
 // ---------------------------------------------------------------------------
 // Decoding
@@ -185,7 +190,7 @@ export function encodeArbitraryValue(value: string): string {
  * contains a space, and `_` is a legal name character that the `(--my_pad)`
  * shorthand accepts, so `var(--my_pad)` keeps it.
  */
-export function decodeArbitraryValue(value: string): string {
+function decodeArbitraryValue(value: string): string {
 	// Fast path: no underscore means nothing to decode (escapes only matter
 	// when they precede an underscore).
 	if (!value.includes("_")) return addWhitespaceAroundMathOperators(value);
@@ -214,10 +219,10 @@ export function decodeArbitraryValue(value: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// The text a declaration takes
+// The text a rule takes
 // ---------------------------------------------------------------------------
 
-/** Maximum allowed length for arbitrary bracket values to prevent oversized CSS output. */
+/** The longest arbitrary text, as written, a class may write into a rule: a value or a variant's selector. */
 export const MAX_ARBITRARY_VALUE_LENGTH = 500;
 
 /** Printable ASCII only: no control characters, no confusables to fold. */
@@ -235,47 +240,158 @@ function cleanText(text: string): string {
 }
 
 /**
- * Why a class's text, as written, would be refused, read the way
- * {@link declarationText} reads it: what the engine reports (RI-1002).
+ * Where a class's text is written, which decides how it is read:
+ *
+ * - `value`: a declaration's value, what a bracket or an arbitrary property
+ *   holds. Cleaned and decoded, and refused for anything a {@link Refusal}
+ *   names.
+ * - `slash-value`: a bracket after a `/` — a modifier, a line height, a fluid
+ *   endpoint — read as a `value` is, except that text cleaning would change is
+ *   refused: an alpha or a length there has to read as written.
+ * - `selector`: a `[…]` variant's text, decoded (`has-[.a_.b]` is `:has(.a .b)`)
+ *   and written as decoded. Selector text may be an at-rule, so only structure
+ *   and a delimiter left open refuse it. It is repeated in every rule that uses
+ *   it, so the decoded text is held to the cap as well as the written one.
+ * - `declared-selector`: a `@custom` declaration's selector or at-rule, CSS the
+ *   author wrote: nothing decoded, so an underscore is an underscore, and refused
+ *   as a `selector` is. Its length is the declaration's to cap (RI-1016).
+ * - `suffix`: a functional `@utility`'s bare suffix (`glow-4`), written as is and
+ *   refused for anything a {@link Refusal} names.
+ *
+ * Text written as is keeps its confusables and control characters, and is
+ * refused for what it holds once they are folded.
+ */
+export type RuleTextKind = "value" | "slash-value" | "selector" | "declared-selector" | "suffix";
+
+/**
+ * Why a rule takes no text: a {@link Refusal} of what it holds, or its shape —
+ * nothing to write (`empty`), past the cap (`too-long`), or changed by cleaning
+ * where it has to read as written (`unclean`).
+ */
+export type NoRuleText = Refusal | "empty" | "too-long" | "unclean";
+
+/** The text a rule takes, or why it takes none. */
+export type RuleText =
+	| { readonly text: string; readonly refused: null }
+	| { readonly text: null; readonly refused: NoRuleText };
+
+/** How one {@link RuleTextKind} reads its text. */
+interface TextPolicy {
+	/** The longest text taken as written. */
+	readonly max: number;
+	/** Whether the text the rule takes is held to the cap too. */
+	readonly capsRuleText: boolean;
+	/** Text cleaning would change: cleaned and written so, refused, or kept as written. */
+	readonly unclean: "clean" | "refuse" | "keep";
+	/** Whether the arbitrary spelling is decoded ({@link decodeArbitraryValue}). */
+	readonly decode: boolean;
+	/** What the text is refused for. */
+	readonly refuses: ReadonlySet<Refusal>;
+}
+
+const SELECTOR_REFUSALS: ReadonlySet<Refusal> = new Set<Refusal>(["structure", "unclosed"]);
+
+const VALUE: TextPolicy = {
+	max: MAX_ARBITRARY_VALUE_LENGTH,
+	capsRuleText: false,
+	unclean: "clean",
+	decode: true,
+	refuses: EVERY_REFUSAL,
+};
+
+const POLICIES: Readonly<Record<RuleTextKind, TextPolicy>> = {
+	value: VALUE,
+	"slash-value": { ...VALUE, unclean: "refuse" },
+	selector: { ...VALUE, capsRuleText: true, unclean: "keep", refuses: SELECTOR_REFUSALS },
+	"declared-selector": {
+		max: Number.POSITIVE_INFINITY,
+		capsRuleText: false,
+		unclean: "keep",
+		decode: false,
+		refuses: SELECTOR_REFUSALS,
+	},
+	suffix: {
+		max: Number.POSITIVE_INFINITY,
+		capsRuleText: false,
+		unclean: "keep",
+		decode: false,
+		refuses: EVERY_REFUSAL,
+	},
+};
+
+/**
+ * What RI-1002 reads: a value's policy at any length, because a class that
+ * holds a refused character is told why however long it is.
+ */
+const REPORTED: TextPolicy = { ...VALUE, max: Number.POSITIVE_INFINITY };
+
+/** No text, and why. */
+function refused(why: NoRuleText): RuleText {
+	return { text: null, refused: why };
+}
+
+/** {@link ruleText} under one policy: capped, cleaned, decoded, then refused, in that order. */
+function readText(written: string, policy: TextPolicy): RuleText {
+	if (written.length > policy.max) return refused("too-long");
+	let text = written;
+	if (policy.unclean !== "keep") {
+		const cleaned = cleanText(written);
+		if (cleaned !== written && policy.unclean === "refuse") return refused("unclean");
+		text = cleaned;
+	}
+	if (text === "") return refused("empty");
+	if (policy.decode) text = decodeArbitraryValue(text);
+	if (policy.capsRuleText && text.length > policy.max) return refused("too-long");
+	// Cleaned text is folded already; text kept as written is refused as folded.
+	const refusal = refusalIn(
+		policy.unclean === "keep" ? foldConfusables(text) : text,
+		policy.refuses,
+	);
+	return refusal === null ? { text, refused: null } : refused(refusal);
+}
+
+/**
+ * The text a rule takes for `written`, written where `kind` says, or why it
+ * takes none. `written` is the text alone: a bracket's or a hint's delimiters
+ * are the caller's to take off.
+ */
+export function ruleText(written: string, kind: RuleTextKind): RuleText {
+	return readText(written, POLICIES[kind]);
+}
+
+/**
+ * Why a class's text, as written, would be refused, read as a value is at any
+ * length: what the engine reports (RI-1002).
  */
 export function refusalOfWritten(text: string): Refusal | null {
-	return refusalOf(decodeArbitraryValue(cleanText(text)));
+	const why = readText(text, REPORTED).refused;
+	return isRefusal(why) ? why : null;
+}
+
+/** Whether a rule takes no text for what the text holds, rather than for its shape. */
+function isRefusal(why: NoRuleText | null): why is Refusal {
+	return why !== null && (REFUSALS as readonly NoRuleText[]).includes(why);
 }
 
 /**
- * The text a declaration takes for `inner`, what a bracket or an arbitrary
- * property holds, or null when it can take none: empty, past the length cap, or
- * refused ({@link refusalOf}). `inner` carries no type hint: the split takes it
- * off first (vocabulary/arbitrary.ts).
- */
-export function declarationText(inner: string): string | null {
-	if (inner.length > MAX_ARBITRARY_VALUE_LENGTH) return null;
-	const cleaned = cleanText(inner);
-	if (cleaned === "") return null;
-	const decoded = decodeArbitraryValue(cleaned);
-	return refusalOf(decoded) === null ? decoded : null;
-}
-
-/**
- * {@link declarationText} of one `[…]`, or null for a token that is not one
- * bracket: `[3px]/[7]` is a value and a modifier.
+ * The text a declaration takes for one `[…]` ({@link ruleText}, `value`), or null
+ * for a token that is not one bracket: `[3px]/[7]` is a value and a modifier.
  */
 export function bracketText(token: string): string | null {
 	if (!isBracketed(token) || modifierIndex(token) !== -1) return null;
-	return declarationText(token.slice(1, -1));
+	return ruleText(token.slice(1, -1), "value").text;
 }
 
 /**
  * A `[…]` written after a `/` — a modifier, a line height, a second fluid
- * endpoint — read as a value, or null. A modifier carries no hint, so a bracket
- * that opens with one is refused, and so is one cleaning would change, because
- * what follows a `/` is an alpha or a length that has to read as written.
+ * endpoint — read as a value ({@link ruleText}, `slash-value`), or null. A
+ * modifier carries no hint, so a bracket that opens with one is refused.
  */
 export function readBracketAfterSlash(token: string): string | null {
 	if (!isBracketed(token)) return null;
 	const parts = arbitraryParts(token);
 	if (parts === null || parts.hint !== null || parts.modifier !== null) return null;
-	return cleanText(parts.written) === parts.written ? declarationText(parts.written) : null;
+	return ruleText(parts.written, "slash-value").text;
 }
 
 /**

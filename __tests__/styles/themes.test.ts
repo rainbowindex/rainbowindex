@@ -18,40 +18,46 @@
  * from the `@utility` and `@custom` blocks of the controls every theme
  * imports.
  *
- * Each theme is read as a build reads it, its import of the controls inlined
- * (`themeText`, helpers/theme-sheet.ts). Read from `src/styles/`, not `dist/`, so this runs under
- * `pnpm test` with no build.
+ * Each theme is read as a build reads it, its import of the controls inlined.
+ * Read from `src/styles/`, not `dist/`, so this runs under `pnpm test` with no
+ * build.
  */
 
-import { join } from "node:path";
+import type { Root } from "postcss";
 import { describe, expect, it } from "vitest";
-import { analyzeProjectCSS } from "../../src/compile/analyze.js";
-import { BARE_SCALE_KEY } from "../../src/theme/scales.js";
 import { hasRIActivation } from "../../src/directives/activation.js";
 import { createClassInspector } from "../../src/engine/inspector.js";
-import { messagesOf, withCode } from "../helpers/diagnostics.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
-import { defaultTheme } from "../helpers/theme.js";
-import { ALL_COLOR_ROLES, COLOR_ROLES, contractClass } from "../helpers/theme-roles.js";
-import { declarationsOf, rootVariables, underReducedMotion } from "../helpers/compiled-css.js";
+import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
+import { BARE_SCALE_KEY } from "../../src/theme/scales.js";
+import {
+	declarationsOf,
+	readRules,
+	rootVariables,
+	underReducedMotion,
+} from "../helpers/compiled-css.js";
+import { withCode } from "../helpers/diagnostics.js";
 import {
 	compileAfterTheme,
 	controlsTheme,
 	readShippedTheme,
+	shippedThemes,
 	themeText,
-} from "../helpers/theme-sheet.js";
-import { shippedThemes, THEME, THEMES } from "../helpers/workspace.js";
+} from "../helpers/shipped-styles.js";
+import { compileStylesheet } from "../helpers/stylesheet.js";
+import { readTheme, shippedDefaults } from "../helpers/theme.js";
+import { ALL_COLOR_ROLES, COLOR_ROLES, contractClass } from "./theme-roles.js";
 
 const themeFiles = shippedThemes();
 
-/** The theme the skins are drawn against, whose roles every theme fills. */
-const REFERENCE = readShippedTheme(THEME).theme;
+/** The default theme as a build reads it: the one the skins are drawn against, whose roles every theme fills. */
+const REFERENCE_READ = readShippedTheme();
+const REFERENCE = REFERENCE_READ.theme;
 
 /** The controls every theme imports, whose utilities and states every theme defines. */
 const SHARED = controlsTheme();
 
 /** The classes a scale's names make: `<prefix>-<name>`, and the bare key as the bare class. */
-const classesOf = (prefix: string, scale: Readonly<Record<string, unknown>>): string[] =>
+const scaleClasses = (prefix: string, scale: Readonly<Record<string, unknown>>): string[] =>
 	Object.keys(scale).map((name) => (name === BARE_SCALE_KEY ? prefix : `${prefix}-${name}`));
 
 /**
@@ -67,13 +73,13 @@ const CONTRACT = {
 	...Object.fromEntries(
 		Object.entries(COLOR_ROLES).map(([group, roles]) => [group, roles.map(contractClass)]),
 	),
-	type: classesOf("text", REFERENCE.text),
-	weight: classesOf("font", REFERENCE.weights),
-	tracking: classesOf("tracking", REFERENCE.tracking),
+	type: scaleClasses("text", REFERENCE.text),
+	weight: scaleClasses("font", REFERENCE.weights),
+	tracking: scaleClasses("tracking", REFERENCE.tracking),
 	// The radii the theme names, and the pill every theme keeps.
-	radii: [...classesOf("rounded", REFERENCE.radii), "rounded-full"],
-	shadow: classesOf("shadow", REFERENCE.shadows),
-	motion: classesOf("animate", REFERENCE.animations),
+	radii: [...scaleClasses("rounded", REFERENCE.radii), "rounded-full"],
+	shadow: scaleClasses("shadow", REFERENCE.shadows),
+	motion: scaleClasses("animate", REFERENCE.animations),
 	// A functional `name-*` utility is named by one of its classes.
 	controls: SHARED.customUtilities.map(({ name, functional }) => (functional ? `${name}-1` : name)),
 	// A state is named by a class under it, and so is a breakpoint.
@@ -100,14 +106,13 @@ const ROLE_VARIABLES = (
 	] as const
 ).flatMap(([prefix, scale]) => Object.keys(scale).map((name) => `--${prefix}-${name}`));
 
-/** A theme's text as a build reads it, its controls in place. */
-const source = (theme: string) => themeText(join(THEMES, theme));
-
-/** Compile `css` after the theme, as an app's entry stylesheet does. */
-const compileAfter = (theme: string, css = "") => compileAfterTheme(join(THEMES, theme), css);
+/** `css` compiled after the shipped theme `theme`, as an app's entry stylesheet compiles it, parsed. */
+async function rootAfter(css = "", theme?: string): Promise<Root> {
+	return (await compileAfterTheme(css, theme)).result.root;
+}
 
 /** The colours a theme's `@shadow` values compose: the layers of a lift, not roles of their own. */
-function shadowLayers(theme: ReturnType<typeof analyzeProjectCSS>["theme"]): Set<string> {
+function shadowLayers(theme: ResolvedTheme): Set<string> {
 	return new Set(
 		Object.values(theme.shadows).flatMap((value) =>
 			[...String(value).matchAll(/var\(--color-([\w-]+)/g)].map(([, name]) => name),
@@ -119,13 +124,17 @@ it("ships at least one theme", () => {
 	expect(themeFiles.length).toBeGreaterThan(0);
 });
 
+it("reads the reference theme, whose scales the contract lists, with nothing to report", () => {
+	expect(REFERENCE_READ.codes).toEqual([]);
+});
+
 describe.each(themeFiles)("%s", (theme) => {
-	const analysis = analyzeProjectCSS(source(theme));
+	const analysis = readShippedTheme(theme);
 
 	it("compiles with no warnings", () => {
 		// A preset that warns warns on every build of every project that imports
 		// it, and the user cannot fix it. Nothing deprecated, nothing malformed.
-		expect(messagesOf(analysis)).toEqual([]);
+		expect(analysis.warnings).toEqual([]);
 	});
 
 	describe.each(Object.entries(CONTRACT))("%s", (_group, classes) => {
@@ -148,7 +157,7 @@ describe.each(themeFiles)("%s", (theme) => {
 	it("gives every colour it defines a row in the role table, unless a shadow composes it", () => {
 		// A role with no row would be required of no theme and measured by no
 		// contrast rule: the row is where it says how it is measured, or why not.
-		const engine = new Set(Object.keys(defaultTheme().colors));
+		const engine = new Set(Object.keys(shippedDefaults().colors));
 		const layers = shadowLayers(analysis.theme);
 		const listed = new Set(ALL_COLOR_ROLES.map(({ role }) => role));
 		const unlisted = Object.keys(analysis.theme.colors).filter(
@@ -165,15 +174,15 @@ describe.each(themeFiles)("%s", (theme) => {
 		// label carries a token of its own, and a mid-tone fill is unreadable as
 		// text by design. The contract above names each role by the class it is
 		// for, so compiling all of them is the whole question.
-		const result = await compileStylesheet(source(theme), Object.values(CONTRACT).flat());
+		const result = await compileStylesheet(themeText(theme), Object.values(CONTRACT).flat());
 		expect(withCode(result, "RI-1106")).toEqual([]);
 	});
 
 	it("gives every duration, curve, weight and tracking a variable that a skin can read", async () => {
 		const variables = rootVariables(
-			await compileAfter(
-				theme,
+			await rootAfter(
 				`.part { --reads: ${ROLE_VARIABLES.map((name) => `var(${name})`).join(" ")}; }`,
+				theme,
 			),
 		);
 		for (const name of ROLE_VARIABLES) expect(variables[name], name).toMatch(/\S/);
@@ -218,12 +227,9 @@ describe("the cost of importing one", () => {
 		// `.inset-ring`, `.inset-ring-critical` — because the entry's `@apply`
 		// collection read the directive bodies as well as the user's own CSS.
 		// The utility applies those classes; the app does not.
-		const root = await compileAfter("neutral.css");
-		const rules: string[] = [];
-		root.walkRules(/^\./, (rule) => {
-			rules.push(rule.selector);
-		});
-		expect(rules.sort()).toEqual([]);
+		const root = await rootAfter();
+		const rules = readRules(root).filter(({ selector }) => selector.startsWith("."));
+		expect(rules.map(({ selector }) => selector)).toEqual([]);
 		// Nor does a role reach `:root` before something reads it.
 		expect(
 			Object.keys(rootVariables(root)).filter((name) => ROLE_VARIABLES.includes(name)),
@@ -231,7 +237,7 @@ describe("the cost of importing one", () => {
 	});
 
 	it("brings a field's weight into `:root` once a field is used", async () => {
-		const root = await compileAfter("neutral.css", ".part { @a field-box; }");
+		const root = await rootAfter(".part { @a field-box; }");
 		expect(rootVariables(root)["--weight-normal"]).toBe("400");
 		expect(declarationsOf(root, ".part")["font-weight"]).toBe("var(--weight-normal)");
 	});
@@ -239,10 +245,10 @@ describe("the cost of importing one", () => {
 
 describe("swappability", () => {
 	it("lets a project redeclare any token after the import", () => {
-		const withOverride = analyzeProjectCSS(
-			`${source("neutral.css")}\n@color { accent-solid: oklch(0.55 0.2 280) / oklch(0.75 0.14 280); }`,
+		const withOverride = readTheme(
+			`${themeText()}\n@color { accent-solid: oklch(0.55 0.2 280) / oklch(0.75 0.14 280); }`,
 		);
-		expect(messagesOf(withOverride)).toEqual([]);
+		expect(withOverride.warnings).toEqual([]);
 		const inspect = createClassInspector(withOverride.theme);
 		expect(inspect.validate("bg-accent-solid").ok).toBe(true);
 		// The override reached the emitted CSS, not just the token table — a
@@ -257,8 +263,7 @@ describe("swappability", () => {
 		// Redeclared the way every token is, a duration reaches whatever reads its
 		// variable, such as a field's fade. Nothing reads it through
 		// `duration-fast`, so no animation on a control changes speed.
-		const root = await compileAfter(
-			"neutral.css",
+		const root = await rootAfter(
 			`@duration { fast: 100ms; }\n.part { @a field-box field-focus field-invalid control-disabled; }`,
 		);
 		expect(rootVariables(root)["--duration-fast"]).toBe("100ms");
@@ -266,20 +271,18 @@ describe("swappability", () => {
 			.filter(([prop]) => prop.startsWith("transition") || prop === "--paint-transition")
 			.map(([, value]) => value);
 		expect(transitions.join(" ")).toContain("var(--duration-fast)");
-		const animations: string[] = [];
-		root.walkRules((rule) => {
-			if (underReducedMotion(rule)) return;
-			rule.each((node) => {
-				if (node.type === "decl" && node.prop.startsWith("animation"))
-					animations.push(`${rule.selector}: ${node.prop}`);
-			});
-		});
+		const animations = readRules(root).flatMap(({ node, selector, own }) =>
+			underReducedMotion(node)
+				? []
+				: Object.keys(own)
+						.filter((prop) => prop.startsWith("animation"))
+						.map((prop) => `${selector}: ${prop}`),
+		);
 		expect(animations).toEqual([]);
 	});
 
 	it("times the entrances by the motion roles, so retiming one retimes them", async () => {
-		const root = await compileAfter(
-			"neutral.css",
+		const root = await rootAfter(
 			"@duration { normal: 120ms; }\n.popup { @a animate-popup-in; }\n.veil { @a animate-overlay-in; }",
 		);
 		const variables = rootVariables(root);
@@ -294,8 +297,7 @@ describe("swappability", () => {
 
 describe("shared control geometry", () => {
 	it("lifts a resting field and gives an invalid field one inset critical contour", async () => {
-		const root = await compileAfter(
-			"neutral.css",
+		const root = await rootAfter(
 			".rest { @a field-box; }\n.invalid { @a field-box field-invalid; }",
 		);
 		const declarations = (selector: string) => declarationsOf(root, selector);
@@ -308,10 +310,7 @@ describe("shared control geometry", () => {
 	});
 
 	it("draws keyboard focus as an outline that leaves the box and its elevation alone", async () => {
-		const root = await compileAfter(
-			"neutral.css",
-			".part { @a control-base shadow-default focus-ring; }",
-		);
+		const root = await rootAfter(".part { @a control-base shadow-default focus-ring; }");
 		const declarations = declarationsOf(root, ".part");
 		expect(declarations.outline).toBe("2px solid var(--color-accent-border-focus)");
 		expect(declarations["box-shadow"]).toContain("--ri-shadow");
@@ -319,16 +318,12 @@ describe("shared control geometry", () => {
 	});
 
 	it("supports system and application motion preferences without retiming normal controls", async () => {
-		const root = await compileAfter("neutral.css");
 		// What each trigger turns down: the app's attribute, or the system's query.
 		const still = { attribute: {} as Record<string, string>, media: {} as Record<string, string> };
-		root.walkRules((rule) => {
-			const trigger = underReducedMotion(rule);
-			if (trigger === null) return;
-			rule.walkDecls((decl) => {
-				still[trigger][decl.prop] = decl.value;
-			});
-		});
+		for (const { node, own } of readRules(await rootAfter())) {
+			const trigger = underReducedMotion(node);
+			if (trigger !== null) Object.assign(still[trigger], own);
+		}
 		expect(still.attribute).toMatchObject({
 			"animation-duration": "0s",
 			"transition-duration": "0s",

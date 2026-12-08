@@ -9,22 +9,21 @@
 
 import { describe, expect, it } from "vitest";
 import { parseArgs } from "../../src/cli/args.js";
-import type { StopRequested } from "../../src/cli/build-command.js";
 import { COMMANDS } from "../../src/cli/commands.js";
-import { cliContext } from "../../src/cli/context.js";
 import { printHelp } from "../../src/cli/help.js";
 import { escapeRegExp } from "../../src/text.js";
-import { parsed, SUBCOMMANDS } from "../helpers/cli.js";
-import { captureConsole, captureTerminal, consoleFromHere } from "../helpers/console.js";
+import { captureCommands, parsed, SUBCOMMANDS } from "../helpers/cli.js";
+import { expectRules } from "../helpers/compiled-css.js";
+import { captureConsole, consoleFromHere } from "../helpers/console.js";
 import { throwsDiagnostic } from "../helpers/diagnostics.js";
 import { eventually } from "../helpers/eventually.js";
 import { readRepoFile } from "../helpers/repo.js";
-import { ACTIVATE, read, testProject } from "../helpers/test-project.js";
+import { entry, read, testProject } from "../helpers/test-project.js";
 
 /** A project `build` compiles one class out of. */
 const PROJECT = {
 	"src/App.tsx": '<div className="flex" />',
-	"src/index.css": `${ACTIVATE}@source "./src/**/*.tsx";\n`,
+	"src/index.css": entry('@source "./src/**/*.tsx";\n'),
 };
 
 describe("printHelp", () => {
@@ -214,25 +213,21 @@ describe("running an invocation", () => {
 	// That every path a flag names for a command to write to is held to the
 	// project the run is in is cli-contracts.test.ts's, for every such flag.
 
-	const out = captureTerminal();
-
-	/** Run what `argv` parses to in `root`, printing into `out`. */
-	const run = (argv: string[], root: string, stopRequested?: StopRequested) =>
-		parsed(argv).runWith(cliContext(root, { stdio: out }), stopRequested);
+	const cli = captureCommands();
 
 	it("writes the CSS to stdout when no -o names a file", async () => {
 		const root = testProject(PROJECT);
-		await run(["--css", "src/index.css"], root);
-		expect(out.stdout.join("")).toContain(".flex");
-		expect(out.logs).toEqual([]);
+		await cli.run(root, ["--css", "src/index.css"]);
+		expectRules(cli.stdout.join(""), ["flex"]);
+		expect(cli.logs).toEqual([]);
 	});
 
 	it("writes the CSS to the -o inside the project, and says where", async () => {
 		const root = testProject(PROJECT);
-		await run(["--css", "src/index.css", "-o", "dist/out.css"], root);
-		expect(read(root, "dist/out.css")).toContain(".flex");
-		expect(out.logs).toEqual(["[rainbowindex] Built: dist/out.css"]);
-		expect(out.stdout).toEqual([]);
+		await cli.run(root, ["--css", "src/index.css", "-o", "dist/out.css"]);
+		expectRules(read(root, "dist/out.css"), ["flex"]);
+		expect(cli.logs).toEqual(["[rainbowindex] Built: dist/out.css"]);
+		expect(cli.stdout).toEqual([]);
 	});
 
 	it("keeps a --watch running until a stop is requested, and says it stopped", async () => {
@@ -241,19 +236,17 @@ describe("running an invocation", () => {
 		const stopRequested = new Promise<void>((resolve) => {
 			stop = resolve;
 		});
-		const running = run(
-			["--css", "src/index.css", "--watch", "-o", "dist/out.css"],
-			root,
-			() => stopRequested,
-		);
+		const running = cli.run(root, ["--css", "src/index.css", "--watch", "-o", "dist/out.css"], {
+			stop: () => stopRequested,
+		});
 		await eventually("the first build", () =>
-			out.logs.includes("[rainbowindex] Built: dist/out.css"),
+			cli.logs.includes("[rainbowindex] Built: dist/out.css"),
 		);
-		expect(read(root, "dist/out.css")).toContain(".flex");
-		expect(out.logs).not.toContain("\n[rainbowindex] Watcher stopped.");
+		expectRules(read(root, "dist/out.css"), ["flex"]);
+		expect(cli.logs).not.toContain("\n[rainbowindex] Watcher stopped.");
 
 		stop();
 		await running;
-		expect(out.logs.at(-1)).toBe("\n[rainbowindex] Watcher stopped.");
+		expect(cli.logs.at(-1)).toBe("\n[rainbowindex] Watcher stopped.");
 	});
 });

@@ -12,20 +12,21 @@ import {
 	betweenChildren,
 	reverseReading,
 } from "./between.js";
-import { type UtilityContext, type UtilityResolver, wholeCSS } from "./context.js";
-import {
-	BARE_VALUE,
-	type Lands,
-	multi,
-	onEach,
-	single,
-	under,
-	type UtilityResult,
-} from "./result.js";
+import { BARE_VALUE, type Lands } from "./build.js";
+import { readScale, type UtilityContext, type UtilityResolver, wholeCSS } from "./context.js";
+import { multi, onEach, single, under, type UtilityResult } from "./result.js";
 import { readSlot, type SlotRegistration } from "./slots.js";
-import { type Ladder, readScale } from "./ladder.js";
+import type { Ladder } from "./ladder.js";
 import { staticTable } from "./static-table.js";
-import { type Family, ladderReading, ladderRows, PARENT, type RootRow } from "./roots/types.js";
+import {
+	type Family,
+	ladderReading,
+	ladderRows,
+	PARENT,
+	type RootRow,
+	type RowValues,
+	resolverRows,
+} from "./roots/types.js";
 import { SIGNED_INTEGER_RE } from "../vocabulary/value-types.js";
 import { BORDER_STYLES, spacingMultiple } from "./values.js";
 
@@ -188,7 +189,7 @@ function resolveRadius(ctx: UtilityContext): string | null {
 }
 
 /**
- * `rounded-*` and every side and corner, each bound to the properties it
+ * A radius written into `properties`: the ones `rounded-*` or a side or corner
  * rounds. The bare root reads the theme's `DEFAULT` radius — the convention
  * `shadow` and `blur` follow (`readScale`) — and resolves to nothing without
  * one, which is what a theme that never named one should do.
@@ -196,19 +197,26 @@ function resolveRadius(ctx: UtilityContext): string | null {
  * The theme's own `none` or `full` replaces the built-in `rounded-none` and
  * `rounded-full`: the radius reads the theme first, then the two keywords.
  */
-const ROUNDED: Readonly<Record<string, UtilityResolver>> = Object.freeze(
+const rounding =
+	(properties: readonly string[]): UtilityResolver =>
+	(ctx) => {
+		const radius = resolveRadius(ctx);
+		return radius === null ? null : onEach(properties, radius);
+	};
+
+/** Every side and corner of `rounded-*`, each bound to the properties it rounds. */
+const ROUNDED_EDGES: Readonly<Record<string, UtilityResolver>> = Object.freeze(
 	Object.fromEntries(
-		Object.entries({ rounded: ["border-radius"], ...ROUNDED_SIDE, ...ROUNDED_CORNER }).map(
-			([root, properties]) => [
-				root,
-				(ctx: UtilityContext) => {
-					const radius = resolveRadius(ctx);
-					return radius === null ? null : onEach(properties, radius);
-				},
-			],
-		),
+		Object.entries({ ...ROUNDED_SIDE, ...ROUNDED_CORNER }).map(([root, properties]) => [
+			root,
+			rounding(properties),
+		]),
 	),
 );
+
+/** A radius is offered the theme's radii and the spacing multiples a bare
+ *  number reads, as on the spacing scale. */
+const RADIUS_VALUES = { kinds: ["rounded"] } satisfies RowValues;
 
 // ---------------------------------------------------------------------------
 // Dividers
@@ -241,16 +249,14 @@ function divider(axis: BetweenAxis, [start]: readonly string[], [end]: readonly 
  */
 export const BORDERS: Family = {
 	rows: [
-		// A bare number is a multiple of the spacing base, as on the spacing
-		// scale. The bare root's two keywords are whole names it claims.
-		...Object.entries(ROUNDED).map(
-			([root, radius]): RootRow => ({
-				roots: [root],
-				resolvers: [radius],
-				kinds: ["rounded"],
-				...(root === "rounded" ? { claims: Object.keys(ROUNDED_KEYWORDS) } : {}),
-			}),
-		),
+		// The bare root's two keywords are whole names it claims.
+		{
+			roots: ["rounded"],
+			resolvers: [rounding(["border-radius"])],
+			...RADIUS_VALUES,
+			claims: Object.keys(ROUNDED_KEYWORDS),
+		},
+		...resolverRows(ROUNDED_EDGES, RADIUS_VALUES),
 		...ladderRows({ "rounded-scale": ROUNDED_SCALE_STEPS, corner: CORNER }),
 		divider("x", BORDER_DIR_PROPS["border-s"], BORDER_DIR_PROPS["border-e"]),
 		divider("y", BORDER_DIR_PROPS["border-bs"], BORDER_DIR_PROPS["border-be"]),
@@ -259,4 +265,5 @@ export const BORDERS: Family = {
 		{ roots: ["outline-offset"], resolvers: [ladderReading(OUTLINE_OFFSET), PARENT] },
 	],
 	statics: BORDER_STATICS,
+	support: [{ registrations: OUTLINE_SLOTS }],
 };

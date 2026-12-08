@@ -1,7 +1,6 @@
 /**
  * The type of a class value: a named number, and the value types a family's own
- * value is inferred by, the way Tailwind 4.3.3 infers them (`arbitraryRole`,
- * vocabulary/own-value.ts, decides between a family's own value and its colour).
+ * value is inferred by, the way Tailwind 4.3.3 infers them.
  *
  * Part of the vocabulary: browser-safe, importing nothing but the vocabulary
  * and the leaves, because `ri()` ships to the browser and runs every predicate

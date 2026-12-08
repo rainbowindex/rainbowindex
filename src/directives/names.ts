@@ -98,9 +98,8 @@ export const CONSUMING_DIRECTIVE_NAMES: ReadonlySet<string> = new Set([
 
 /**
  * Every RI directive name: the ones that declare a theme, and the ones that only
- * consume it. Used by the PostCSS plugin, CLI, and Vite plugin for activation
- * detection — a file using any of them is ours,
- * which is why the consuming names are here too.
+ * consume it. A file using any of them is ours, which is why the consuming
+ * names are here too.
  */
 export const DIRECTIVE_NAMES_SET: ReadonlySet<string> = new Set([
 	...DIRECTIVE_TYPE_NAMES,

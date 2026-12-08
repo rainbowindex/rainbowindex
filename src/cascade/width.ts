@@ -57,22 +57,24 @@ export const WIDTH_RANGES = [
 ] as const;
 
 /**
- * A `min-`/`max-` range: the prefix decides the test, the rest the length —
- * a breakpoint name, or a bracketed length where the spelling allows one. Null
- * when `size` is not a range, or names a length that is not one.
+ * The width a size names, read the one way a viewport and a container size
+ * share: a breakpoint name (`md`), which tests from its length up, or a
+ * `min-`/`max-` range, whose prefix decides the test and whose rest the length —
+ * a breakpoint name, or a bracketed length where `bracket` allows one. Null when
+ * `size` is neither, or names a length that is not one.
  */
-function bound(
+function sizeCondition(
 	size: string,
 	theme: ResolvedTheme,
-	allowBracket: boolean,
+	bracket: boolean,
 ): Pick<WidthCondition, "test" | "length" | "px"> | null {
+	const breakpoint = breakpointLength(size, theme);
+	if (breakpoint !== null) return { test: "min-width", ...breakpoint };
 	const range = WIDTH_RANGES.find(({ prefix }) => size.startsWith(prefix));
 	if (range === undefined) return null;
 	const rest = size.slice(range.prefix.length);
 	const length =
-		allowBracket && isBracketed(rest)
-			? cssLength(rest.slice(1, -1))
-			: breakpointLength(rest, theme);
+		bracket && isBracketed(rest) ? cssLength(rest.slice(1, -1)) : breakpointLength(rest, theme);
 	return length === null ? null : { test: range.test, ...length };
 }
 
@@ -105,10 +107,8 @@ export interface WidthCondition {
  * silently.
  */
 function parseWidthCondition(variant: string, theme: ResolvedTheme): WidthCondition | null {
-	const bp = breakpointLength(variant, theme);
-	if (bp !== null) return { container: null, test: "min-width", ...bp };
-	const range = bound(variant, theme, true);
-	if (range !== null) return { container: null, ...range };
+	const viewport = sizeCondition(variant, theme, true);
+	if (viewport !== null) return { container: null, ...viewport };
 	if (!variant.startsWith("@")) return null;
 	const rest = variant.slice(1);
 	const slashIdx = rest.indexOf("/");
@@ -117,11 +117,8 @@ function parseWidthCondition(variant: string, theme: ResolvedTheme): WidthCondit
 	const named = slashIdx !== -1 && CSS_CUSTOM_IDENT_RE.test(rest.slice(0, slashIdx));
 	if (slashIdx !== -1 && !named) return null;
 	const container = named ? rest.slice(0, slashIdx) : "";
-	const size = slashIdx === -1 ? rest : rest.slice(slashIdx + 1);
-	const sizeBp = breakpointLength(size, theme);
-	if (sizeBp !== null) return { container, test: "min-width", ...sizeBp };
-	const sizeRange = bound(size, theme, false);
-	return sizeRange === null ? null : { container, ...sizeRange };
+	const size = sizeCondition(slashIdx === -1 ? rest : rest.slice(slashIdx + 1), theme, false);
+	return size === null ? null : { container, ...size };
 }
 
 /** The at-rule a width condition emits. */

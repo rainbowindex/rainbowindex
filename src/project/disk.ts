@@ -12,8 +12,8 @@
 
 import { readFileSync, type Stats, statSync } from "node:fs";
 import { MAX_DIRECTIVE_INPUT_SIZE } from "../directives/extract.js";
-import { errorCode, errorMessage, stripBOM } from "../io.js";
-import { type DiskMiss, MISSING } from "./file-miss.js";
+import { errorCode, stripBOM } from "../io.js";
+import { type FileMissAt, type FileRead, NOT_A_FILE, readOrMiss } from "./file-miss.js";
 import type { Stamp } from "./stamps.js";
 
 /**
@@ -63,29 +63,32 @@ export function readTextFile(path: string): string | undefined {
 	return readFileSync(path, "utf8");
 }
 
+/** Why a read can fail with nothing there to read: it went away, or something replaced it. */
+const GONE: ReadonlySet<string | undefined> = new Set(["ENOENT", "ENOTDIR", "EISDIR"]);
+
 /**
  * The stylesheet at `path`, read — capped at the directive size limit, and
  * without its BOM: at the head of an inlined file a BOM lands mid-stylesheet,
  * where the directive tokenizer reads it as part of the first token — or why
- * there is none to read.
+ * there is none to read, said with the path.
  */
-export function readStylesheetFile(path: string): string | DiskMiss {
-	let stats: Stats | undefined;
-	try {
-		stats = statOf(path);
-	} catch (err) {
-		return { reason: "unreadable", message: errorMessage(err) };
-	}
-	if (stats === undefined) return MISSING;
-	if (!stats.isFile()) return { reason: "not-a-file" };
+export function readStylesheetFile(path: string): string | FileMissAt {
+	const read = readOrMiss(stylesheetText, path);
+	return typeof read === "string" || read.reason === "missing" ? read : { ...read, path };
+}
+
+/** {@link readStylesheetFile}'s read: `undefined` for nothing there, a throw for a file it cannot read. */
+function stylesheetText(path: string): FileRead | undefined {
+	const stats = statOf(path);
+	if (stats === undefined) return undefined;
+	if (!stats.isFile()) return NOT_A_FILE;
 	if (stats.size > MAX_DIRECTIVE_INPUT_SIZE) return { reason: "too-large", bytes: stats.size };
 	try {
 		return stripBOM(readFileSync(path, "utf8"));
 	} catch (err) {
 		// Gone between the stat and the read, or replaced by a folder: nothing
 		// there to read, as the stat would have said a moment later.
-		const code = errorCode(err);
-		if (code === "ENOENT" || code === "ENOTDIR" || code === "EISDIR") return MISSING;
-		return { reason: "unreadable", message: errorMessage(err) };
+		if (GONE.has(errorCode(err))) return undefined;
+		throw err;
 	}
 }

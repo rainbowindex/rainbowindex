@@ -27,9 +27,9 @@
  * names is docs/editor-api.md's; a test holds the two to each other.
  */
 
-import { expandGroups } from "../directives/variant-groups.js";
 import type { Report } from "../report.js";
 import { VERSION } from "../runtime.js";
+import { expandGroups } from "../vocabulary/groups.js";
 
 /** Package version — build-time injected; "0.0.0-dev" when run from source (runtime.ts). */
 export const version: string = VERSION;
@@ -91,13 +91,14 @@ export { extractApplyStatements } from "./apply-statements.js";
  */
 export { authoredCandidates } from "../scanner/candidates.js";
 export type { SourceExtractionInput, SourceRegion } from "../scanner/class-extraction.js";
+export { extractClassCandidates } from "../scanner/class-extraction.js";
 /**
  * What the character at an offset of a source file stands in — code, a tag, a
  * literal's text, a comment, or markup and JSX text — as the class scan reads
  * the file: for a host that asks whether the cursor is in a string or in JSX
  * text, without a lexer of its own.
  */
-export { extractClassCandidates, sourceRegionAt } from "../scanner/class-extraction.js";
+export { sourceRegionAt } from "../scanner/class-extraction.js";
 
 /**
  * `input` with every brace group written out — `hover:{a b}` is `hover:a
@@ -130,13 +131,21 @@ export { blankTrivia, closingBrace, cssTrivia } from "./css-text.js";
 
 export type { ClassListSpan } from "./class-text.js";
 /**
- * The class grammar's own reading of a class list, for a host that edits one
- * itself — sorting it, collapsing it into a variant group, writing it into
- * `@apply`: where a group opens (`opensGroup`) and closes (`groupClose`), where
- * an arbitrary value's bracket closes (`bracketClose`), and the list's members
- * (`classListSpans`), a group or a bracket whole.
+ * The members of the class list `text[from, to)`: what runs of whitespace
+ * outside every group, paren and bracket separate, in order, a group or a
+ * bracket whole.
  */
-export { bracketClose, classListSpans, groupClose, opensGroup } from "./class-text.js";
+export { classListSpans } from "./class-text.js";
+/**
+ * The `]` that closes the `[` at `open`, or -1 when none does: an escape and a
+ * closed quoted span are skipped whole, so `content-['\]']` closes after its
+ * quote, and `has-[[data-x]]` after its second `]`.
+ */
+export { bracketClose } from "../vocabulary/grammar.js";
+/** Whether the delimiter at `at` — a group's `{`, or the `(` of `@apply`'s paren group — opens a variant group. */
+export { opensGroup } from "../vocabulary/groups.js";
+/** The delimiter that closes the `{` or `(` at `open`, or -1 when nothing does, read as the expander reads a group. */
+export { groupClose } from "../vocabulary/groups.js";
 
 // ---------------------------------------------------------------------------
 // Declarations — where a stylesheet declares each name
@@ -160,8 +169,8 @@ export { declarationSites } from "./declarations.js";
 export { hasRIActivation } from "../directives/activation.js";
 /** The file a project names its entry in, which `lookUpEntry` reads itself. */
 export { CONFIG_FILE } from "../project/config.js";
-export type { FolderEntry, FolderLister } from "../project/css-entry.js";
 export { CSS_ENTRY_CANDIDATES } from "../project/css-entry.js";
+export type { FolderEntry, FolderLister } from "../project/folders.js";
 export type { LookupFinding, PassedOverCandidate } from "../project/entry-findings.js";
 /**
  * What a lookup found, as the diagnostics a surface says (RI-1620, RI-1404,
@@ -201,8 +210,9 @@ export type { AcceptedAnswer, AcceptedLookupOptions } from "../project/accepted-
  * the caller's own test of a stylesheet's text, reading nothing but the text.
  */
 export { lookUpAccepted } from "../project/accepted-entry.js";
+export type { SheetText, UnreadableCandidate } from "../project/entry-sheets.js";
 /** Why a path had no stylesheet to read: what a host's `readText` may answer, and an unread entry carries. */
-export type { SheetMiss, SheetText, UnreadableCandidate } from "../project/entry-sheets.js";
+export type { FileMiss as SheetMiss } from "../project/file-miss.js";
 export type {
 	AliasFileReads,
 	AliasLookup,
@@ -229,13 +239,16 @@ export type { EntryRelation, EntrySheet } from "../project/stylesheet.js";
 export type { ProjectAnalysis } from "../compile/analyze.js";
 export { analyzeProjectCSS } from "../compile/analyze.js";
 export type { Diagnostic, DiagnosticPlace, DiagnosticSeverity } from "../diagnostics.js";
-export { diagnosticUrl, placeKey, warningCode } from "../diagnostics.js";
+export { diagnosticUrl, placeKey } from "../diagnostics.js";
+/** The RI-NNNN code a `[RI-NNNN] …` message carries: a compatibility export, for an older engine's strings. */
+export { warningCode } from "./compat.js";
 export type { ParsedDirective } from "../directives/foundation.js";
 export type { SuppressionScope } from "../directives/suppress.js";
 /** Whether a `ri-disable` comment may name this code. RI-00xx and RI-20xx
  *  report a broken build or a broken call, so they cannot be silenced. */
+export { isSuppressible } from "../directives/suppress.js";
 /** Where a `ri-disable` comment reaches a code: the next line, the whole file, both, or neither. */
-export { isSuppressible, suppressionScopes } from "../directives/suppress.js";
+export { suppressionScopes } from "../directives/suppress.js";
 /** The RI-1504 weight check, for a "which fonts carry this weight?" answer.
  *  `weightIsLoaded` fails open exactly as the compiler's own warning does. */
 export {
@@ -289,18 +302,19 @@ export type { CompilationSnapshot } from "../merge/snapshot.js";
 // Color swatches + theme token introspection
 // ---------------------------------------------------------------------------
 
-export { cssColorToHex } from "../theme/color-text.js";
-export type { ColorDefinition } from "../theme/colors.js";
-/**
- * The named scales — which directive fills which of `tokens()`' records, the
- * class family its names make, and whether a block in it is lifted into a
- * custom utility — and the key a scale's bare class reads (`DEFAULT`).
- */
+export { cssColorToHex } from "../theme/color/color-text.js";
+export type { ColorDefinition } from "../theme/color/colors.js";
+/** The key a scale's bare class reads (`DEFAULT`). */
 export { BARE_SCALE_KEY } from "../theme/scales.js";
-export type { ColorSwatch, SwatchColor } from "../theme/swatch.js";
+export type { ColorSwatch, SwatchColor } from "../theme/color/swatch.js";
 export type { ThemeTokens } from "./tokens.js";
-export { resolveColorSwatch } from "../theme/swatch.js";
+export { resolveColorSwatch } from "../theme/color/swatch.js";
 export type { ThemeScale } from "./scales.js";
+/**
+ * The named scales: which directive fills which of `tokens()`' records, the
+ * class family its names make, and whether a block in it is lifted into a
+ * custom utility.
+ */
 export { THEME_SCALES } from "./scales.js";
 
 // ---------------------------------------------------------------------------

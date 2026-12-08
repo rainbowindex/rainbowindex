@@ -8,10 +8,10 @@
  * palette says what a name is.
  */
 
+import { transform } from "lightningcss";
 import { describe, expect, it } from "vitest";
-import { COLOR_VAR_REF_RE } from "../../src/theme/token-refs.js";
-import { declared } from "../helpers/compiled-css.js";
-import { mixed, stop } from "../helpers/directive-bodies.js";
+import { declared, expectNoRules, readRules } from "../helpers/compiled-css.js";
+import { colorMix, colorVar } from "../helpers/emitted.js";
 import { compileStylesheet } from "../helpers/stylesheet.js";
 import { entry } from "../helpers/test-project.js";
 import { readTheme } from "../helpers/theme.js";
@@ -60,7 +60,7 @@ describe("a CSS colour name as an @color value", () => {
 	it("does not give the name a palette entry of its own", async () => {
 		// `@color { danger: tomato }` declares `danger`, not `tomato`.
 		const { compiled } = await build("@color { danger: tomato; }", ["bg-tomato"]);
-		expect(compiled.css).not.toContain(".bg-tomato");
+		expectNoRules(compiled.css, ["bg-tomato"]);
 	});
 
 	it("reads the same in a pair, with an alpha, and inside light-dark()", async () => {
@@ -74,7 +74,7 @@ describe("a CSS colour name as an @color value", () => {
 		);
 		expect(compiled.codes).toEqual([]);
 		expect(vars("duo")).toContain("light-dark(tomato, darkred)");
-		expect(vars("soft")).toContain(mixed("tomato", 50));
+		expect(vars("soft")).toContain(colorMix("tomato", "50%"));
 		expect(vars("mid")).toContain("light-dark(tomato, darkred)");
 		expect(vars("sys")).toContain("light-dark(Canvas, CanvasText)");
 		expect(compiled.css).not.toContain("var(--color-tomato)");
@@ -87,7 +87,7 @@ describe("a CSS colour name as an @color value", () => {
 		);
 		expect(kept.compiled.codes).toEqual([]);
 		expect(kept.vars("duo")).toContain("light-dark(var(--color-tomato), darkred)");
-		expect(kept.vars("soft")).toContain(mixed(stop("tomato"), 50));
+		expect(kept.vars("soft")).toContain(colorMix(colorVar("tomato"), "50%"));
 		// Declared in a LATER block, which only a check after the merge can see:
 		// a generative `tomato` still earns RI-1109 for the missing stop.
 		const later = await build("@color { duo: tomato / darkred; }\n@color { tomato: 0.2 30; }", [
@@ -123,11 +123,28 @@ describe("a CSS colour name as an @color value", () => {
 });
 
 describe("a colour variable the output reads", () => {
-	/** The `--color-*` variables `css` reads with `var()` and never declares. */
+	/**
+	 * The `--color-*` variables `css` reads with `var()` and never declares, as
+	 * lightningcss parses the reads: the oracle shares no pattern with the
+	 * build it checks.
+	 */
 	function undeclared(css: string): string[] {
-		const read = new Set([...css.matchAll(COLOR_VAR_REF_RE)].map(([, name]) => name));
-		return [...read].filter((name) => declared(css, `color-${name}`).length === 0);
+		const read = new Set<string>();
+		transform({
+			filename: "x.css",
+			code: Buffer.from(css),
+			visitor: { Variable: ({ name }) => void read.add(name.ident) },
+		});
+		return [...read]
+			.filter((name) => name.startsWith("--color-"))
+			.filter((name) => declared(css, name.slice(2)).length === 0);
 	}
+
+	/** The declarations of each rule `css` writes for `selector`, at any depth. */
+	const rulesFor = (css: string, selector: string) =>
+		readRules(css)
+			.filter((rule) => rule.selector === selector)
+			.map(({ own }) => own);
 
 	it("is declared when an @color value names a stop with a leading zero", async () => {
 		// A stop is written without a leading zero (docs/theming.md), so
@@ -166,11 +183,11 @@ describe("a colour variable the output reads", () => {
 			["bg-brand", "bg-brand-500", "bg-lost", "bg-surface", "bg-via", "bg-clear"],
 		);
 		expect(undeclared(compiled.css)).toEqual([]);
-		expect(compiled.css).toContain(".bg-brand-500");
-		expect(compiled.css).not.toMatch(/\.bg-brand \{/);
-		expect(compiled.css).not.toMatch(/\.bg-lost \{/);
-		expect(compiled.css).toMatch(/\.bg-surface \{/);
-		expect(compiled.css).toMatch(/\.bg-via \{/);
-		expect(compiled.css).toMatch(/\.bg-clear \{\s*background-color: transparent/);
+		expect(rulesFor(compiled.css, ".bg-brand")).toEqual([]);
+		expect(rulesFor(compiled.css, ".bg-lost")).toEqual([]);
+		for (const written of [".bg-brand-500", ".bg-surface", ".bg-via"]) {
+			expect(rulesFor(compiled.css, written), written).toHaveLength(1);
+		}
+		expect(rulesFor(compiled.css, ".bg-clear")).toEqual([{ "background-color": "transparent" }]);
 	});
 });

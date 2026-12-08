@@ -1,8 +1,8 @@
 /**
- * The custom-utility stylesheets the suites ask several questions of — what a
- * class emits under them (resolution.test.ts), what it claims and what `ri()`
- * merges on the claim (claims.test.ts) — named once, so every table reads the
- * same sheet and an edit reaches each question at once.
+ * The custom-utility stylesheets two suites ask of — what a class emits under
+ * them (resolution.test.ts), and what it claims and what `ri()` merges on the
+ * claim (claims.test.ts) — named once, so both read the same sheet and an edit
+ * reaches each question at once. A sheet one suite alone reads is written there.
  *
  * A sheet that declares a built-in's name or family shadows it, and RI-1032
  * says so: that is the warning these sheets raise, and the only one.
@@ -14,8 +14,12 @@
 import type { ResolvedTheme } from "../../../src/theme/resolved-theme.js";
 import { themeOf } from "../../helpers/theme.js";
 
-/** The sheets more than one table reads, by what each one is. */
+/** The sheets both suites read, by what each one is. */
 export const SHEETS = {
+	/** A static body with nothing at the root over a built-in static: `block` still sets `display`. */
+	nestedOnlyBlock: "@utility block { &::before { content: 'x'; } }",
+	/** A static body with nothing at the root over a built-in value: `p-4` still sets its padding. */
+	nestedOnlyP4: "@utility p-4 { &:hover { padding: 2rem; } }",
 	/** A static body with nothing at the root: the built-in `inset-auto` stands under the hover block. */
 	nestedOnlyInsetAuto: "@utility inset-auto { &:hover { color: red; } }",
 	/** The same static, declaring at the root: it answers `-inset-auto` too. */
@@ -26,9 +30,6 @@ export const SHEETS = {
 	flexFamily: "@utility flex-* { gap: var(--value); }",
 	/** A functional root over a negatable family: it never answers the negated class. */
 	insetFamily: "@utility inset-* { gap: var(--value); }",
-	/** A longer functional root beside a nested-only shorter one: the longest root answers. */
-	fluidBesideNestedP:
-		"@utility p-fluid-* { color: var(--value); }\n@utility p-* { &:hover { outline: 0; } }",
 	/** A nested-only static over a name no built-in answers, beside a colour its prefix reads. */
 	bgNoise:
 		'@color { brand: oklch(0.6 0.2 250); }\n@utility bg-noise { &::before { content: ""; } }',

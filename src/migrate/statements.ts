@@ -7,7 +7,7 @@
  * here, once.
  */
 
-import { trimCSSWhitespace } from "../chars.js";
+import { trimCSSWhitespace } from "../css/whitespace.js";
 import type { AtRule } from "../css/at-rules.js";
 import { commentsAbove, commentsIn, firstCode } from "../css/comments.js";
 import { isLeadingStatement } from "../css/imports.js";

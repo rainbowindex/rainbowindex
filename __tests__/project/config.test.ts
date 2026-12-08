@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { aliasNames, readAliasMap, readProjectConfig } from "../../src/project/config.js";
 import { DiagnosticError } from "../../src/diagnostics.js";
 import { throwsDiagnostic } from "../helpers/diagnostics.js";
+import { json } from "../helpers/fixture-configs.js";
 
 /** What `readProjectConfig` reads of `text`, its RI-1613 thrown, as a build stops on it. */
 function parseProjectConfig(text: string, path: string) {
@@ -16,8 +17,7 @@ function parseProjectConfig(text: string, path: string) {
 }
 
 /** What the entry lookup reads of a `rainbowindex.json` holding `value`. */
-const lookupReads = (value: unknown) =>
-	parseProjectConfig(JSON.stringify(value), "/p/rainbowindex.json");
+const lookupReads = (value: unknown) => parseProjectConfig(json(value), "/p/rainbowindex.json");
 
 describe("readProjectConfig", () => {
 	const EVERYTHING = {

@@ -7,6 +7,7 @@ import { escapeSelector } from "../../css/escape.js";
 import { CSS_NAME_CLASS, isIdentifier } from "../../css/names.js";
 import { RELATIONAL_NAME_RE } from "../../vocabulary/markers.js";
 import {
+	type RelationalBlock,
 	relationalOrder,
 	UNKNOWN_VARIANT_ORDER,
 	type VariantOrder,
@@ -21,11 +22,16 @@ import {
 	relationalWrapper,
 	stateWrapper,
 } from "../wrappers.js";
-import { bracketSelectorText, hasNestingSelector } from "../../vocabulary/selector-text.js";
-import { fillTemplate, holdsPseudoElement, subjectAsUniversal } from "../selectors.js";
+import {
+	bracketSelectorText,
+	hasNestingSelector,
+	holdsPseudoElement,
+} from "../../vocabulary/selector-text.js";
+import { fillTemplate, subjectAsUniversal } from "../selectors.js";
 import { isBracketed, splitClassTopLevel } from "../../vocabulary/grammar.js";
 import { INTEGER_RE } from "../../vocabulary/value-types.js";
-import { CC_SLASH, CSS_WHITESPACE_CHARS, trimCSSWhitespace } from "../../chars.js";
+import { CC_SLASH } from "../../chars.js";
+import { CSS_WHITESPACE_CHARS, trimCSSWhitespace } from "../../css/whitespace.js";
 
 /** Resolve a variant nested inside another, e.g. the `data-[…]` of `group-data-[…]`. */
 export type InnerResolver = (variant: string) => ResolvedVariant | null;
@@ -39,24 +45,23 @@ export interface PrefixFamily {
 	/** The accepted forms, as editor completions describe the family. */
 	readonly pattern: string;
 	/**
-	 * The weight of each variant the family resolves (ordering.ts,
-	 * `weightOrder`), by the pseudo-class or name it writes: tier 3's attribute
-	 * and relational tests, after `inert` (325, a fixed variant), in Tailwind
-	 * 4.3.3's order. A family that takes the order of what it compounds —
-	 * `group-`, `peer-`, `not-` — has none (`relationalOrder`).
-	 */
-	readonly weights?: Readonly<Record<string, number>>;
-	/**
 	 * Resolve the name after the prefix, or null when it is no variant of this
 	 * family. The name may still be a project's `@custom`: `@custom not-touch` is
-	 * a legal variant.
+	 * a legal variant. What it returns carries the variant's order, so the family
+	 * places each variant where it resolves it.
 	 */
 	resolve(rest: string, inner: InnerResolver): ResolvedVariant | null;
 }
 
 /**
+ * Where a compounding family's variants sort: all at one weight, or in one of
+ * the relational blocks, each by the order of the variant it compounds.
+ */
+type CompoundRank = { readonly weight: number } | { readonly block: RelationalBlock };
+
+/**
  * The two forms a compounding prefix takes, each the wrapper it writes, what
- * else it can make of a variant, and the order the family gives what it wraps.
+ * else it can make of a variant, and where the family sorts what it wraps.
  */
 interface CompoundForms {
 	/** `prefix-[selector]`, the selector judged as selector text. */
@@ -65,9 +70,18 @@ interface CompoundForms {
 	nested(state: string): VariantWrapper;
 	/** What a nested variant with no state can still mean. */
 	otherwise?(nested: ResolvedVariant): VariantWrapper | null;
-	/** The order of a variant of the family: from the nested variant's, or from
-	 *  none for a bracket, whose selector has no order of its own. */
-	order(inner: VariantOrder | null): VariantOrder;
+	readonly rank: CompoundRank;
+}
+
+/**
+ * The order of a variant of a compounding family: its weight, or its block
+ * followed by the order of the variant it compounds — `inner`, or none for a
+ * bracket, whose selector has no order of its own and sorts with the unknowns.
+ */
+function compoundOrder(rank: CompoundRank, inner: VariantOrder | null): VariantOrder {
+	return "weight" in rank
+		? weightOrder(rank.weight)
+		: relationalOrder(rank.block, inner ?? UNKNOWN_VARIANT_ORDER);
 }
 
 /**
@@ -91,7 +105,7 @@ function resolveCompound(
 	if (isBracketed(rest)) {
 		const selector = bracketSelectorText(rest);
 		if (selector === null || holdsPseudoElement(selector)) return null;
-		return { wrapper: forms.bracket(selector), order: forms.order(null) };
+		return { wrapper: forms.bracket(selector), order: compoundOrder(forms.rank, null) };
 	}
 	const nested = inner(rest);
 	if (nested === null) return null;
@@ -102,26 +116,13 @@ function resolveCompound(
 	} else {
 		wrapper = forms.otherwise === undefined ? null : forms.otherwise(nested);
 	}
-	return wrapper === null ? null : { wrapper, order: forms.order(nested.order) };
+	return wrapper === null ? null : { wrapper, order: compoundOrder(forms.rank, nested.order) };
 }
 
 /** A compounding prefix whose forms do not depend on the name. */
-function compound(
-	prefix: string,
-	pattern: string,
-	forms: CompoundForms,
-	weights?: Readonly<Record<string, number>>,
-): PrefixFamily {
-	return {
-		prefix,
-		pattern,
-		weights,
-		resolve: (rest, inner) => resolveCompound(rest, inner, forms),
-	};
+function compound(prefix: string, pattern: string, forms: CompoundForms): PrefixFamily {
+	return { prefix, pattern, resolve: (rest, inner) => resolveCompound(rest, inner, forms) };
 }
-
-/** A family's one weight, as the order of every variant it resolves. */
-const weighed = (weight: number) => (): VariantOrder => weightOrder(weight);
 
 /**
  * Split `hover/item` into the state (`hover`) and the marker's name (`item`).
@@ -145,6 +146,40 @@ function splitRelationalName(rest: string): { state: string; name: string | null
 }
 
 /**
+ * A selector on a `group-`/`peer-` marker, and the state it tests there: null,
+ * or empty, when it tests no one state of the marker.
+ */
+interface MarkerTest {
+	readonly selector: string;
+	readonly tested: string | null;
+}
+
+/**
+ * A relational bracket's selector put on its marker.
+ *
+ * `&` inside the bracket is the MARKER — the element the selector describes —
+ * not the element being styled. It is substituted here rather than left to
+ * `applyVariantWrappers`, which writes the accumulated base selector there and
+ * would turn `group-[&.foo]:flex` into `.group:is(.group-\[…\]\:flex.foo) …`, a
+ * selector matching an element that is its own ancestor. The combinator keeps
+ * its own `&`, which is the one that should become the base. An `&` in a quoted
+ * string is text, so a bracket holding only that one is tested on the marker
+ * like any other: `:is(…)`.
+ *
+ * A bracket that opens with its `&` tests the marker itself, in the state the
+ * rest of the bracket spells.
+ */
+function markerBracket(selector: string, marker: string): MarkerTest {
+	if (!hasNestingSelector(selector)) {
+		return { selector: `${marker}:is(${selector})`, tested: `:is(${selector})` };
+	}
+	return {
+		selector: fillTemplate(selector, marker),
+		tested: selector.startsWith("&") ? fillTemplate(selector.slice(1), marker) : null,
+	};
+}
+
+/**
  * `group-`/`peer-`: the element is styled when a marker is in a state — an
  * ancestor `.group`, a preceding sibling `.peer` — so the selector is the marker,
  * the state, and the combinator back to the element.
@@ -159,32 +194,15 @@ function relational(kind: "group" | "peer", combinator: string, pattern: string)
 			const marker = `.${escapeSelector(name === null ? kind : `${kind}/${name}`)}`;
 			// The marker in a state, where the selector is one: the state is known
 			// where the selector is built, so it is passed rather than read back.
-			const anchored = (selector: string, tested: string | null): VariantWrapper =>
+			const anchored = ({ selector, tested }: MarkerTest): VariantWrapper =>
 				relationalWrapper(
 					`${selector}${combinator}`,
 					tested === null || tested === "" ? null : { kind, name, state: tested },
 				);
 			return resolveCompound(state, inner, {
-				// `&` inside a relational bracket is the MARKER — the element the
-				// selector describes — not the element being styled. It is
-				// substituted here rather than left to `applyVariantWrappers`, which
-				// writes the accumulated base selector there and would turn
-				// `group-[&.foo]:flex` into `.group:is(.group-\[…\]\:flex.foo) …`,
-				// a selector matching an element that is its own ancestor. The
-				// combinator keeps its own `&`, which is the one that should become
-				// the base. An `&` in a quoted string is text, so a bracket holding
-				// only that one is tested on the marker like any other.
-				// A bracket that opens with its `&` tests the marker itself, in the
-				// state the rest of the bracket spells.
-				bracket: (selector) =>
-					hasNestingSelector(selector)
-						? anchored(
-								fillTemplate(selector, marker),
-								selector.startsWith("&") ? fillTemplate(selector.slice(1), marker) : null,
-							)
-						: anchored(`${marker}:is(${selector})`, `:is(${selector})`),
-				nested: (nestedState) => anchored(`${marker}${nestedState}`, nestedState),
-				order: (innerOrder) => relationalOrder(kind, innerOrder ?? UNKNOWN_VARIANT_ORDER),
+				bracket: (selector) => anchored(markerBracket(selector, marker)),
+				nested: (tested) => anchored({ selector: `${marker}${tested}`, tested }),
+				rank: { block: kind },
 			});
 		},
 	};
@@ -233,7 +251,6 @@ function attribute(
 	return {
 		prefix: `${prefix}-`,
 		pattern,
-		weights: { [prefix]: weight },
 		resolve(rest) {
 			if (isBracketed(rest)) {
 				const inner = bracketSelectorText(rest);
@@ -312,6 +329,11 @@ function resolveSupports(rest: string): ResolvedVariant | null {
  * Every prefix family, in the order editor completions list them. No prefix
  * here begins another, so at most one row answers a name and the order decides
  * nothing else.
+ *
+ * A family that weighs its variants takes tier 3's attribute and relational
+ * tests, after `inert` (325, a fixed variant), in Tailwind 4.3.3's order: `in-`,
+ * `has-`, `aria-`, `data-`, the four `nth-` spellings, `supports-`. `group-`,
+ * `peer-` and `not-` take the order of what they compound (`relationalOrder`).
  */
 export const PREFIX_FAMILIES: readonly PrefixFamily[] = [
 	attribute("data", 329, "", "data-{attr} or data-[attr=value] → [data-…]"),
@@ -322,26 +344,16 @@ export const PREFIX_FAMILIES: readonly PrefixFamily[] = [
 	// an `&` in their bracket is the universal selector ({@link
 	// subjectAsUniversal}): `in-[.foo_&]` is `:where(.foo *) &`, and `has-[&_p]`
 	// is `:has(* p)`, which is what a nested state gets from `*` too.
-	compound(
-		"in-",
-		"in-[sel] → :where(sel) &",
-		{
-			bracket: (selector) => authoredSelector(`:where(${subjectAsUniversal(selector)}) &`),
-			nested: (state) => authoredSelector(`:where(*${state}) &`),
-			order: weighed(326),
-		},
-		{ in: 326 },
-	),
-	compound(
-		"has-",
-		"has-[sel] → :has(sel)",
-		{
-			bracket: (selector) => stateWrapper(`:has(${subjectAsUniversal(selector)})`),
-			nested: (state) => stateWrapper(`:has(${state})`),
-			order: weighed(327),
-		},
-		{ has: 327 },
-	),
+	compound("in-", "in-[sel] → :where(sel) &", {
+		bracket: (selector) => authoredSelector(`:where(${subjectAsUniversal(selector)}) &`),
+		nested: (state) => authoredSelector(`:where(*${state}) &`),
+		rank: { weight: 326 },
+	}),
+	compound("has-", "has-[sel] → :has(sel)", {
+		bracket: (selector) => stateWrapper(`:has(${subjectAsUniversal(selector)})`),
+		nested: (state) => stateWrapper(`:has(${state})`),
+		rank: { weight: 327 },
+	}),
 	// A `not-` that names no state falls through to `@custom`, and then to
 	// RI-1004, rather than emitting an invalid pseudo-class like `:not(:hoover)`,
 	// which would kill the whole rule.
@@ -356,18 +368,16 @@ export const PREFIX_FAMILIES: readonly PrefixFamily[] = [
 			if (params === "" || (name !== "media" && name !== "supports")) return null;
 			return atRuleWrapper(`@${name} not ${params}`);
 		},
-		order: (innerOrder) => relationalOrder("not", innerOrder ?? UNKNOWN_VARIANT_ORDER),
+		rank: { block: "not" },
 	}),
 	{
 		prefix: "nth-",
 		pattern: "nth-[An+B], nth-last-[…], nth-of-type-[…], nth-last-of-type-[…]",
-		weights: NTH_WEIGHTS,
 		resolve: resolveNth,
 	},
 	{
 		prefix: "supports-",
 		pattern: "supports-[condition] → @supports (…)",
-		weights: { supports: SUPPORTS_WEIGHT },
 		resolve: resolveSupports,
 	},
 ];

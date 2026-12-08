@@ -1,0 +1,156 @@
+/*
+ * Choices: the words that name a choice, a list of choices and its rows, the
+ * chip and the segments of a set, the box of a checkbox in each of its states,
+ * and the marks that wipe in.
+ */
+
+/* The words that name a choice, a checkbox, a radio or a switch: the medium
+   body in the secondary ink, which takes the primary ink while the choice is
+   made (`choice-label-checked`) and the grey of a refusal (`control-disabled`).
+   Only the ink changes, on the curve of a change in place, so the words keep
+   their weight and never shift. The skin says when: a label reads the control
+   beside it, a row its own state. */
+@utility choice-label {
+	@a control-label text-secondary-foreground;
+	transition: color var(--duration-fast) var(--ease-standard);
+}
+
+@utility choice-label-checked {
+	@a text-primary-foreground;
+}
+
+/* A list of choices, the rows of a checkbox group or a radio group: 2px
+   apart, over the bar that marks the row under the pointer, whose corners it
+   gives the rows' 6px (`highlight`). */
+@utility choice-group {
+	--highlight-corner: 6px;
+	@a flex flex-col gap-0.5;
+}
+
+/* One row of a list of choices: its control beside its words, the `md`
+   control height (`--control-height-md`) or taller, 6px corners, and the
+   whole row the press area. */
+@utility choice-row {
+	@a relative flex items-center gap-2 px-2 rounded-md cursor-pointer select-none;
+	min-height: var(--control-height-md);
+}
+
+/* The raised chip under the choice of a set of segments: a pressed toggle,
+   the mode that a field reads, the hour on a clock, the bar under the chosen
+   row of a group (`highlight`). The chip is a field's fill with the edge of
+   an indicator; a chip that holds words gives them the primary ink beside
+   it. */
+@utility choice-chip {
+	@a bg-component-on-container-strong inset-ring inset-ring-indicator-border;
+}
+
+/* The chip of a choice that refuses a press, over `choice-chip`: it keeps its
+   place in the muted fill of a refusal, with no edge, as every filled control
+   of the theme refuses (`primary-control`, `tertiary-control`). A refused
+   toggle that is pressed, the mode of a refused field, the range of a refused
+   slider. */
+@utility choice-chip-disabled {
+	@a bg-disabled inset-ring-transparent;
+}
+
+/* The well a set of segments sits in, edge to edge: the toggles of a toolbar,
+   the pair of modes in a field, the track of a slider, the bar a highlight
+   moves along. A grey fill, with its segments on its middle line. Its corners
+   are the skin's, from the size of its segments, so they meet the corners of
+   the segments inside it. */
+@utility segmented-track {
+	@a inline-flex items-center bg-component;
+}
+
+/* One segment of a set, a toggle or the mode a field reads: no fill and the
+   secondary ink at rest, the primary ink under the pointer, and the chip
+   (`choice-chip`) in the primary ink while it is `chosen`, pressed or
+   checked. The pointer leaves the chosen one as it is. A segment that
+   refuses a press greys its ink (`control-disabled`), chosen or not, and a
+   chosen one that refuses keeps its place in the muted fill of a refusal
+   (`choice-chip-disabled`). Forced colours paint the chip as the page, so
+   the chosen segment takes the palette's pair for a chosen thing
+   (`forced-chosen`), under the pointer too, after the refusal; a chosen
+   segment that refuses takes the grey of a refusal instead
+   (`forced-chosen-disabled`). The choice and the refusal weigh one each, so
+   the order decides between them; a chosen segment that refuses is both, and
+   outweighs either wherever it stands. Fill, edge and ink change on the normal
+   duration. */
+@utility segment-button {
+	@a bg-transparent text-secondary-foreground cursor-pointer select-none;
+	transition:
+		background-color var(--duration-normal) var(--ease-standard),
+		box-shadow var(--duration-normal) var(--ease-standard),
+		color var(--duration-normal) var(--ease-standard);
+	@a hover:pressable:not-chosen:text-primary-foreground;
+	@a chosen:(choice-chip text-primary-foreground);
+	@a refused:control-disabled;
+	@a refused:chosen:(choice-chip-disabled forced-chosen-disabled);
+	@a chosen:([forced-color-adjust:none] forced-chosen);
+}
+
+/* The box of a checkbox, alone or at the start of a menu row: 14px, 4px
+   corners and a 1.5px inset edge. It fills with the accent on a spring as it
+   turns on (`check-box-on`), and a refused box loses its edge and keeps its
+   state in the muted fills (`check-box-disabled`, and `check-box-on-disabled`
+   over `check-box-on`). An empty box takes the strong edge under more
+   contrast (`check-box-off`, after the others). The skin says when, because a checkbox keys the box on
+   its own state and a menu row on the row's. Forced colours paint a fill as
+   the page and keep the colour an SVG names, so the box takes the palette:
+   an edge in the colour of text, the pair for a chosen thing while it is on,
+   and the grey of a refusal. */
+@utility check-box {
+	@a size-3.5 rounded-sm inset-ring-[1.5px] inset-ring-border-default;
+	transition:
+		background-color var(--duration-normal) var(--ease-spring),
+		box-shadow var(--duration-normal) var(--ease-spring);
+
+	@media (forced-colors: active) {
+		forced-color-adjust: none;
+		@a inset-ring-[CanvasText];
+	}
+}
+
+@utility check-box-on {
+	@a inset-ring-transparent bg-accent-solid;
+
+	@media (forced-colors: active) {
+		background-color: Highlight;
+		@a inset-ring-[Highlight];
+	}
+}
+
+@utility check-box-disabled {
+	@a inset-ring-transparent bg-disabled;
+
+	@media (forced-colors: active) {
+		@a inset-ring-[GrayText];
+	}
+}
+
+@utility check-box-on-disabled {
+	@a bg-accent-solid-disabled;
+}
+
+/* An empty box edges itself in the strong border for a person who asked for
+   more contrast, as the design does, refused or not. */
+@utility check-box-off {
+	@media (prefers-contrast: more) {
+		@a inset-ring-border-strong;
+	}
+}
+
+/* A mark that wipes in from its start, the check and the dash of a checkbox
+   or of a menu row: a clip that covers the whole icon hides it (`drawn-mark`),
+   and a clip of none shows it, uncovered from the start of its line as a pen
+   would draw it (`drawn-mark-shown`). It goes at once. Apply them to the
+   icon itself: they read no stroke, so any icon a provider puts in its place
+   wipes in the same way. */
+@utility drawn-mark {
+	clip-path: inset(0 100% 0 0);
+}
+
+@utility drawn-mark-shown {
+	clip-path: inset(0);
+	transition: clip-path var(--duration-normal) var(--ease-out);
+}

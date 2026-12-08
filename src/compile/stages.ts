@@ -1,8 +1,7 @@
 /**
  * The order a compile says its diagnostics in, and the one report that keeps it.
  *
- * The sink a compile ends in deduplicates first-wins and holds a budget
- * (sink.ts), so the order its diagnostics reach it in is part of what they are:
+ * The sink a compile ends in deduplicates first-wins and holds a budget, so the order its diagnostics reach it in is part of what they are:
  * which of two texts survives, which advice falls past the budget. Stages do
  * not run in that order — the parser before the resolver whose warnings come
  * first, the fonts while the classes are collected, the compile before the
@@ -16,7 +15,7 @@
  *   `@reference`s, the comment readers; then the entry's `@import`s;
  * - after the classes are collected (whose scan reports as it runs), the
  *   fonts, then the render, which run in that order and report straight to the
- *   sink (compile/pipeline.ts);
+ *   sink;
  * - the render ({@link RENDER_ORDER}): the stylesheet's own `@apply`, the user
  *   CSS's functions, the assembly, the compile of the classes;
  * - the assembly ({@link ASSEMBLY_ORDER}): the fonts it writes, the CSS
@@ -52,11 +51,11 @@ export interface Staged<Stage extends string> {
 
 /** A {@link Staged} report over `order`. */
 export function staged<const Stage extends string>(order: readonly Stage[]): Staged<Stage> {
-	const heard = new Map<Stage, Diagnostic[]>(order.map((stage) => [stage, []]));
-	const listOf = (stage: Stage): Diagnostic[] => heard.get(stage) as Diagnostic[];
+	const lists = order.map((stage): [Stage, Diagnostic[]] => [stage, []]);
+	const heard = Object.fromEntries(lists) as Record<Stage, Diagnostic[]>;
 	return {
 		at(stage) {
-			const list = listOf(stage);
+			const list = heard[stage];
 			return {
 				report: (diagnostic) => {
 					list.push(diagnostic);
@@ -65,7 +64,7 @@ export function staged<const Stage extends string>(order: readonly Stage[]): Sta
 		},
 		sayTo(into) {
 			for (const stage of order) {
-				const list = listOf(stage);
+				const list = heard[stage];
 				for (const diagnostic of list) into.report(diagnostic);
 				list.length = 0;
 			}

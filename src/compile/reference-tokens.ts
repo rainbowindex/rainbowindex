@@ -1,10 +1,10 @@
 /**
- * The tokens a referencing stylesheet reads (compile/reference.ts), and RI-1618:
- * a token the referenced theme and the entry disagree on.
+ * The tokens a referencing stylesheet reads, and RI-1618: a token the
+ * referenced theme and the entry disagree on.
  */
 
 import { diagnostic } from "../diagnostics.js";
-import { compileCSSFunctions } from "../theme/functions.js";
+import { compileCSSFunctions } from "../theme/tokens/functions.js";
 import { printTokenBlock, printTokenDeclaration, type TokenDeclaration } from "../css/print.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
 import {
@@ -12,7 +12,7 @@ import {
 	recordTokenReferences,
 	type TokenUsage,
 	VARIABLE_REF_RE,
-} from "../theme/token-refs.js";
+} from "../theme/tokens/token-refs.js";
 import { DISCARD, type Report } from "../report.js";
 import { layeredSections } from "./layers.js";
 import type { ReferencedEntry } from "./reference-theme.js";
@@ -99,7 +99,12 @@ export function generateReferencedTokens(
 	if (missing.length === 0) return null;
 	warnReferencedThemeConflicts(missing, demand, entry, report);
 	return layeredSections(
-		{ imports: null, base: [printTokenBlock(":where(:root)", missing)], utilities: null },
+		{
+			imports: null,
+			base: [printTokenBlock(":where(:root)", missing)],
+			preflight: null,
+			utilities: null,
+		},
 		theme.layer,
 	).join("\n\n");
 }

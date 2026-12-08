@@ -9,18 +9,19 @@
 
 import { describe, expect, test } from "vitest";
 import { installedTailwindTheme } from "../../scripts/lib/tailwind-install.mjs";
-import { codesOf } from "../helpers/diagnostics.js";
-import { PRESET } from "../helpers/preset.js";
 import type { MigrationResult } from "../../src/migrate/tailwind.js";
-import { expectActionable, expectMigrated, expectStep, migrate } from "./helpers.js";
+import { expectInOrder } from "../helpers/order.js";
+import { PRESET } from "../helpers/shipped-styles.js";
+import { expectActionable, expectMigrated, expectSteps, migrate } from "./helpers.js";
 
 describe("at-rules with no counterpart", () => {
 	test("@plugin and @config are reported as manual", () => {
 		const result = migrate(`@plugin "@tailwindcss/typography";
 @config "./tailwind.config.js";`);
-		expect(result.manual).toHaveLength(2);
-		expectStep(result, "@plugin", { kind: "at-rule/plugin" });
-		expectStep(result, "@config", { kind: "at-rule/config" });
+		expectSteps(result, [
+			{ found: "@plugin", kind: "at-rule/plugin" },
+			{ found: "@config", kind: "at-rule/config" },
+		]);
 		// And neither survives into the output, where it would break the build.
 		expect(result.css).not.toContain("@plugin");
 		expect(result.css).not.toContain("@config");
@@ -28,7 +29,7 @@ describe("at-rules with no counterpart", () => {
 
 	test("`@theme inline` is flagged, because the emitted values differ", () => {
 		const result = migrate("@theme inline { --color-brand: red; }");
-		expectStep(result, "@theme inline", { kind: "theme/inline" });
+		expectSteps(result, [{ found: "@theme inline", kind: "theme/inline" }]);
 		// The tokens still translate.
 		expect(result.css).toContain("brand: red;");
 	});
@@ -38,7 +39,7 @@ describe("at-rules with no counterpart", () => {
 @theme { --color-brand: red; }
 .a { color: var(--color-brand); }
 .b { color: blue; }`);
-		expect(result.css.indexOf(".a")).toBeLessThan(result.css.indexOf(".b"));
+		expectInOrder(result.css, [".a {", ".b {"]);
 		expect(result.css).toContain("color: var(--color-brand)");
 	});
 });
@@ -94,9 +95,7 @@ describe("a realistic entry", () => {
 			"@utility",
 		]);
 		// Only the plugin needs a person.
-		expect(result.manual.map((m) => m.found.split(":")[0].trim())).toEqual([
-			'@plugin "@tailwindcss/forms"',
-		]);
+		expectSteps(result, [{ found: '@plugin "@tailwindcss/forms"', kind: "at-rule/plugin" }]);
 	});
 
 	test("the result compiles with no warnings and keeps the classes working", () => {
@@ -180,10 +179,11 @@ describe.skipIf(tailwindTheme === null)("Tailwind's own default theme", () => {
 		expect(byDirective.get("@color")).toBeGreaterThan(200);
 	});
 
-	test("the classes a Tailwind project actually writes all resolve", () => {
-		// Not clean: it warns the two RI-1124s the case below pins.
+	test("compiles with only the two warnings it should, and the classes a Tailwind project writes all resolve", () => {
 		expectMigrated(result().css, {
-			clean: false,
+			// `black` and `white` shadow built-in utilities — a real heads-up
+			// (RI-1124) that a Tailwind project inherits, not a migration defect.
+			codes: ["RI-1124", "RI-1124"],
 			resolves: [
 				"bg-red-500",
 				"text-blue-700",
@@ -249,13 +249,6 @@ describe.skipIf(tailwindTheme === null)("Tailwind's own default theme", () => {
 		const css = result().css;
 		expect(css).not.toMatch(/^\ttransform: /m);
 		expect(css).not.toMatch(/^\topacity: /m);
-	});
-
-	test("the migrated theme compiles with only the two warnings it should", () => {
-		const { analysis } = expectMigrated(result().css, { clean: false });
-		// `black` and `white` shadow built-in utilities — a real heads-up
-		// (RI-1124) that a Tailwind project inherits, not a migration defect.
-		expect(codesOf(analysis)).toEqual(["RI-1124", "RI-1124"]);
 	});
 
 	test("every manual step names something with no counterpart, and says what to do", () => {

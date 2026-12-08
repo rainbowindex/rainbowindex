@@ -1,10 +1,10 @@
 /**
- * The one lenient reading of a JSON file a project may or may not keep — a
+ * The lenient reading of a JSON file a project may or may not keep — a
  * `package.json` beside a config, a manifest under `node_modules` — where an
  * unusable file says nothing and the caller carries on without it. Node-only,
- * so it lives apart from `io.ts`, which the browser bundle reaches through the
- * scanner. A file written for this tool is read strictly instead
- * (`jsonc.ts`), so a typo in it is an error rather than a default.
+ * so it lives apart from `io.ts`, which holds no `node:` import. A file written
+ * for this tool is read strictly instead (`jsonc.ts`), so a typo in it is an
+ * error rather than a default.
  */
 
 import { readFileSync } from "node:fs";

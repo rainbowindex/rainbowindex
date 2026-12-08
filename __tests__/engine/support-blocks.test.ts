@@ -16,17 +16,17 @@
  */
 
 import { describe, expect, it, test } from "vitest";
-import { type CompilationResult, createCompiler } from "../../src/engine/index.js";
+import type { CompilationResult } from "../../src/engine/index.js";
 import { SUPPORT_BLOCKS, type SupportBlock } from "../../src/engine/support-blocks.js";
-import { propertyBlock } from "../../src/theme/emit.js";
+import { propertyBlock } from "../../src/css/print.js";
 import { ANIMATION_SLOTS } from "../../src/utilities/animations.js";
-import { enumerateClassNames } from "../../src/utilities/enumerate.js";
 import type { SlotRegistration } from "../../src/utilities/slots.js";
 import { BACKDROP_FILTER_SLOTS, FILTER_SLOTS } from "../../src/utilities/effects/filters.js";
-import { type Allowed, holdRule } from "../helpers/policy.js";
-import { presetTheme } from "../helpers/preset.js";
+import { offered } from "../helpers/offered.js";
+import { type Allowed, holdKnown, holdRule } from "../helpers/policy.js";
 import { compileClasses } from "../helpers/rules.js";
-import { defaultTheme, themeOf, withFixtures } from "../helpers/theme.js";
+import { presetTheme } from "../helpers/shipped-styles.js";
+import { shippedDefaults, themeOf, withFixtures } from "../helpers/theme.js";
 
 /** How an engine slot is spelled: `--ri-` and its name. */
 const RI_SLOT = String.raw`--ri-[\w-]+`;
@@ -208,22 +208,28 @@ describe("the slots the class surface writes", () => {
 
 	it("are registered, but for the ones listed", () => {
 		const theme = presetTheme();
-		const enumerated = enumerateClassNames(theme).classes.map((entry) => entry.name);
-		const compiled = compileClasses(enumerated, theme);
-		// Not a vacuous pass: the preset names every family's sizes.
-		expect(compiled.rules.length).toBeGreaterThan(4000);
+		const compiled = compileClasses([...offered(theme).names], theme);
 		const registered = new Set(compiled.registrations.map((registration) => registration.name));
-		// Each unregistered slot, and a class that writes it: "register it" is only
+		// Each slot, and the first class that writes it: "register it" is only
 		// actionable with the class in hand. A listed slot that is registered now,
 		// or written by nothing, is a line to delete.
 		const writer = new Map<string, string>();
 		for (const rule of compiled.rules) {
 			for (const [, slot] of rule.css.matchAll(slots())) {
-				if (!registered.has(slot) && !writer.has(slot)) writer.set(slot, rule.selector);
+				if (!writer.has(slot)) writer.set(slot, rule.selector);
 			}
 		}
+		// Not a vacuous pass: the reader finds the slots the families above
+		// register, which the preset's sizes write.
+		holdKnown(writer.keys(), [
+			"--ri-shadow-color",
+			"--ri-ring-offset-width",
+			"--ri-drop-shadow-alpha",
+		]);
 		holdRule(
-			[...writer].map(([slot, selector]) => ({ where: slot, text: selector })),
+			[...writer]
+				.filter(([slot]) => !registered.has(slot))
+				.map(([slot, selector]) => ({ where: slot, text: selector })),
 			{ allowed: UNREGISTERED },
 			"register the slot (engine/support-blocks.ts), or list it here with why it inherits",
 		);
@@ -278,10 +284,10 @@ describe("a support row's registrations", () => {
 		const gradientBlocks = (result: CompilationResult) =>
 			result.registrations.filter((slot) => slot.name === "--ri-gradient-from-position");
 		const userCSS = ".x { background-image: linear-gradient(red, blue); }";
-		const both = compileClasses(["bg-linear-to-r"], defaultTheme(), { userCSS });
+		const both = compileClasses(["bg-linear-to-r"], shippedDefaults(), { userCSS });
 		expect(gradientBlocks(both)).toHaveLength(1);
 
-		const scanned = compileClasses([], defaultTheme(), {
+		const scanned = compileClasses([], shippedDefaults(), {
 			userCSS: `${userCSS}\n.y { background-image: radial-gradient(red, blue); }`,
 		});
 		expect(scanned.rules).toEqual([]);
@@ -295,7 +301,7 @@ describe("a support row's registrations", () => {
 
 	it("are read off the user's CSS for its tokens, but for the rows only the compile loop emits", () => {
 		const theme = themeOf("@text { lg: 1.25rem, 1.4; }");
-		const result = createCompiler().compile([], theme, {
+		const result = compileClasses([], theme, {
 			userCSS: ".x { font-size: var(--text-lg); animation: var(--ri-enter-opacity); }",
 		});
 		expect([...result.usedTextSizes]).toEqual(["lg"]);

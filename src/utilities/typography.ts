@@ -1,8 +1,10 @@
 /**
  * Typography utilities — leading, tracking, alignment, wrapping, transforms,
- * decoration, lists, line clamps, and a font's style, smoothing, numeric
- * variants and stretch keywords. Text sizes are in text-size.ts, and `font-*`
- * itself and a numeric `font-stretch-*` in font.ts.
+ * decoration, lists, line clamps, the generated `content` property, and a
+ * font's style, smoothing, numeric variants and stretch keywords. The readings
+ * of `text-fluid-*` (text-size.ts), and of `font-*` and a numeric
+ * `font-stretch-*` (font.ts), are their modules'; their rows are registered
+ * here. The `content-*` alignment keywords are layout's (`align-content`).
  */
 
 import { multi, type UtilityResult } from "./result.js";
@@ -204,4 +206,5 @@ export const TYPOGRAPHY: Family = {
 		}),
 	],
 	statics: TYPOGRAPHY_STATICS,
+	support: [{ registrations: FONT_VARIANT_NUMERIC.slots }],
 };

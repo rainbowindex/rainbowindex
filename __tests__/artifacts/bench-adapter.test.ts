@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { Adapter } from "../../bench/src/engines/index.mjs";
 import type { Source } from "../../bench/src/tree.mjs";
-import { hasRuleFor } from "../../scripts/lib/class-rule.mjs";
+import { expectRules } from "../helpers/compiled-css.js";
 import { consoleFromHere } from "../helpers/console.js";
 import { repoPath } from "../helpers/repo.js";
 
@@ -30,7 +30,7 @@ describe("bench rainbowindex adapter", () => {
 		});
 		await engine.scan(sources);
 		const { css } = await engine.build(sources);
-		for (const name of ["flex", "p-4", "grid"]) expect(hasRuleFor(css, name), name).toBe(true);
+		expectRules(css, ["flex", "p-4", "grid"]);
 	});
 });
 

@@ -23,6 +23,7 @@ required; CI runs `20.19` and `24`.
 | Types | `pnpm typecheck` |
 | Lint | `pnpm lint` |
 | Unit tests, and the published surface | `pnpm test` |
+| Prettier, Oxfmt and Biome over every directive spelling | `pnpm test:compat` |
 | Built-artifact tests | `pnpm test:artifacts` (builds first) |
 
 Fixers: `pnpm format` and `pnpm lint:fix`. `pnpm test:watch` while you work.
@@ -52,8 +53,10 @@ src/
   cascade/       class semantics: rule ordering, variants and their wrappers,
                  the width variants, one class resolved (resolve-class), a
                  custom @utility body, the @apply lints
-  cli/           argv parsing (args.ts), the help screens rendered from the
-                 same command table (help.ts) and the `rainbowindex` subcommands
+  cli/           one run of the command line (main.ts, which entries/cli.ts
+                 only hands the process to), argv parsing (args.ts), the help
+                 screens rendered from the same command table (help.ts) and
+                 the `rainbowindex` subcommands
   compile/       the headless pipeline: analyze → scan → finalize, the render
                  core (render.ts, what the editor and the build both run),
                  section assembly, the client theme and the snapshot
@@ -67,8 +70,9 @@ src/
                  trust boundary (font-family.ts), a slot's options and faces
                  (font-slot-body.ts), and the slot built from them
                  (font-slot-build.ts)
-  editor/        the `rainbowindex/editor` surface (index.ts holds the roster
-                 and capabilities), the session, the class sort
+  editor/        the `rainbowindex/editor` surface (index.ts holds what it
+                 exports, capabilities.ts the capability roster), the session,
+                 the class sort
   engine/        the compile loop (index.ts): candidates in, rules out — plus
                  the class inspector, the support blocks and the theme snapshot
   entries/       one file per built entry: entries/<name>.ts → dist/<name>.mjs
@@ -76,7 +80,8 @@ src/
   integrations/  Vite, PostCSS, unplugin and lint adapters — only entries/ imports
                  them. The PostCSS plugin is postcss/index.ts, over the decision
                  about what a stylesheet compiles as (decide.ts, which never
-                 touches the tree) and the tree surgery (tree.ts)
+                 touches the tree) and the tree surgery (tree.ts). The lint
+                 rules are one plugin for ESLint and Oxlint, lint/index.ts
   js/            the JavaScript reader: a cursor over script text, strings and
                  templates, object literals, import statements — what the
                  scanner extracts classes with and the CLI edits sources with
@@ -88,9 +93,10 @@ src/
                  disk probes, kept projects
   scanner/       class extraction from source files
   styles/        the shipped CSS, laid out as in dist/ (base, Tailwind preset, themes)
-  theme/         resolved theme shape, its variables, colour ramps, contrast,
-                 swatches, and the CSS readers that read a theme: CSS functions,
-                 token references, fluid bounds, preflight
+  theme/         resolved theme shape and what it ships with (defaults.ts, the
+                 elevation shadows in elevation.ts), its variables, colour
+                 ramps, contrast, swatches, and the CSS readers that read a
+                 theme: CSS functions, token references, fluid bounds, preflight
   utilities/     the utility generators and their ladders
   vocabulary/    the class grammar the engine and ri() share: roots, value
                  kinds, property maps, the lexical grammar, marker classes,
@@ -113,7 +119,7 @@ A file sits at the root of `src/` only if several areas import it (`chars`,
 `diagnostic-codes.generated`, `diagnostics`, `report`, `sink`, `memo`, `jsonc`,
 `json-file`, `safelist`). Anything else lives in the area that uses it, a
 single-file feature behind a public export included: `recipe` in `merge/`,
-`preset` in `project/`. `__tests__/core/layering.test.ts` holds this section to
+`preset` in `project/`. `__tests__/core/docs-figures.test.ts` holds this section to
 the tree: an area, a root module or a file it names that is not there fails it.
 
 ## Tests
@@ -124,7 +130,8 @@ Tests live in `__tests__/`, mirroring those areas:
 | --- | --- |
 | `__tests__/<area>/` | `src/<area>/` — `cascade`, `cli`, `compile`, `css`, `directives`, `editor`, `engine`, `entries`, `fonts`, `integrations`, `merge`, `migrate`, `project`, `scanner`, `styles`, `theme`, `utilities`, `vocabulary`. One file per module of the area. |
 | `__tests__/apply/` | `@apply` on every surface it compiles on — a stylesheet rule, a `@utility` body and markup — and that they agree |
-| `__tests__/core/` | checks that span the repository: diagnostic codes against their docs, the docs' links and counts, the direction the layers import in, engines, line endings and workflows, the release plan (`scripts/release.mjs`), the diagnostics channel every surface shares, a performance guardrail, and the root-level helpers (`diagnostics`, `warnings`, `json-file`, `memo`, `suggest`) |
+| `__tests__/core/` | checks that span the repository: diagnostic codes against their docs, the docs' links and counts, the direction the layers import in, engines, line endings and workflows, the release plan (`scripts/release.mjs`), the diagnostics channel every surface shares, what modules export and which reader owns a decision, the generated files against their generators, the bench and the build scripts, and the issue templates |
+| `__tests__/root/` | the modules at the root of `src/` |
 | `__tests__/artifacts/` | the built package and CLI (`pnpm test:artifacts` only) |
 | `__tests__/golden/` | whole-stylesheet fixtures — see below |
 | `__tests__/helpers/` | shared theme fixtures, and the helpers several suites read through: a directive body on its own, a compile's rules as one text, a temporary project |
@@ -247,7 +254,7 @@ Every generator is listed once, with what it reads and writes, in
 `scripts/generators.mjs`, and is named for its script: `scripts/generate-roots.mjs`
 is `pnpm gen roots`. The headers of the engine's generated files name that
 command from the list, a run fails when a generator returns a file its row does
-not declare, and `__tests__/generated.test.ts` runs each one in process and fails
+not declare, and `__tests__/core/generated.test.ts` runs each one in process and fails
 when a committed file is not what it writes. A generated TypeScript module ends
 in `.generated.ts`, which is how `biome.json` leaves it to its generator.
 
@@ -273,16 +280,16 @@ sources to the `.ts` beside it, so a bare `node scripts/generate-<x>.mjs` fails
 at link time: run it through `pnpm gen <x>`. `pnpm test` runs all of them, on
 every Node the repository supports.
 
-`scripts/lib/docs.mjs` is the one reader of the pages in `docs/`: their links,
-and the anchors their headings get. Beside it,
-`scripts/lib/diagnostics-reference.mjs` reads the diagnostics table with the
-rules its preamble states. A range heading in `docs/diagnostics.md` is written
-`## NNxx · Subsystem`, and the reader throws on one that isn't rather than file
-its rows under the section before it. The `RiCode` generator and the docs tests
-read the pages through them.
+`__tests__/helpers/docs.ts` reads the pages in `docs/` for their links and the
+anchors their headings get, and `scripts/lib/docs.mjs#proseLines` tells their
+prose from fenced code. `scripts/lib/diagnostics-reference.mjs` reads the
+diagnostics table with the rules its preamble states. A range heading in
+`docs/diagnostics.md` is written `## NNxx · Subsystem`, and the reader throws on
+one that isn't rather than file its rows under the section before it. The
+`RiCode` generator and the docs tests read the pages through them.
 
 Outside `scripts/`, the bench and `examples/verify.mjs` import the build helpers
-they use (`repo.mjs`, `class-rule.mjs`) by their own paths.
+they use (`repo.mjs`, `class-rule.mjs`, `prng.mjs`) by their own paths.
 
 ## The Tailwind preset
 
@@ -299,7 +306,7 @@ pnpm gen preset --check   # exit 1 if stale
 The same run writes `src/migrate/preset-scales.generated.ts`, the token names the
 Tailwind migrator removes when a `@theme` clears a namespace. It reads the
 `theme.css` of the `tailwindcss` the bench workspace installs, offline, so that
-install is the preset's pin: bumping it fails `__tests__/generated.test.ts`
+install is the preset's pin: bumping it fails `__tests__/core/generated.test.ts`
 until the preset is regenerated.
 
 Read the diff before committing. A Tailwind release that adds a color family
@@ -317,6 +324,13 @@ Oxfmt on every run and records what each one does to it.
 Two things are added by hand in the generator rather than read from upstream,
 because Tailwind implements them as utilities rather than tokens: `leading-none`
 and `container`. If you add a third, say so in a comment next to it.
+
+The header is generated too. What ships without the preset is read from
+`defaultTheme()`, and the known differences from Tailwind are data in
+`scripts/preset/differences.mjs`, each with the classes that show it.
+`__tests__/styles/preset-differences.test.ts` compiles every one, so a
+difference that closes or changes fails there rather than shipping as a false
+header.
 
 The values are Tailwind's, so `NOTICE.md` has to keep saying so — MIT's notice
 clause is the reason that section exists.
@@ -365,7 +379,7 @@ generator writes each group with `src/merge/claim-codec.ts`'s encoder, and
 `src/merge/claim-tables.ts` decodes them with its decoder into the tables
 `ri()` reads.
 
-`__tests__/generated.test.ts` re-runs the derivation in process and fails when
+`__tests__/core/generated.test.ts` re-runs the derivation in process and fails when
 a checked-in table is not what it produces, so a hand edit or a generator
 change that was not regenerated shows up in `pnpm test`. It does the same for
 every generated file the registry (`scripts/generators.mjs`) lists. `__tests__/merge/static-props-generated.test.ts` holds

@@ -12,22 +12,18 @@ import { applyTo } from "../helpers/apply.js";
 import { collapse } from "../helpers/compiled-css.js";
 import { messagesOf } from "../helpers/diagnostics.js";
 import { compileClasses } from "../helpers/rules.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
 import {
-	APPLY_ENTRY,
 	applyDepthLimit,
-	applyRun,
+	applyEntry,
+	applyEntryText,
+	bothPaths,
 	circularApply,
+	inMarkup,
+	inStylesheet,
 	markupBody,
 	scalesTheme,
 	unknownInApply,
-	utilityRule,
 } from "./kit.js";
-
-/** What the PostCSS plugin reports building `css`. */
-const pluginSays = async (css: string) => (await applyRun(css)).warnings;
-/** What `compileProject` reports building `css` — no PostCSS in sight. */
-const textPathSays = async (css: string) => (await compileStylesheet(css)).warnings;
 
 // The PostCSS pass reported an unresolved `@apply` class and `compileProject`
 // did not, so a compile that does not go through that pass dropped the typo in
@@ -35,21 +31,13 @@ const textPathSays = async (css: string) => (await compileStylesheet(css)).warni
 // both, which is the asymmetry these pin.
 describe("a stylesheet @apply", () => {
 	it.each([
-		[
-			".card { @apply zzz; }",
-			'[RI-1005] Unknown utility "zzz" in @apply. Correct the class name. The class was skipped.',
-		],
-		[
-			".card { @apply px-4 zzz; }",
-			'[RI-1005] Unknown utility "zzz" in @apply. Correct the class name. The class was skipped.',
-		],
-		[
-			".card { @apply hover:zzz; }",
-			'[RI-1005] Unknown utility "hover:zzz" in @apply. Correct the class name. The class was skipped.',
-		],
-	])("%s reports RI-1005 on both paths, in the same words", async (rule, expected) => {
-		expect(await textPathSays(`${APPLY_ENTRY}${rule}`)).toEqual([expected]);
-		expect(await pluginSays(`${APPLY_ENTRY}${rule}`)).toEqual([expected]);
+		[".card { @apply zzz; }", "zzz"],
+		[".card { @apply px-4 zzz; }", "zzz"],
+		[".card { @apply hover:zzz; }", "hover:zzz"],
+	])("%s reports RI-1005 on both paths, in the same words", async (rule, unknown) => {
+		const { plugin, text } = await bothPaths(rule);
+		expect(text.warnings).toEqual([unknownInApply(unknown)]);
+		expect(plugin.warnings).toEqual([unknownInApply(unknown)]);
 	});
 
 	it.each([
@@ -61,15 +49,15 @@ describe("a stylesheet @apply", () => {
 		// An arbitrary property resolves without any utility behind it.
 		[".card { @apply [foo:bar]; }", []],
 	])("%s raises no RI-1005 on either path", async (rule, codes) => {
-		const text = await compileStylesheet(`${APPLY_ENTRY}${rule}`);
+		const { plugin, text } = await bothPaths(rule);
 		expect(text.codes).toEqual(codes);
-		expect((await applyRun(`${APPLY_ENTRY}${rule}`)).codes).toEqual(codes);
+		expect(plugin.codes).toEqual(codes);
 	});
 
 	it("reports one unknown utility once, however many surfaces look at it", async () => {
 		// In an entry the compile resolves every `@apply` and reports it; the
 		// plugin's pass resolves it again only to write it.
-		expect((await applyRun(`${APPLY_ENTRY}.card { @apply zzz; }`)).codes).toEqual(["RI-1005"]);
+		expect((await applyEntry(".card { @apply zzz; }")).codes).toEqual(["RI-1005"]);
 	});
 
 	it("is reported by the compile alone in an entry, whatever words the expansion would use", () => {
@@ -85,16 +73,16 @@ describe("a stylesheet @apply", () => {
 	// @apply`, never a class in markup's `in "x:flex".` — so a stylesheet the
 	// compile does not resolve (a referencing one) says it in the same words.
 	it("reports one unknown variant once, as it reports one unknown utility", async () => {
-		expect((await applyRun(`${APPLY_ENTRY}.x { @apply nosuchvariant:flex; }`)).warnings).toEqual([
+		const { plugin, text } = await bothPaths(".x { @apply nosuchvariant:flex; }");
+		const said = [
 			expect.stringContaining('Unknown variant "nosuchvariant" in "nosuchvariant:flex" in @apply.'),
-		]);
-		expect(await textPathSays(`${APPLY_ENTRY}.x { @apply nosuchvariant:flex; }`)).toEqual([
-			expect.stringContaining('Unknown variant "nosuchvariant" in "nosuchvariant:flex" in @apply.'),
-		]);
+		];
+		expect(plugin.warnings).toEqual(said);
+		expect(text.warnings).toEqual(said);
 	});
 
 	it("still reports the class in markup's words when the markup names it too", async () => {
-		const result = await compileStylesheet(`${APPLY_ENTRY}.x { @apply nosuchvariant:flex; }`, [
+		const result = await applyEntryText(".x { @apply nosuchvariant:flex; }", [
 			"nosuchvariant:flex",
 		]);
 		expect(result.warnings).toEqual([
@@ -105,7 +93,7 @@ describe("a stylesheet @apply", () => {
 
 	it("is silenced by the entry's own ri-disable, as every compile warning is", async () => {
 		expect(
-			await textPathSays(`${APPLY_ENTRY}/* ri-disable RI-1005 */\n.card { @apply zzz; }`),
+			(await applyEntryText("/* ri-disable RI-1005 */\n.card { @apply zzz; }")).warnings,
 		).toEqual([]);
 	});
 
@@ -116,9 +104,10 @@ describe("a stylesheet @apply", () => {
 	});
 });
 
-describe("an @apply in an @utility body", () => {
+describe("an @utility body's @apply, read by the engine and the plugin alike", () => {
 	// Each row states the body once, and both paths are held to it: the engine
-	// compiles it on `.card`, and the plugin applies `card` on `.x`.
+	// compiles the class `card` in markup, and the plugin applies `card` on a
+	// stylesheet rule — `.card` too, so the two print one rule.
 	const BRAND = "@color { brand: oklch(0.5 0.1 250); }\n";
 	it.each([
 		[
@@ -136,22 +125,25 @@ describe("an @apply in an @utility body", () => {
 			"@utility card { @apply p-4 hover:(underline); }",
 			`${markupBody("p-4")}; &:hover { ${markupBody("underline")} }`,
 		],
-	])("expands the same on both paths, with %s", (_with, css, body) => {
-		const theme = scalesTheme(css);
-		expect(utilityRule("card", theme)).toBe(`.card { ${body} }`);
-		const applied = applyTo(".x { @apply card; }", theme);
-		expect(applied.warnings).toEqual([]);
-		expect(collapse(applied.css)).toBe(`.x { ${body} }`);
+	])("expands the same on both paths, with %s", (_with, theme, body) => {
+		const written = [inMarkup("card", theme), inStylesheet("@apply card;", theme)];
+		expect(written.map(({ codes }) => codes)).toEqual([[], []]);
+		expect(written.map(({ css }) => collapse(css))).toEqual([
+			`.card { ${body} }`,
+			`.card { ${body} }`,
+		]);
 	});
 
 	it("is a project's own utility before it is a marker, on both paths", () => {
 		// The PostCSS path answered `group` from a hard-coded set before the
 		// resolvers ran, so a project that named a utility `group` never saw it.
-		const theme = scalesTheme("@utility group { gap: 1rem; }");
-		const applied = applyTo(".x { @apply group; }", theme);
-		expect(applied.warnings).toEqual([]);
-		expect(collapse(applied.css)).toBe(".x { gap: 1rem }");
-		expect(utilityRule("group", theme)).toBe(".group { gap: 1rem }");
+		const theme = "@utility group { gap: 1rem; }";
+		const written = [inMarkup("group", theme), inStylesheet("@apply group;", theme)];
+		expect(written.map(({ codes }) => codes)).toEqual([[], []]);
+		expect(written.map(({ css }) => collapse(css))).toEqual([
+			".group { gap: 1rem }",
+			".card { gap: 1rem }",
+		]);
 	});
 
 	it("reports a class nothing resolves the way a stylesheet @apply does, and applies the rest", () => {

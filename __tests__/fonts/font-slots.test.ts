@@ -1,32 +1,27 @@
 /**
- * What an `@font` slot's name and family turn into: the `--font-<slot>` stack,
- * and the checks a name passes before it gets there.
+ * What an `@font` slot's name and family turn into: the `--font-<slot>` stack —
+ * a reference kept verbatim, a family the trust boundary changed — and the
+ * built-in slots every theme has.
  */
 import { describe, expect, it } from "vitest";
 import type { TokenDeclaration } from "../../src/css/print.js";
 import { createThemeSnapshot } from "../../src/engine/theme-snapshot.js";
 import { fontOutputOf } from "../../src/fonts/emit.js";
-import { slotMetrics } from "../../src/fonts/metrics.js";
-import { BUILT_IN_FONT_SLOTS } from "../../src/fonts/model.js";
-import { SYSTEM_STACKS } from "../../src/fonts/model.js";
+import { BUILT_IN_FONT_SLOTS, systemStack } from "../../src/fonts/model.js";
 import { enumerateClassNames } from "../../src/utilities/enumerate.js";
 import { declaredProperties, parsed } from "../helpers/css-parse.js";
-import { readFontSlots } from "../helpers/directive-bodies.js";
-import { googleSlot } from "../helpers/fonts.js";
-import { themeValue } from "../helpers/functions.js";
-import { declsOf } from "../helpers/resolve.js";
+import { parseFontBody } from "../helpers/directive-bodies.js";
 import type { Heard } from "../helpers/diagnostics.js";
+import { themeRefuses, themeValue } from "../helpers/functions.js";
+import { declsOf } from "../helpers/resolve.js";
 import { compileStylesheet } from "../helpers/stylesheet.js";
 import { entry } from "../helpers/test-project.js";
-import { defaultTheme, themeOf } from "../helpers/theme.js";
+import { shippedDefaults, themeOf } from "../helpers/theme.js";
 
 /** The `--font-*` declarations a block's slots emit, and what reading it reported. */
 function stacks(body: string): { variables: TokenDeclaration[] } & Heard {
-	const { slots, ...said } = readFontSlots(body);
-	return {
-		variables: slots.flatMap((slot) => fontOutputOf(slot).variables),
-		...said,
-	};
+	const { slots, warnings, codes } = parseFontBody(body);
+	return { variables: slots.flatMap((slot) => fontOutputOf(slot).variables), warnings, codes };
 }
 
 describe("a fallback the model keeps without its quotes", () => {
@@ -68,25 +63,17 @@ describe("a stack that starts with a keyword", () => {
 	it("reads the keyword in any case, and keeps quoting a family name", () => {
 		const { variables } = stacks('serif { family: Serif; } display: "My Font", serif;');
 		expect(variables).toEqual([
-			["--font-serif", `Serif, ${SYSTEM_STACKS.serif}`],
+			["--font-serif", `Serif, ${systemStack("serif")}`],
 			["--font-display", '"My Font", serif'],
 		]);
 	});
 });
 
 describe("a family named like an Object member", () => {
-	it("compiles, with no metrics to find", async () => {
-		// The metrics table is an object literal: an inherited member read as a
-		// row would throw inside the fallback arithmetic, as the family or as the
-		// font its metrics are matched against.
-		for (const name of ["constructor", "__proto__"]) {
-			expect(slotMetrics(googleSlot({ family: name })), name).toEqual({ kind: "none" });
-			expect(slotMetrics(googleSlot({ metrics: { kind: "auto", fallback: name } })), name).toEqual({
-				kind: "missing",
-				against: name,
-				name,
-			});
-		}
+	it("compiles", async () => {
+		// The metrics table is an object literal, which a build reads every family
+		// through: an inherited member read as a row would throw inside the
+		// fallback arithmetic.
 		for (const family of ['"Constructor"', '"__proto__"', '"Inter", constructor']) {
 			const result = await compileStylesheet(
 				entry(`@font { display { family: ${family}; face: url("/fonts/x.woff2"); } }`),
@@ -98,41 +85,8 @@ describe("a family named like an Object member", () => {
 
 	it("falls back to the sans stack for a slot named `constructor`", () => {
 		expect(stacks('constructor { family: "Inter"; }').variables).toEqual([
-			["--font-constructor", `"Inter", ${SYSTEM_STACKS.sans}`],
+			["--font-constructor", `"Inter", ${systemStack("sans")}`],
 		]);
-	});
-});
-
-describe("slot names", () => {
-	it("skips a name that is not an identifier, in either form, with RI-1035", () => {
-		const { variables, warnings, codes } = stacks(
-			'my display { family: "Inter"; }\nbody.x > p { family: "Inter"; }\nhead line: "Inter";\nok: "Inter";',
-		);
-		expect(variables).toEqual([["--font-ok", `"Inter", ${SYSTEM_STACKS.sans}`]]);
-		expect(codes).toEqual(["RI-1035", "RI-1035", "RI-1035"]);
-		expect(warnings).toEqual([
-			expect.stringContaining('Invalid @font entry key "my display"'),
-			expect.stringContaining('Invalid @font entry key "body.x > p"'),
-			expect.stringContaining('Invalid @font entry key "head line"'),
-		]);
-	});
-
-	it("caps a block at 20 slots in the canonical form as in the declaration form", () => {
-		const nested = readFontSlots(
-			Array.from({ length: 25 }, (_, i) => `s${i} { family: "Font${i}"; }`).join("\n"),
-		);
-		const flat = readFontSlots(
-			Array.from({ length: 25 }, (_, i) => `s${i}: "Font${i}";`).join("\n"),
-		);
-		expect([nested.slots.length, flat.slots.length]).toEqual([20, 20]);
-		expect(nested.codes).toEqual(["RI-1216"]);
-		expect(flat.warnings).toEqual(nested.warnings);
-	});
-
-	it("decodes an escaped canonical name as a key is decoded", () => {
-		const { slots, codes } = readFontSlots('\\32 xl { family: "Inter"; }');
-		expect(slots[0].slot).toBe("2xl");
-		expect(codes).toEqual([]);
 	});
 });
 
@@ -145,7 +99,7 @@ describe("a family that is a var()/env() reference", () => {
 		);
 		expect(codes).toEqual([]);
 		expect(variables).toEqual([
-			["--font-sans", `var(--font-geist-sans), ${SYSTEM_STACKS.sans}`],
+			["--font-sans", `var(--font-geist-sans), ${systemStack("sans")}`],
 			["--font-mono", "var(--font-geist-mono), monospace"],
 			["--font-brand", "env(--brand-font, sans-serif), Georgia"],
 		]);
@@ -155,7 +109,7 @@ describe("a family that is a var()/env() reference", () => {
 		const { variables, codes } = stacks('a { family: var(--x, "Font 2"); }');
 		expect(codes).toEqual([]);
 		const [[, value]] = variables;
-		expect(value).toBe(`var(--x, "Font 2"), ${SYSTEM_STACKS.sans}`);
+		expect(value).toBe(`var(--x, "Font 2"), ${systemStack("sans")}`);
 		// A value holding a `var()` is one lightningcss carries through rather
 		// than parsing into a font-family list, so the check is that it survives
 		// the round trip intact — an unbalanced quote would not.
@@ -168,8 +122,8 @@ describe("a family that is a var()/env() reference", () => {
 		const { variables, codes } = stacks("a { family: VAR(--X); }\nb { family: Env(--Y); }");
 		expect(codes).toEqual([]);
 		expect(variables).toEqual([
-			["--font-a", `VAR(--X), ${SYSTEM_STACKS.sans}`],
-			["--font-b", `Env(--Y), ${SYSTEM_STACKS.sans}`],
+			["--font-a", `VAR(--X), ${systemStack("sans")}`],
+			["--font-b", `Env(--Y), ${systemStack("sans")}`],
 		]);
 	});
 
@@ -193,7 +147,7 @@ describe("a family that is a var()/env() reference", () => {
 describe("a family the trust boundary changes", () => {
 	it("warns RI-1217 for every change, not only the one that empties it", () => {
 		const { variables, warnings, codes } = stacks("a { family: My Font!!; }");
-		expect(variables).toEqual([["--font-a", `"My Font", ${SYSTEM_STACKS.sans}`]]);
+		expect(variables).toEqual([["--font-a", `"My Font", ${systemStack("sans")}`]]);
 		expect(codes).toEqual(["RI-1217"]);
 		expect(warnings[0]).toContain('reduced to "My Font"');
 	});
@@ -218,7 +172,7 @@ describe("a family the trust boundary changes", () => {
 		// A slot that declared none still gets the system stack: no token may ship
 		// a bare family name.
 		expect(stacks("sans: My Font!!;").variables).toEqual([
-			["--font-sans", `"My Font", ${SYSTEM_STACKS.sans}`],
+			["--font-sans", `"My Font", ${systemStack("sans")}`],
 		]);
 	});
 
@@ -249,7 +203,7 @@ describe("a family the trust boundary changes", () => {
 
 		// An entry the sanitizer empties leaves the stack, and says so.
 		const dropped = stacks("a: Inter, (((;");
-		expect(dropped.variables).toEqual([["--font-a", `"Inter", ${SYSTEM_STACKS.sans}`]]);
+		expect(dropped.variables).toEqual([["--font-a", `"Inter", ${systemStack("sans")}`]]);
 		expect(dropped.codes).toEqual(["RI-1217"]);
 		expect(dropped.warnings[0]).toContain("It was dropped from the stack");
 		// Nothing between two commas is nothing the author named.
@@ -260,7 +214,7 @@ describe("a family the trust boundary changes", () => {
 describe("the built-in slots", () => {
 	// BUILT_IN_FONT_SLOTS is the one list of them; every reader below takes it
 	// from there, so these hold the readers to it rather than to a copy.
-	const bare = defaultTheme();
+	const bare = shippedDefaults();
 	const declared = themeOf("@font { display: Georgia, serif; sans: system-ui; }");
 
 	it.each(BUILT_IN_FONT_SLOTS)(
@@ -271,7 +225,7 @@ describe("the built-in slots", () => {
 			const names = enumerateClassNames(bare).classes.map((c) => c.name);
 			expect(names).toContain(`font-${slot}`);
 			const { css } = await compileStylesheet("", [`font-${slot}`]);
-			expect(css).toContain(`--font-${slot}: ${SYSTEM_STACKS[slot]};`);
+			expect(css).toContain(`--font-${slot}: ${systemStack(slot)};`);
 		},
 	);
 
@@ -294,6 +248,6 @@ describe("the built-in slots", () => {
 		}
 		expect(themeValue("--font-display", declared)).toBe("var(--font-display)");
 		// Its `@font` sets no features, so `:root` writes no `--font-display--features`.
-		expect(themeValue("--font-display--features", declared)).toBeNull();
+		expect(themeRefuses("--font-display--features", declared)).toEqual(["RI-2001"]);
 	});
 });

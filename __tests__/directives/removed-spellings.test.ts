@@ -8,12 +8,11 @@
  * it cannot parse, and a reader that never runs PostCSS reports the rest.
  */
 
-import postcss from "postcss";
 import { describe, expect, test } from "vitest";
 import { withCode } from "../helpers/diagnostics.js";
-import { REMOVED_ROWS, REMOVED_SAMPLES, type RemovedRow } from "../helpers/removed-spellings.js";
 import { compileStylesheet } from "../helpers/stylesheet.js";
 import { readTheme } from "../helpers/theme.js";
+import { DROPPED, REMOVED_ROWS, REMOVED_SAMPLES, type RemovedRow } from "./removed-spellings.js";
 
 /** What a compile defines: the generated sections, the classes it compiled and the theme. */
 async function defined(css: string, classes: readonly string[]) {
@@ -51,37 +50,19 @@ describe.each(ROWS)("$row", ({ code, samples, lookalikes }) => {
 });
 
 describe("a spelling with no row", () => {
-	test.each([
-		["a removal with a `;`", "@color { !slate; }", "RI-1035"],
-		["a removal with none, a legal end of a block", "@color { !slate }", "RI-1035"],
-		["a removal in a scale", "@shadow { !card; }", "RI-1035"],
-		["a removal in @utility's group", "@utility { !card; }", "RI-1035"],
-		["a @fluid keyword", "@fluid { min: 20rem; max: 80rem; parabolic; }", "RI-1054"],
-		["a @color flag", "@color { punchy { ramp: 0.18 330; parabolic; } }", "RI-1127"],
-		["the pre-pass's old flag", "@color { p { ramp: 0.18 330; --ri-inline: true; } }", "RI-1127"],
-		["a block after a colour", "@color { punchy: 0.18 330 { dark: fixed; } }", "RI-1053"],
-		["a block after an animation", "@animate { spin: 1s { to { top: 0; } } }", "RI-1053"],
-		["a block after a slot", '@font { sans: "Inter" { weight: 400; } }', "RI-1053"],
-		["a bare face path", '@font { display { family: "S"; face: /fonts/S.woff2; } }', "RI-1217"],
-		[
-			"a block after a face",
-			'@font { display { family: "S"; face: url("/f.woff2") { style: italic; } } }',
-			"RI-1217",
-		],
-		["a bare star in a block's name", "@rounded { roof-* { top: 0; } }", "RI-1035"],
-		["a bare star in @utility's group", "@utility { tab-* { top: 0; } }", "RI-1035"],
-	])("%s is reported as what it is: %s", (_label, css, code) => {
-		expect(readTheme(css).codes).toEqual([code]);
+	test.each(DROPPED)("$label is reported as what it is: $codes", async ({ legacy, codes }) => {
+		expect((await compileStylesheet(legacy)).codes).toEqual(codes);
 	});
 
-	test.each([
-		"@color { !slate; }",
-		"@color { !slate }",
-		"@fluid { parabolic; }",
-		"@color { p { ramp: 0.18 330; inline; } }",
-	])("is a parse error to PostCSS, with no pre-pass to hide it: %s", (css) => {
-		expect(() => postcss.parse(css)).toThrow(/Unknown word/);
-	});
+	const replaced = DROPPED.flatMap(({ label, canonical }) =>
+		canonical === null ? [] : [{ label, canonical }],
+	);
+	test.each(replaced)(
+		"$label has a canonical spelling that compiles clean",
+		async ({ canonical }) => {
+			expect((await compileStylesheet(canonical)).warnings).toEqual([]);
+		},
+	);
 
 	test("the `@font-<slot>` at-rule is a standard at-rule, and no directive", () => {
 		const { directives, codes } = readTheme('@font-sans "Inter" from google;\n');

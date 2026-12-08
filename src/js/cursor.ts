@@ -1,15 +1,14 @@
 // ---------------------------------------------------------------------------
-// JS cursor — the one lexer of JavaScript
+// JS cursor — the lexer of JavaScript
 // ---------------------------------------------------------------------------
-// Leaf module of the scanner graph (it reads only `src/chars.ts`). What a
-// stretch of JavaScript is made of is decided here, once, by {@link CodeCursor}:
-// its token step owns where a literal, a comment and a regular expression end,
-// whether a `/` opens a regular expression and a `<` a JSX element, and the
-// stack of open brackets and template literals. Every other reader of
-// JavaScript is a consumer of it: the walkers of js-scan.ts, a file's script
-// regions (script-regions.ts), whose recovery rule is one of the cursor's
-// options rather than a loop of its own, and the expression collectors
-// (scanner/expression.ts), which follow its brackets token by token.
+// What a stretch of JavaScript is made of is decided here, by
+// {@link CodeCursor}: its token step owns where a word, a literal, a comment
+// and a regular expression end, whether a `/` opens a regular expression and a
+// `<` a JSX element, whether a `[` reads a property, and the stack of open
+// brackets and template literals. Its words are runs of identifier characters
+// (chars.ts' `wordEnd`), and it remembers the word and
+// the code character a token follows, so a reader that asks about a word or
+// what came before reads the cursor's tokens rather than the text around them.
 
 import {
 	CC_BACKSLASH,
@@ -21,31 +20,29 @@ import {
 	CC_DOT,
 	CC_LESS_THAN,
 	CC_NEWLINE,
-	CC_PAREN_CLOSE,
-	CC_PAREN_OPEN,
+	CC_QUESTION,
 	CC_QUOTE_DOUBLE,
-	CC_QUOTE_SINGLE,
 	CC_RETURN,
 	CC_SLASH,
 	CC_STAR,
-	isJSIdentifierCode,
-	isLineTerminatorCode,
+	isQuoteCode,
 	isUnicodeSpaceCode,
-	skipWhileBack,
 } from "../chars.js";
-
-/** `'`, `"` or `` ` ``: a quote that opens a literal. */
-export function isQuoteCode(code: number): boolean {
-	return code === CC_QUOTE_SINGLE || code === CC_QUOTE_DOUBLE || code === CC_BACKTICK;
-}
+import {
+	BRACKETS,
+	isCloserCode,
+	isJSIdentifierCode,
+	isJSQuoteCode,
+	isLineTerminatorCode,
+	lineEndAt,
+	wordEnd,
+} from "./chars.js";
 
 /** What a `"` or `'` literal's text runs to: its closing quote, an escape, or a line terminator. */
 const DOUBLE_TURNS = /["\\\n\r\u2028\u2029]/g;
 const SINGLE_TURNS = /['\\\n\r\u2028\u2029]/g;
 /** The characters a template's text turns on: an escape, its closing backtick, an interpolation's `$`. */
 const TEMPLATE_TURNS = /[\\`$]/g;
-/** What ends a `//` comment: a line terminator (chars.ts' `isLineTerminatorCode`). */
-const LINE_END_RE = /[\n\r\u2028\u2029]/g;
 
 /**
  * Where the text of the `'` or `"` literal at `open` stops: at its closing quote,
@@ -79,9 +76,8 @@ export function skipComment(source: string, i: number, to: number): number {
 	if (source.charCodeAt(i) !== CC_SLASH) return -1;
 	const next = source.charCodeAt(i + 1);
 	if (next === CC_SLASH) {
-		LINE_END_RE.lastIndex = i + 2;
-		const lineEnd = LINE_END_RE.exec(source)?.index;
-		if (lineEnd === undefined) return to;
+		const lineEnd = lineEndAt(source, i + 2);
+		if (lineEnd === source.length) return to;
 		const crlf =
 			source.charCodeAt(lineEnd) === CC_RETURN && source.charCodeAt(lineEnd + 1) === CC_NEWLINE;
 		return Math.min(lineEnd + (crlf ? 2 : 1), to);
@@ -116,26 +112,6 @@ const OPERAND_KEYWORDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Whether an operand is expected after the code character at `last` — the last
- * one before the token in question, or -1 at the start of the code — which is
- * what tells a regular expression from division and a JSX element from a
- * comparison. An identifier, a number or a closing bracket ends an operand
- * (`a / b`, `f(x) / 2`, `n < max`); punctuation and an operator do not, and
- * nor do the keywords that take an operand after them. Whether `last` closed a
- * literal is the walk's to know ({@link CodeCursor}).
- */
-export function expectsOperand(source: string, last: number): boolean {
-	if (last < 0) return true;
-	const code = source.charCodeAt(last);
-	if (code === CC_PAREN_CLOSE || code === CC_BRACKET_CLOSE || code === CC_BRACE_CLOSE) return false;
-	if (!isJSIdentifierCode(code)) return true;
-	const start = skipWhileBack(source, last, isJSIdentifierCode) + 1;
-	// A property of that name is an operand: `x.return / 2`.
-	if (source.charCodeAt(start - 1) === CC_DOT) return false;
-	return OPERAND_KEYWORDS.has(source.slice(start, last + 1));
-}
-
-/**
  * Index of the `/` closing the regular expression literal that opens at
  * `start`, or -1 when the `/` opens none. A regular expression ends on its
  * line, at a `/` outside a character class and not escaped, so a `/` with no
@@ -154,9 +130,29 @@ function skipRegex(source: string, start: number, to: number): number {
 	return -1;
 }
 
+/**
+ * Whether a token other than a run of punctuation may start at `code`: a word,
+ * a literal, a comment or a regular expression, a bracket, an element. Which
+ * one does, if any, is the token step's to decide ({@link CodeCursor.next});
+ * a run of punctuation stops short of each, so it is the only place the
+ * candidates are listed.
+ */
+function mayStartToken(code: number): boolean {
+	return (
+		isJSIdentifierCode(code) ||
+		isJSQuoteCode(code) ||
+		code === CC_SLASH ||
+		code === CC_LESS_THAN ||
+		BRACKETS.has(code) ||
+		isCloserCode(code)
+	);
+}
+
 /** What a {@link CodeCursor} can stand on. */
 export type CodeTokenKind =
-	/** A run of code, with no bracket that opens or closes in it. */
+	/** A word ({@link wordEnd}): a name, a keyword, a number. */
+	| "word"
+	/** A run of code that holds no word, and no bracket that opens or closes: punctuation, operators, whitespace. */
 	| "code"
 	/** A bracket, and the one that closes it. A closer no open bracket expects is code. */
 	| "open"
@@ -187,11 +183,10 @@ type Frame =
 
 const TEMPLATE: Frame = { kind: "template" };
 const INTERPOLATION: Frame = { kind: "interpolation" };
-const BRACKETS: ReadonlyMap<number, Frame> = new Map([
-	[CC_PAREN_OPEN, { kind: "bracket", closer: CC_PAREN_CLOSE }],
-	[CC_BRACKET_OPEN, { kind: "bracket", closer: CC_BRACKET_CLOSE }],
-	[CC_BRACE_OPEN, { kind: "bracket", closer: CC_BRACE_CLOSE }],
-]);
+/** The frame each bracket that opens pushes. */
+const BRACKET_FRAMES: ReadonlyMap<number, Frame> = new Map(
+	[...BRACKETS].map(([opener, closer]) => [opener, { kind: "bracket", closer }]),
+);
 
 /** How a {@link CodeCursor} reads. */
 export interface CodeCursorOptions {
@@ -239,9 +234,13 @@ export interface ScriptText {
 /**
  * One token of `source[from, to)` at a time, read as JavaScript: `next()` moves
  * on and answers false at the end, and `kind`, `start` and `end` say what it
- * stands on. Literals, comments and regular expressions are one token each, so a
- * bracket inside any of them counts for nothing, and a closer that is not the one
- * the innermost open bracket expects closes nothing ({@link CodeCursorOptions}).
+ * stands on. Words, literals, comments and regular expressions are one token
+ * each, so a bracket inside any of them counts for nothing, and a closer that is
+ * not the one the innermost open bracket expects closes nothing
+ * ({@link CodeCursorOptions}). What a token follows — the code character
+ * ({@link before}), the word that character ends ({@link beforeWord}), whether
+ * an operand ended there ({@link afterOperand}) — is the cursor's to remember,
+ * comments passed over.
  *
  * Brackets and template literals share one explicit stack, so a template nested
  * in an interpolation in a template costs a stack entry, not a call, and no
@@ -260,6 +259,8 @@ export class CodeCursor {
 	 * by.
 	 */
 	before = -1;
+	/** Where the word that {@link before} ends starts — the name a `(` calls — or -1 when `before` ends none. */
+	beforeWord = -1;
 	readonly #source: string;
 	readonly #to: number;
 	readonly #frames: Frame[] = [];
@@ -270,6 +271,13 @@ export class CodeCursor {
 	#last = -1;
 	/** Whether `#last` ended an operand no character of its own shows: a literal, a regular expression, a JSX element. */
 	#operandEnded = false;
+	/** Where the word `#last` ends starts, or -1 when it ends none: see {@link beforeWord}. */
+	#word = -1;
+	/** Whether that word follows a `.`, and so names a property: `x.return / 2`. */
+	#property = false;
+	/** `#operandEnded` and `#property` as they stood before this token: what {@link afterOperand} reads. */
+	#beforeOperandEnded = false;
+	#beforeProperty = false;
 
 	constructor(source: string, from = 0, to = source.length, options: CodeCursorOptions = {}) {
 		this.#source = source;
@@ -297,23 +305,52 @@ export class CodeCursor {
 	#code(at: number): void {
 		this.#last = at;
 		this.#operandEnded = false;
+		this.#word = -1;
 	}
 
 	/** The token just read, ending at `end`, is an operand whose end no character of its own shows. */
 	#operand(end: number): void {
 		this.#last = end - 1;
 		this.#operandEnded = true;
+		this.#word = -1;
 	}
 
-	/** Whether an operand is expected where the walk stands: a `/` opens a regular expression, a `<` an element. */
-	#expectsOperand(): boolean {
-		return !this.#operandEnded && expectsOperand(this.#source, this.#last);
+	/**
+	 * Whether the code before this token ended an operand — an identifier, a
+	 * number, a literal, a closing bracket — rather than being punctuation, an
+	 * operator, a keyword that takes an operand, or nothing: what tells a regular
+	 * expression from division (`a / b`, `return /x/`), a JSX element from a
+	 * comparison (`n < max`, `case <A />`), and a property read from an array
+	 * (`list()[0]`, `[0]`).
+	 */
+	get afterOperand(): boolean {
+		if (this.#beforeOperandEnded) return true;
+		const last = this.before;
+		if (last < 0) return false;
+		if (this.beforeWord === -1) return isCloserCode(this.#source.charCodeAt(last));
+		return (
+			this.#beforeProperty || !OPERAND_KEYWORDS.has(this.#source.slice(this.beforeWord, last + 1))
+		);
+	}
+
+	/**
+	 * For an "open" `[`: whether it reads a property — `styles["card"]`,
+	 * `list()[0]`, `"ab"[1]`, `row?.[key]` — rather than opening an array: it
+	 * follows an operand, or `?.`. What its brackets hold names a property.
+	 */
+	get readsProperty(): boolean {
+		if (this.afterOperand) return true;
+		const last = this.before;
+		const source = this.#source;
+		return (
+			last > 0 && source.charCodeAt(last) === CC_DOT && source.charCodeAt(last - 1) === CC_QUESTION
+		);
 	}
 
 	/** The frame a bracket opening with `code` pushes, or undefined when `code` opens none under this cursor's rule. */
 	#opens(code: number): Frame | undefined {
 		if (this.#bracesOnly && code !== CC_BRACE_OPEN) return undefined;
-		return BRACKETS.get(code);
+		return BRACKET_FRAMES.get(code);
 	}
 
 	next(): boolean {
@@ -321,15 +358,26 @@ export class CodeCursor {
 		const i = this.#at;
 		if (i >= this.#to) return false;
 		this.before = this.#last;
+		this.beforeWord = this.#word;
+		this.#beforeOperandEnded = this.#operandEnded;
+		this.#beforeProperty = this.#property;
 		const frames = this.#frames;
 		const top = frames.length > 0 ? frames[frames.length - 1] : undefined;
 		if (top === TEMPLATE) return this.#templateText(i);
 		const code = source.charCodeAt(i);
+		if (isJSIdentifierCode(code)) {
+			const end = Math.min(wordEnd(source, i), this.#to);
+			this.#last = end - 1;
+			this.#operandEnded = false;
+			this.#word = i;
+			this.#property = this.before >= 0 && source.charCodeAt(this.before) === CC_DOT;
+			return this.#token("word", i, end);
+		}
 		if (code === CC_BACKTICK) {
 			frames.push(TEMPLATE);
 			return this.#token("template-open", i, i + 1);
 		}
-		if (code === CC_QUOTE_SINGLE || code === CC_QUOTE_DOUBLE) {
+		if (isQuoteCode(code)) {
 			const text = literalTextEnd(source, i, this.#to);
 			const closed = text < this.#to && source.charCodeAt(text) === code;
 			const end = closed ? text + 1 : text;
@@ -340,7 +388,7 @@ export class CodeCursor {
 		if (code === CC_SLASH) {
 			const afterComment = skipComment(source, i, this.#to);
 			if (afterComment !== -1) return this.#token("comment", i, afterComment);
-			if (this.#expectsOperand()) {
+			if (!this.afterOperand) {
 				const close = skipRegex(source, i, this.#to);
 				if (close !== -1) {
 					this.#operand(close + 1);
@@ -348,7 +396,7 @@ export class CodeCursor {
 				}
 			}
 		}
-		if (code === CC_LESS_THAN && this.#jsx !== undefined && this.#expectsOperand()) {
+		if (code === CC_LESS_THAN && this.#jsx !== undefined && !this.afterOperand) {
 			const end = this.#jsx(i);
 			if (end !== -1) {
 				this.#operand(end);
@@ -367,17 +415,12 @@ export class CodeCursor {
 			this.#code(i);
 			return this.#token(top === INTERPOLATION ? "interpolation-close" : "close", i, i + 1);
 		}
-		// A run of code, to the next character a token can start at.
+		// A run of punctuation, to the next character another token may start at.
 		let at = i;
-		for (;;) {
+		do {
 			if (!isUnicodeSpaceCode(source.charCodeAt(at))) this.#code(at);
 			at++;
-			if (at >= this.#to) break;
-			const next = source.charCodeAt(at);
-			if (next === closes || isQuoteCode(next) || next === CC_SLASH) break;
-			if (this.#opens(next) !== undefined) break;
-			if (next === CC_LESS_THAN && this.#jsx !== undefined) break;
-		}
+		} while (at < this.#to && !mayStartToken(source.charCodeAt(at)));
 		return this.#token("code", i, at);
 	}
 

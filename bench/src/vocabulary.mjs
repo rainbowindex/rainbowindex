@@ -7,8 +7,8 @@
  * is a like-for-like comparison: rainbowindex is measured with its Tailwind
  * preset loaded, so all three engines are asked to compile the same strings.
  * Where an engine does not implement one, that shows up as a lower `covered`
- * count in the results rather than as a quietly smaller stylesheet — see the
- * Coverage column in `results/*.md`.
+ * count, the results table's Coverage column, rather than as a quietly smaller
+ * stylesheet.
  *
  * Order matters: the generator draws with a Zipf skew, so the first entries
  * are the ones that appear on nearly every element. They are ordered roughly

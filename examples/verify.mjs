@@ -19,9 +19,9 @@
  * colors only from the snapshot the Vite plugin, or the generated module,
  * publishes there; without it `ri()` guesses, and a guess can drop a class.
  * So an app whose client code calls `ri()` also names the merges it shows, and
- * each is run against the snapshot read out of its client JavaScript. No
- * snapshot in the bundle, or one that resolves a merge differently, fails the
- * run and names the merge.
+ * each is run against the snapshot read out of its client JavaScript
+ * (`bundle-snapshot.mjs`). No snapshot in the bundle, or one that resolves a
+ * merge differently, fails the run and names the merge.
  *
  * The groups are samples, chosen to say which path put a class there. Beside
  * them, every class an app's sources write is checked to compile against its
@@ -39,11 +39,13 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runInNewContext } from "node:vm";
+import { parseArgs } from "node:util";
 import { createNodeImportResolver, createRi, hydrateSnapshot, SNAPSHOT_FORMAT } from "rainbowindex";
 import { createEditorSession } from "rainbowindex/editor";
 import { globSync } from "tinyglobby";
 import { hasRuleFor } from "../scripts/lib/class-rule.mjs";
+import { isMain } from "../scripts/lib/repo.mjs";
+import { publishedSnapshots } from "./bundle-snapshot.mjs";
 
 const EXAMPLES = fileURLToPath(new URL(".", import.meta.url));
 
@@ -218,56 +220,6 @@ const APPS = {
 const LIBRARIES = Object.freeze({ "design-system-package": "design-system-consumer" });
 
 /**
- * The start of a published snapshot in a bundle: an object whose first key is
- * `format`, which `serializeSnapshot` writes first and says so. A minifier may
- * unquote a key or requote it, so either spelling is matched.
- */
-const SNAPSHOT_START = /\{\s*(["'`]?)format\1\s*:\s*\d+\s*,/g;
-
-/** A key every snapshot has, to tell one from another object that starts with a `format`. */
-const SNAPSHOT_KEY = /[{,]\s*(["'`]?)customStaticProps\1\s*:/;
-
-/**
- * The index of the brace that closes the one at `start`, reading strings as
- * strings, or -1.
- *
- * @param {string} text
- * @param {number} start
- */
-function closingBrace(text, start) {
-	let depth = 0;
-	for (let i = start; i < text.length; i++) {
-		const char = text[i];
-		if (char === '"' || char === "'" || char === "`") {
-			for (i++; i < text.length && text[i] !== char; i++) if (text[i] === "\\") i++;
-		} else if (char === "{") depth++;
-		else if (char === "}" && --depth === 0) return i;
-	}
-	return -1;
-}
-
-/**
- * Every theme snapshot a client file publishes, as the data it embeds.
- *
- * The literal is evaluated rather than parsed as JSON: a minifier rewrites it as
- * JavaScript (unquoted keys, template strings, a long string array as one
- * `split`), and it is still plain data, with nothing in scope to call. A literal
- * that is not, one that names a variable, throws here and fails the app.
- *
- * @param {string} js
- * @returns {unknown[]}
- */
-function publishedSnapshots(js) {
-	return [...js.matchAll(SNAPSHOT_START)].flatMap((match) => {
-		const end = closingBrace(js, match.index);
-		if (end === -1) return [];
-		const literal = js.slice(match.index, end + 1);
-		if (!SNAPSHOT_KEY.test(literal)) return [];
-		return [runInNewContext(`(${literal})`, {}, { timeout: 1000 })];
-	});
-}
-
-/**
  * What is wrong with an app's client JavaScript, as lines: a merge argument the
  * code no longer carries, no snapshot published, a snapshot of a format this
  * release ignores, or a merge that a published snapshot resolves differently.
@@ -339,66 +291,94 @@ function classFailures(dir, { entry, sources }) {
 	);
 }
 
-/** The example folders: each directory here with a `package.json`. */
-const folders = readdirSync(EXAMPLES, { withFileTypes: true })
-	.filter((entry) => entry.isDirectory() && existsSync(join(EXAMPLES, entry.name, "package.json")))
-	.map((entry) => entry.name);
-const unlisted = folders.filter((name) => !(name in APPS) && !(name in LIBRARIES));
-const gone = [...Object.keys(APPS), ...Object.keys(LIBRARIES)].filter(
-	(name) => !folders.includes(name),
-);
-if (unlisted.length > 0 || gone.length > 0) {
-	for (const name of unlisted) {
-		console.error(`examples: ${name}/ is neither an app in verify.mjs nor one of its LIBRARIES`);
-	}
-	for (const name of gone) console.error(`examples: verify.mjs lists ${name}, which has no folder`);
-	process.exit(1);
-}
-
-const names = process.argv.slice(2);
-if (names.includes("--help") || names.includes("-h")) {
-	console.log("usage: node examples/verify.mjs [example…]   # after `pnpm examples:build`");
-	console.log(`apps: ${Object.keys(APPS).join(", ")}`);
-	for (const [library, app] of Object.entries(LIBRARIES))
-		console.log(`${library}: checked by ${app}`);
-	process.exit(0);
-}
-const unknown = names.filter((name) => !(name in APPS));
-if (unknown.length > 0) {
-	console.error(`examples: no app named ${unknown.join(", ")} — one of ${Object.keys(APPS)}`);
-	process.exit(1);
-}
-
-let passed = true;
-for (const name of names.length > 0 ? names : Object.keys(APPS)) {
-	const app = APPS[name];
-	const { css: globs, expect, client } = app;
+/**
+ * What is wrong with one app's build, as lines: a class its sources write that
+ * compiles to nothing, no stylesheet, a class a group expects that the
+ * stylesheet has no rule for, and what `clientFailures` finds.
+ *
+ * @param {string} name
+ * @param {App} app
+ * @returns {string[]}
+ */
+function appFailures(name, app) {
 	const dir = join(EXAMPLES, name);
+	const failed = [];
 	const noRule = classFailures(dir, app);
-	if (noRule.length > 0) {
-		console.error(`${name}: classes that compile to nothing\n${noRule.join("\n")}`);
-		passed = false;
-	}
-	const files = globSync(globs, { cwd: dir, absolute: true });
+	if (noRule.length > 0) failed.push(`${name}: classes that compile to nothing`, ...noRule);
+	const files = globSync(app.css, { cwd: dir, absolute: true });
 	if (files.length === 0) {
-		console.error(`${name}: no stylesheet at ${globs.join(" or ")} — was it built?`);
-		passed = false;
-		continue;
+		return [...failed, `${name}: no stylesheet at ${app.css.join(" or ")} — was it built?`];
 	}
 	const css = files.map((file) => readFileSync(file, "utf8")).join("\n");
-	const failed = Object.entries(expect).flatMap(([group, classes]) => {
+	const broken = Object.entries(app.expect).flatMap(([group, classes]) => {
 		const missing = classes.filter((className) => !hasRuleFor(css, className));
 		return missing.length > 0 ? [`  ${group}: missing ${missing.join(", ")}`] : [];
 	});
-	if (client !== undefined) failed.push(...clientFailures(dir, client));
-	if (failed.length > 0) {
-		console.error(`${name}: FAILED\n${failed.join("\n")}`);
-		passed = false;
-	} else {
-		const total = Object.values(expect).flat().length;
-		const count = client === undefined ? 0 : Object.keys(client.merges).length;
+	if (app.client !== undefined) broken.push(...clientFailures(dir, app.client));
+	if (broken.length > 0) failed.push(`${name}: FAILED`, ...broken);
+	return failed;
+}
+
+/**
+ * The example folders that are neither an app nor a library, and the apps and
+ * libraries that have no folder, as lines.
+ *
+ * @returns {string[]}
+ */
+function folderFailures() {
+	const folders = readdirSync(EXAMPLES, { withFileTypes: true })
+		.filter(
+			(entry) => entry.isDirectory() && existsSync(join(EXAMPLES, entry.name, "package.json")),
+		)
+		.map((entry) => entry.name);
+	const listed = [...Object.keys(APPS), ...Object.keys(LIBRARIES)];
+	return [
+		...folders
+			.filter((name) => !listed.includes(name))
+			.map((name) => `examples: ${name}/ is neither an app in verify.mjs nor one of its LIBRARIES`),
+		...listed
+			.filter((name) => !folders.includes(name))
+			.map((name) => `examples: verify.mjs lists ${name}, which has no folder`),
+	];
+}
+
+function main() {
+	const { values, positionals: names } = parseArgs({
+		options: { help: { type: "boolean", short: "h" } },
+		allowPositionals: true,
+	});
+	if (values.help) {
+		console.log("usage: node examples/verify.mjs [example…]   # after `pnpm examples:build`");
+		console.log(`apps: ${Object.keys(APPS).join(", ")}`);
+		for (const [library, app] of Object.entries(LIBRARIES)) {
+			console.log(`${library}: checked by ${app}`);
+		}
+		return;
+	}
+	const refused = folderFailures();
+	const unknown = names.filter((name) => !(name in APPS));
+	if (unknown.length > 0) {
+		refused.push(`examples: no app named ${unknown.join(", ")} — one of ${Object.keys(APPS)}`);
+	}
+	if (refused.length > 0) {
+		for (const line of refused) console.error(line);
+		process.exitCode = 1;
+		return;
+	}
+
+	for (const name of names.length > 0 ? names : Object.keys(APPS)) {
+		const app = APPS[name];
+		const failed = appFailures(name, app);
+		if (failed.length > 0) {
+			console.error(failed.join("\n"));
+			process.exitCode = 1;
+			continue;
+		}
+		const total = Object.values(app.expect).flat().length;
+		const count = app.client === undefined ? 0 : Object.keys(app.client.merges).length;
 		const merges = count === 0 ? "" : `, and its ${count === 1 ? "merge" : `${count} merges`}`;
 		console.log(`${name}: all ${total} classes compiled${merges}.`);
 	}
 }
-process.exitCode = passed ? 0 : 1;
+
+if (isMain(import.meta.url)) main();

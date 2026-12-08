@@ -1,26 +1,23 @@
 /**
- * What stands outside every bracket in CSS as written, over the walk
- * (css/lexer.ts): splitting a value, finding the first of a character, a directive
- * body's top-level blocks, and a value's words.
+ * What stands outside every bracket in CSS as written, over the walk:
+ * splitting a value, finding the first of a character, a directive body's
+ * top-level blocks, and a value's words.
  *
  * A word is what CSS whitespace separates outside every bracket, so
- * `rgb(0 0 0 / 0.1)` and `"Segoe UI"` are one word each. The shadow grammar
- * (utilities/effects/shadow-layer.ts) and the `@animate`, `@font` and `@color` values take their
- * words from here.
+ * `rgb(0 0 0 / 0.1)` and `"Segoe UI"` are one word each.
  */
 
-import { CC_BACKSLASH, CC_BRACE_OPEN, isCSSWhitespace, trimCSSWhitespace } from "../chars.js";
+import { CC_BACKSLASH, CC_BRACE_OPEN, isCSSWhitespace } from "../chars.js";
+import type { Span } from "../diagnostics.js";
 import { blank } from "../text.js";
 import { closingBrace, firstStop, type LexOptions, stopsAt, VALUE_TEXT, walk } from "./lexer.js";
+import { trimCSSWhitespace } from "./whitespace.js";
 
 const BRACES = stopsAt("{}");
 
 /** Whether a character stands outside every bracket: the top level the readers below mean. */
 const atTopLevel = (parens: number, brackets: number, braces: number): boolean =>
 	parens + brackets + braces === 0;
-
-/** `[start, end)` of a piece of a text. */
-export type Span = readonly [start: number, end: number];
 
 /**
  * Where each part {@link splitTopLevel} cuts stands in `input`: the offsets a
@@ -37,7 +34,8 @@ export function splitTopLevelSpans(input: string, separator: string, options: Le
 			parts.push([start, i]);
 			start = i + 1;
 		},
-		{ ...options, stops: stopsAt(separator) },
+		options,
+		{ stops: stopsAt(separator) },
 	);
 	parts.push([start, input.length]);
 	return parts;
@@ -103,7 +101,8 @@ export function blankBlocks(body: string, options: LexOptions): string {
 			at = close;
 			return close + 1;
 		},
-		{ ...options, stops: BRACES },
+		options,
+		{ stops: BRACES },
 	);
 	return out + body.slice(at);
 }
@@ -150,8 +149,8 @@ export function topLevelCSSWordSpans(text: string, options: WordOptions = {}): S
 			end = Math.min(code === CC_BACKSLASH ? i + 2 : i + 1, text.length);
 			return undefined;
 		},
+		VALUE_TEXT,
 		{
-			...VALUE_TEXT,
 			// A string is walked over rather than handed to the visitor, so it
 			// opens a word here, or carries on the one it touches.
 			string: (stringStart, stringEnd) => {

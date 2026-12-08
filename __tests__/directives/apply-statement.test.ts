@@ -12,9 +12,12 @@ import {
 	applyLikeStatements,
 	expandGroupsInStylesheet,
 } from "../../src/directives/apply-statement.js";
+import { hearing } from "../helpers/diagnostics.js";
 import { compileStylesheet } from "../helpers/stylesheet.js";
 import { entry } from "../helpers/test-project.js";
-import { DISCARD } from "../../src/report.js";
+
+/** Expanding the groups in `css`, and what that reported. */
+const expansion = (css: string) => hearing((report) => expandGroupsInStylesheet(css, report));
 
 describe("expandGroupsInStylesheet", () => {
 	test.each([
@@ -44,7 +47,7 @@ describe("expandGroupsInStylesheet", () => {
 			".foo:hover { color: red; } .bar { @apply hover:flex-1; } .baz { color: blue; }",
 		],
 	])("expands %s", (_case, css, expected) => {
-		expect(expandGroupsInStylesheet(css, DISCARD)).toBe(expected);
+		expect(expansion(css)).toMatchObject({ value: expected, codes: [] });
 	});
 
 	test.each([
@@ -56,7 +59,7 @@ describe("expandGroupsInStylesheet", () => {
 		["a stylesheet with no @ at all", ".foo { color: red; }"],
 		["a stylesheet with no brace at all", "/* nothing here */"],
 	])("returns %s as written", (_case, css) => {
-		expect(expandGroupsInStylesheet(css, DISCARD)).toBe(css);
+		expect(expansion(css)).toMatchObject({ value: css, codes: [] });
 	});
 });
 
@@ -71,7 +74,7 @@ describe("an @apply statement", () => {
 	])("is not one in %s", (_where, css) => {
 		expect(hasApplyLikeDirective(css)).toBe(false);
 		expect(applyLikeStatements(css)).toEqual([]);
-		expect(expandGroupsInStylesheet(css, DISCARD)).toBe(css);
+		expect(expansion(css)).toMatchObject({ value: css, codes: [] });
 	});
 
 	test("is one where an at-rule is, and only under its own name", () => {
@@ -104,9 +107,11 @@ describe("an @apply statement", () => {
 		// written.
 		const css =
 			'/* @apply hover:(a b) */\n.x { content: "@apply hover:(a b)"; @apply hover:(px-2 py-1) /* keep */; }';
-		expect(expandGroupsInStylesheet(css, DISCARD)).toBe(
-			'/* @apply hover:(a b) */\n.x { content: "@apply hover:(a b)"; @apply hover:px-2 hover:py-1 /* keep */; }',
-		);
+		expect(expansion(css)).toMatchObject({
+			value:
+				'/* @apply hover:(a b) */\n.x { content: "@apply hover:(a b)"; @apply hover:px-2 hover:py-1 /* keep */; }',
+			codes: [],
+		});
 		const [statement] = applyLikeStatements(".x { @apply p-4 ; }");
 		expect(statement.body).toBe("p-4");
 		expect(".x { @apply p-4 ; }".slice(statement.start, statement.end)).toBe("p-4");

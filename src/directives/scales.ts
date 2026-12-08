@@ -4,54 +4,29 @@
  *
  * `FLAT_SCALES` (theme/scales.ts) lists the string scales for every layer that
  * reads them — enumeration, the ladders, `generate-tokens` — and must not reach
- * a parser, and each of them keeps every value as written ({@link written}). The
+ * a parser, and each of them keeps every value as written ({@link writtenScale}). The
  * three here hold something else, or more: `@text` reads a size and a line
  * height, `@weight` an integer, and `@rounded` names radii while its prelude
  * sets the corner shape and its `--corner-scale` option the shape's compensation.
  */
 
-import { trimCSSWhitespace } from "../chars.js";
+import { trimCSSWhitespace } from "../css/whitespace.js";
 import { wholeCall } from "../css/calls.js";
-import { CSS_NAME_CLASS } from "../css/names.js";
 import { readFontWeight, readNumber } from "../css/numbers.js";
 import { topLevelIndexOf } from "../css/top-level.js";
 import { diagnostic } from "../diagnostics.js";
-import { chainEnd } from "../theme/chains.js";
 import {
 	CORNER_SHAPE_KEYWORDS,
 	type CornerShape,
 	defaultCornerScale,
 } from "../theme/corner-shape.js";
-import type { ResolvedTheme, WritableTheme } from "../theme/resolved-theme.js";
-import { checkAliases } from "./aliases.js";
-import { keyValueEntries, splitDashed } from "./entries/policy.js";
+import type { WritableTheme } from "../theme/resolved-theme.js";
+import { proseList } from "../text.js";
+import { keyedEntries, keyValueEntries, splitDashed } from "./entries/policy.js";
 import type { DeclarationEntry } from "./entries/scan.js";
-import type { NamedRecord, ReportAbout, ResolveContext } from "./foundation.js";
+import type { ResolveContext, ScaleRow } from "./foundation.js";
 import { aNumber, type OptionSchema, oneOf, option, readOptions } from "./options.js";
-import { atEntry, type BodyReport } from "./report.js";
-
-/**
- * What a scale's names are. Tokens of a class family: a colon-less `name { … }`
- * in the body defines a utility in the family, and RI-1124 asks it whether an
- * entry takes over a built-in class. Or variants (`@breakpoint`), which belong
- * to no family.
- */
-export type ScaleNames =
-	| { readonly keys: "tokens"; readonly family: string }
-	| { readonly keys: "variants"; readonly family: null };
-
-/** One scale, as the parser reads it. */
-export type ScaleRow<F extends NamedRecord> = ScaleNames & {
-	/** The theme record the body's entries merge into. */
-	readonly field: F;
-	/** The overrides the body declares. */
-	readonly read: (context: ResolveContext) => ResolvedTheme[F];
-};
-
-/** A string scale's body: each value as written. */
-export function written({ entries, report }: ResolveContext): Record<string, string> {
-	return Object.fromEntries(keyValueEntries(entries, report).map(({ key, value }) => [key, value]));
-}
+import type { BodyReport } from "./report.js";
 
 /**
  * A scale whose values `value` reads: undefined when it cannot, which it
@@ -60,13 +35,16 @@ export function written({ entries, report }: ResolveContext): Record<string, str
 function valued<V>(value: (entry: DeclarationEntry, report: BodyReport) => V | undefined) {
 	return ({ entries, report }: ResolveContext): Record<string, V> => {
 		const overrides: Record<string, V> = {};
-		for (const entry of keyValueEntries(entries, report)) {
-			const read = value(entry, atEntry(report, entry.at));
+		for (const { entry, about } of keyedEntries(entries, report)) {
+			const read = value(entry, about);
 			if (read !== undefined) overrides[entry.key] = read;
 		}
 		return overrides;
 	};
 }
+
+/** A string scale's body: each value as written. */
+export const writtenScale = valued(({ value }) => value);
 
 /** The line height a `@text` entry that states none is written with. */
 const DEFAULT_LINE_HEIGHT = "1.5";
@@ -75,7 +53,7 @@ const DEFAULT_LINE_HEIGHT = "1.5";
  * A `@text` value: a size, and an optional line height after a top-level comma,
  * or nothing, reported (RI-1056), when a side is written with nothing in it.
  */
-function textSize(
+function readTextSize(
 	{ key: name, value }: DeclarationEntry,
 	report: BodyReport,
 ): { fontSize: string; lineHeight: string } | undefined {
@@ -144,7 +122,7 @@ function readRoundedShape(
 		report.report(
 			diagnostic(
 				"RI-1054",
-				`Unknown @rounded shape "${modifier}". Use ${CORNER_SHAPE_KEYWORDS.join(", ")} or superellipse(<n>). No shape was set.`,
+				`Unknown @rounded shape "${modifier}". Use ${proseList([...CORNER_SHAPE_KEYWORDS, "superellipse(<n>)"], "or")}. No shape was set.`,
 			),
 		);
 		return;
@@ -163,7 +141,7 @@ const ROUNDED_OPTIONS: OptionSchema<{ "--corner-scale"?: number }> = {
 		"--corner-scale": option(
 			(value) => {
 				const n = aNumber(value);
-				return n !== undefined && n > 0 ? n : undefined;
+				return n !== null && n !== undefined && n > 0 ? n : undefined;
 			},
 			(_key, value) =>
 				diagnostic("RI-1121", `Invalid --corner-scale "${value}". Use a positive number.`),
@@ -195,65 +173,9 @@ function readRounded({ theme, prelude, entries, report }: ResolveContext): Recor
 export const SCALES = {
 	rounded: { keys: "tokens", field: "radii", family: "rounded", read: readRounded },
 	weight: { keys: "tokens", field: "weights", family: "font", read: valued(weightValue) },
-	text: { keys: "tokens", field: "text", family: "text", read: valued(textSize) },
+	text: { keys: "tokens", field: "text", family: "text", read: valued(readTextSize) },
 } as const satisfies {
 	readonly rounded: ScaleRow<"radii">;
 	readonly weight: ScaleRow<"weights">;
 	readonly text: ScaleRow<"text">;
 };
-
-// ---------------------------------------------------------------------------
-// @shadow — a value that names another token
-// ---------------------------------------------------------------------------
-
-/**
- * A @shadow value that is only another token's class name, e.g. `alias:
- * shadow-md`. The name is any `@shadow` key ({@link CSS_NAME_CLASS}), so
- * `alias: shadow-café` names the `café` shadow as `shadow-md` names `md`.
- */
-const SHADOW_ALIAS_RE = new RegExp(`^shadow-(${CSS_NAME_CLASS}+)$`, "u");
-
-/**
- * Rewrite `alias: shadow-md` into `var(--shadow-md)` once every @shadow
- * directive has merged, so a token defined in a later block still resolves.
- * The token layer walks these var() references and emits the referenced token
- * alongside the alias.
- */
-export function finishShadowAliases(
-	theme: Pick<WritableTheme, "shadows">,
-	report: ReportAbout,
-): void {
-	// Collected before anything is rewritten: the rewrite below replaces a value
-	// with `var(…)`, which no longer matches the alias pattern, so a chain has to
-	// be walked over the values as written.
-	const aliases = new Map<string, string>();
-	for (const [name, value] of Object.entries(theme.shadows)) {
-		const match = SHADOW_ALIAS_RE.exec(value);
-		if (match) aliases.set(name, match[1]);
-	}
-	const resolved = checkAliases(
-		aliases,
-		{
-			defined: (target) => Object.hasOwn(theme.shadows, target),
-			// A cycle emits var() references that point at each other, which CSS
-			// calls guaranteed-invalid: the shadow would resolve to nothing at all,
-			// with no hint as to why.
-			circular: (name) => chainEnd(name, (at) => aliases.get(at)) === null,
-			missing: (name, target) =>
-				diagnostic(
-					"RI-1123",
-					`@shadow alias "${name}: shadow-${target}" names "${target}", which isn't defined. Define the token, or write the value out.`,
-				),
-			cycle: (name, target) =>
-				diagnostic(
-					"RI-1125",
-					`@shadow alias "${name}: shadow-${target}" is part of a circular alias chain. Break the cycle.`,
-				),
-		},
-		(name, found) => report("shadow", name, found),
-	);
-	theme.shadows = {
-		...theme.shadows,
-		...Object.fromEntries([...resolved].map(([name, target]) => [name, `var(--shadow-${target})`])),
-	};
-}

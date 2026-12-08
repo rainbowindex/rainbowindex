@@ -1,20 +1,13 @@
 /**
- * Shared filesystem-scanning compile entry for the CLI and PostCSS surfaces.
- *
- * The entry compile (`compileEntry`, compile/pipeline.ts) over a scan of the
- * project: the surface's glob patterns validated, then `collectProjectClasses`,
- * so identical input produces byte-identical output on both surfaces. Scan
- * order is part of that contract: user @source patterns first, surface
- * patterns (CLI globs / plugin `sources`) next, auto-discovered dep safelists
- * last.
- *
- * The only genuinely surface-specific behavior — how an invalid glob is
- * reported (CLI: RI-1404 through its own report; PostCSS: RI-1015 into the
- * warning stream) — is injected via `onInvalidPattern`. `compileProject`
- * (compile/index.ts) is the same compile over classes handed in.
+ * The entry compile over a scan of the project, which every build surface
+ * shares, so identical input produces byte-identical output on each. Scan order
+ * is part of that contract: the user's `@source` patterns first, the surface's
+ * own patterns next, auto-discovered dependency safelists last. A surface
+ * pattern the glob grammar rejects is RI-1404, said ahead of the scan's own
+ * warnings, in words that name the surface's option (`patternLabel`).
  */
 
-import type { Diagnostic } from "../diagnostics.js";
+import { type Diagnostic, diagnostic } from "../diagnostics.js";
 import type { Stylesheet } from "../project/stylesheet.js";
 import { validateGlobPattern } from "../scanner/glob-utils.js";
 import type { ScanCache } from "../scanner/scan-cache.js";
@@ -36,11 +29,10 @@ export interface CompileScannedProjectOptions extends Pick<EntryChoices, "label"
 	/** Surface-provided glob patterns (CLI positional globs, plugin `sources`). */
 	surfacePatterns?: readonly string[];
 	/**
-	 * Called for each invalid surface pattern with the validation error.
-	 * Return the diagnostic to report into the compile's sink (PostCSS), or
-	 * undefined when the surface reports it itself (CLI).
+	 * What RI-1404 calls a surface pattern it rejects, after the surface's
+	 * option: `CLI glob`, `` `sources` `` — "surface" unless given.
 	 */
-	onInvalidPattern: (error: string) => Diagnostic | undefined;
+	patternLabel?: string;
 	/**
 	 * What the scan keeps between builds (scanner/scan-cache.ts): the project
 	 * root's own cache by default, the one a watching host attached its watcher
@@ -60,7 +52,6 @@ export interface EntryCompilation extends StylesheetCompilation {
 	/** The entry's compile — a referencing stylesheet's is `"referencing"` (compile/reference.ts). */
 	readonly kind: "entry";
 	readonly compiled: CompileProjectResult;
-	readonly imports: string[];
 }
 
 export async function compileScannedProject(
@@ -73,8 +64,7 @@ export async function compileScannedProject(
 		for (const pattern of options.surfacePatterns ?? []) {
 			const error = validateGlobPattern(pattern);
 			if (error) {
-				const found = options.onInvalidPattern(error);
-				if (found !== undefined) analysis.sink.report(found);
+				analysis.sink.report(patternRejected(error, options.patternLabel));
 				continue;
 			}
 			surfaceSources.push(globSource(pattern));
@@ -94,4 +84,9 @@ export async function compileScannedProject(
 		sink: compiled.sink,
 		imports: options.sheet.inlined.files,
 	};
+}
+
+/** RI-1404 for a surface pattern the glob grammar rejects, named as the surface names its option. */
+function patternRejected(error: string, label = "surface"): Diagnostic {
+	return diagnostic("RI-1404", `${label} pattern rejected: ${error}`);
 }

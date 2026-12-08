@@ -8,9 +8,7 @@
 import { join, relative } from "node:path";
 import { describe, expect, test } from "vitest";
 import { isSourceFile } from "../../src/scanner/source-files.js";
-import type { ScanCache } from "../../src/scanner/scan-cache.js";
 import {
-	collectProjectClasses,
 	globSource,
 	MAX_INLINE_SOURCE_SIZE,
 	resolveSourceFilesAsync,
@@ -18,29 +16,17 @@ import {
 import { discoverPackageSafelistSources } from "../../src/scanner/package-discovery.js";
 import { compareCodeUnits } from "../../src/text.js";
 import type { SourceDirective } from "../../src/theme/resolved-theme.js";
-import { DiagnosticSink } from "../../src/sink.js";
 import { PATH_DATA, pastLineLimit } from "../helpers/candidates.js";
 import { codesOf, withCode } from "../helpers/diagnostics.js";
 import { consumer, dependency } from "../helpers/package-layout.js";
 import { entry, testProject, write } from "../helpers/test-project.js";
 import { readTheme } from "../helpers/theme.js";
+import { scanProject } from "./project-scan.js";
 
 /** A `@source` glob, as `globSource` builds one, or its `not` form. */
 const glob = (pattern: string, negated = false): SourceDirective =>
 	negated ? { kind: "glob", pattern, negated } : globSource(pattern);
 const inline = (...classes: string[]): SourceDirective => ({ kind: "inline", classes });
-
-/**
- * What a build's scan of `sources` under `root` yields (`collectProjectClasses`):
- * the classes, and what the scan raised, deduplicated and held to a budget as a
- * compile's warnings are. The project safelists no dependency, so `sources` are
- * all it reads.
- */
-async function scanProject(sources: readonly SourceDirective[], root: string, cache?: ScanCache) {
-	const sink = new DiagnosticSink();
-	const scanned = await collectProjectClasses(sources, [], root, sink, cache);
-	return { ...scanned, diagnostics: sink.diagnostics };
-}
 
 /** The files a resolution listed, relative to `root`, after asserting it reported nothing. */
 async function listed(
@@ -152,8 +138,8 @@ describe("an @source glob", () => {
 			"node_modules/some-lib/dist/skip.js": "// skip",
 		});
 		const sources = [glob("node_modules/some-lib/dist/**/*.js")];
-		const { classes, diagnostics } = await scanProject(sources, root);
-		expect(codesOf(diagnostics)).toEqual([]);
+		const { classes, codes } = await scanProject(root, sources);
+		expect(codes).toEqual([]);
 		expect(classes).toContain("stroke-cap-round");
 		expect(
 			await listed([...sources, glob("node_modules/some-lib/dist/skip.js", true)], root),
@@ -166,11 +152,11 @@ describe("an @source glob", () => {
 			"src/classes.ts": 'const c = safelist("stroke-cap-round");',
 			"src/skip.css": ".x { color: red; }",
 		});
-		const { theme, codes } = readTheme(entry('@source "src/**/*.{ts,tsx}";'));
+		const read = readTheme(entry('@source "src/**/*.{ts,tsx}";'));
+		expect(read.codes).toEqual([]);
+		expect(read.theme.sources).toEqual([glob("src/**/*.{ts,tsx}")]);
+		const { classes, codes } = await scanProject(root, read.theme.sources);
 		expect(codes).toEqual([]);
-		expect(theme.sources).toEqual([glob("src/**/*.{ts,tsx}")]);
-		const { classes, diagnostics } = await scanProject([...theme.sources], root);
-		expect(codesOf(diagnostics)).toEqual([]);
 		expect([...classes]).toEqual(expect.arrayContaining(["p-4", "stroke-cap-round"]));
 	});
 
@@ -180,45 +166,46 @@ describe("an @source glob", () => {
 			[glob("nonexistent/**/*.tsx")],
 			[inline("flex"), glob("missing/**/*.tsx")],
 		]) {
-			const { diagnostics } = await scanProject(sources, root);
-			expect(codesOf(diagnostics)).toEqual(["RI-1401"]);
+			const { codes } = await scanProject(root, sources);
+			expect(codes).toEqual(["RI-1401"]);
 		}
-		expect((await scanProject([glob("nonexistent/**/*.tsx")], root)).classes.size).toBe(0);
+		expect((await scanProject(root, [glob("nonexistent/**/*.tsx")])).classes.size).toBe(0);
 	});
 });
 
 describe("@source inline(…)", () => {
 	test("adds its classes to the files' classes", async () => {
 		const root = testProject({ "src/App.tsx": '<div className="flex">' });
-		const { classes } = await scanProject(
-			[glob("src/**/*.tsx"), inline("underline", "font-bold")],
-			root,
-		);
+		const { classes } = await scanProject(root, [
+			glob("src/**/*.tsx"),
+			inline("underline", "font-bold"),
+		]);
 		expect([...classes]).toEqual(expect.arrayContaining(["flex", "underline", "font-bold"]));
 	});
 
 	test("alone, and producing classes, is no RI-1401", async () => {
-		const { classes, diagnostics } = await scanProject([inline("flex")], testProject());
+		const { classes, codes } = await scanProject(testProject(), [inline("flex")]);
 		expect(classes).toContain("flex");
-		expect(codesOf(diagnostics)).toEqual([]);
+		expect(codes).toEqual([]);
 	});
 
 	test("past the size limit is dropped with RI-1406, and the others kept", async () => {
-		const { classes, diagnostics } = await scanProject(
-			[inline("x".repeat(MAX_INLINE_SOURCE_SIZE + 1)), inline("underline", "font-bold")],
-			testProject(),
-		);
-		expect(codesOf(diagnostics)).toEqual(["RI-1406"]);
+		const { classes, codes } = await scanProject(testProject(), [
+			inline("x".repeat(MAX_INLINE_SOURCE_SIZE + 1)),
+			inline("underline", "font-bold"),
+		]);
+		expect(codes).toEqual(["RI-1406"]);
 		expect(classes).toEqual(new Set(["underline", "font-bold"]));
 	});
 });
 
 describe("scanning the files", () => {
-	test("reads their classes, and past a brace group", async () => {
+	test("reads the classes of the files a glob names", async () => {
 		const root = testProject({
-			"src/App.tsx": '<div className="flex items-center hover:{bg-blue-500 text-white}">',
+			"src/App.tsx": '<div className="flex items-center">',
+			"src/page.html": '<div class="underline">',
 		});
-		const { classes } = await scanProject([glob("src/**/*.tsx")], root);
+		const { classes } = await scanProject(root, [glob("src/**/*.tsx")]);
 		expect([...classes].sort()).toEqual(["flex", "items-center"]);
 	});
 
@@ -226,34 +213,27 @@ describe("scanning the files", () => {
 		const root = testProject({
 			"src/App.tsx": `<div className="hidden bg-theme-500" />`,
 		});
-		const { classes } = await scanProject([], root);
+		const { classes } = await scanProject(root);
 		expect(classes).toContain("hidden");
 		expect(classes).toContain("bg-theme-500");
 	});
 
-	test("reports a brace group once per place, naming the file (RI-1413)", async () => {
-		// One sentence at two places is two problems (`placeKey`), on the build's
-		// path as on the editor's.
-		const group = "hover:{p-1 p-2}";
-		const content = `<div className="${group}" />\n<span className="${group}" />`;
-		const root = testProject({ "src/App.tsx": content });
-		const { diagnostics } = await scanProject([glob("src/**/*.tsx")], root);
-		expect(codesOf(diagnostics)).toEqual(["RI-1413", "RI-1413"]);
-		expect(diagnostics.map(({ span }) => span?.[0])).toEqual([
-			content.indexOf(group),
-			content.lastIndexOf(group),
+	test("reports what reading a file raised, naming the file", async () => {
+		// Where in the file, and how often, is file-diagnostics.test.ts's.
+		const root = testProject({ "src/App.tsx": `<div className="hover:{p-1 p-2}" />` });
+		const { codes, found } = await scanProject(root, [glob("src/**/*.tsx")]);
+		expect(codes).toEqual(["RI-1413"]);
+		expect(withCode(found, "RI-1413")).toEqual([
+			expect.stringContaining(join(root, "src", "App.tsx")),
 		]);
-		expect(new Set(withCode(diagnostics, "RI-1413"))).toEqual(
-			new Set([expect.stringContaining(join(root, "src", "App.tsx"))]),
-		);
 	});
 
 	test("says nothing of a large file whose groups are its text, and reads none", async () => {
 		// Over 500 KB of short lines, each kept by the line filter, none of them
 		// in a class list.
 		const root = testProject({ "src/App.tsx": "hover:{p-1}\n".repeat(50_000) });
-		const { classes, diagnostics } = await scanProject([glob("src/**/*.tsx")], root);
-		expect(codesOf(diagnostics)).toEqual([]);
+		const { classes, codes } = await scanProject(root, [glob("src/**/*.tsx")]);
+		expect(codes).toEqual([]);
 		expect(classes.size).toBe(0);
 	});
 
@@ -263,12 +243,12 @@ describe("scanning the files", () => {
 			"src/App.tsx": `<path d="${long}" className="p-2" />`,
 			"node_modules/lib/dist/index.js": `var p="${long}";`,
 		});
-		const { diagnostics } = await scanProject(
-			[glob("src/**/*.tsx"), glob("node_modules/lib/dist/**/*.js")],
-			root,
-		);
-		expect(codesOf(diagnostics)).toEqual(["RI-1411"]);
-		expect(withCode(diagnostics, "RI-1411")).toEqual([expect.stringContaining("App.tsx")]);
+		const { codes, found } = await scanProject(root, [
+			glob("src/**/*.tsx"),
+			glob("node_modules/lib/dist/**/*.js"),
+		]);
+		expect(codes).toEqual(["RI-1411"]);
+		expect(withCode(found, "RI-1411")).toEqual([expect.stringContaining("App.tsx")]);
 	});
 });
 
@@ -336,9 +316,8 @@ describe("the dependency globs", () => {
 			),
 		);
 		for (const name of names) {
-			const sink = new DiagnosticSink();
-			const { classes } = await collectProjectClasses([], [], join(root, name, "app"), sink);
-			expect(codesOf(sink), name).toEqual([]);
+			const { classes, codes } = await scanProject(join(root, name, "app"));
+			expect(codes, name).toEqual([]);
 			expect([...classes], name).toEqual(expect.arrayContaining(["p-4", "grid-cols-3", "gap-4"]));
 		}
 	});

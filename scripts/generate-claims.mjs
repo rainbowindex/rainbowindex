@@ -9,9 +9,11 @@
  * One derivation in two passes. Every static the families declare
  * (utilities/statics.ts) and every whole name a resolver answers is resolved
  * through the engine under the bare theme, and claims what it emits. Then every
- * root is resolved with the value probes below under the Tailwind preset:
- * `readingOf` (merge/resolve.ts) — the function `ri()` runs — says which reading
- * each probe is, and the reading claims the properties its probes emit. A name
+ * root is resolved under the probe theme (lib/claims.mjs) with its probes —
+ * `rootProbes`, every class the theme enumerates under it, and the modifier
+ * shapes below: `readingOf` (merge/resolve.ts) — the function `ri()` runs —
+ * says which reading each probe is, and the reading claims the properties its
+ * probes emit. A name
  * the first pass claims is never a root's probe, because `ri()` reads it from the
  * static table first. What stays hand-written is only what has to be: the
  * reading selectors, which run in the browser against classes the engine never
@@ -23,14 +25,11 @@
  * moves for no reason you can name in the resolvers is a bug in one of them.
  */
 
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { CC_HYPHEN } from "../src/chars.js";
 import { createThemeSnapshot } from "../src/engine/theme-snapshot.js";
 // The table's key, as merge/claim-codec.ts spells it.
 import { prefixKey } from "../src/merge/claim-codec.js";
 import { readingOf } from "../src/merge/resolve.js";
-import { FAMILY_PROBE_VALUES } from "../src/utilities/custom-probes.js";
 import { enumerateClassNames } from "../src/utilities/enumerate.js";
 import { wholeNamesOf } from "../src/utilities/roots/index.js";
 import { STATIC_CLASS_NAMES } from "../src/utilities/statics.js";
@@ -43,58 +42,16 @@ import {
 import { PREFIX_LEDGER, STATIC_LEDGER } from "./claims/ledgers.mjs";
 import {
 	claimLedger,
+	claimTableLines,
 	claimTheme,
 	emittedProperties,
 	groupByClaim,
-	renderClaimTable,
+	probeTheme,
+	rootProbes,
 } from "./lib/claims.mjs";
-import { command, ROOT } from "./lib/generated.mjs";
+import { command, moduleDoc } from "./lib/generated.mjs";
 import { constList } from "./lib/layout.mjs";
 import { compareCodeUnits } from "./lib/text.mjs";
-
-/**
- * The theme the root probes resolve under: the Tailwind preset, which names
- * every scale a reading can need — sizes, weights, shadows and radii with a
- * DEFAULT, colours — plus a fluid range, so the fluid roots emit.
- */
-const PROBE_THEME = `${readFileSync(join(ROOT, "src/styles/tailwind.css"), "utf8")}
-@fluid { min: 20rem; max: 80rem; }
-@fluid card { min: 20rem; max: 60rem; }
-`;
-
-/**
- * The value shapes every root is probed with, besides its enumerated values and
- * the engine's own family probes: each spelling of an arbitrary value a reading
- * can be told apart by, with no `/modifier` — a modifier changes what a value
- * emits (an alpha slot beside a shadow), not what it is claimed by.
- */
-const SHAPES = [
-	"[3px]",
-	"[50%]",
-	"[1.5]",
-	"[45deg]",
-	"[red]",
-	"[#fff]",
-	"[rgb(0_0_0)]",
-	"[var(--x)]",
-	"(--x)",
-	"[color:var(--x)]",
-	"(color:--x)",
-	"[length:var(--x)]",
-	"(length:--x)",
-	"[number:2]",
-	"[percentage:50%]",
-	"[url(/a.png)]",
-	"[image:url(/a.png)]",
-	"[linear-gradient(red,blue)]",
-	"[family-name:Inter]",
-	"['Inter',_serif]",
-	"[0_1px_2px_red]",
-	"[circle_at_top]",
-	"[50%_30%]",
-	"[to_bottom]",
-	"[auto]",
-];
 
 /** What a root with a modifier and no value is probed with. */
 const SLASH_SHAPES = ["/20", "/oklab", "/main"];
@@ -189,22 +146,21 @@ function deriveStatics(theme) {
 function deriveReadings(theme, statics) {
 	const snapshot = createThemeSnapshot(theme);
 
+	/** Root → the classes it is probed by: the shared probes, then every class the theme enumerates under it. */
 	/** @type {Map<string, Set<string>>} */
-	const values = new Map(
-		ROOTS.map((root) => [root, new Set(["", ...FAMILY_PROBE_VALUES, ...SHAPES])]),
-	);
+	const probed = new Map(ROOTS.map((root) => [root, new Set(rootProbes(root))]));
 	for (const { name } of enumerateClassNames(theme).classes) {
 		const root = longestRoot(name);
 		if (root === null || name.charCodeAt(root.length) !== CC_HYPHEN) continue;
-		values.get(root)?.add(name.slice(root.length + 1));
+		probed.get(root)?.add(name);
 	}
 
 	/** @type {Map<string, Map<string, string[][]>>} */
 	const probes = new Map();
 	/** @type {Set<string>} */
 	const readings = new Set();
-	for (const [root, rootValues] of values) {
-		const names = [...rootValues].map((value) => (value === "" ? root : `${root}-${value}`));
+	for (const [root, rootNames] of probed) {
+		const names = [...rootNames];
 		if (acceptsBareModifier(root)) names.push(...SLASH_SHAPES.map((shape) => `${root}${shape}`));
 		for (const name of names) {
 			if (statics.has(name) || longestRoot(name) !== root) continue;
@@ -252,36 +208,38 @@ function deriveReadings(theme, statics) {
  * @returns {string}
  */
 function renderStatics({ claims, noNegative }) {
-	return renderClaimTable({
-		url: import.meta.url,
-		lead: ["`ri()` conflict claims for static utilities — the full-class-name table."],
-		emitter: "the generators",
-		of: "that class",
-		keyedBy: "static utility, space-separated",
-		tail: [
-			"Kept apart from prefix-props.generated.ts because the two answer different questions:",
-			"this one is keyed by a whole class name (`flex`, `sr-only`), that one by a",
-			"prefix a value follows (`p-`, `text-`). Data only: merge/claim-tables.ts",
-			"decodes both.",
-		],
-		name: "STATIC_CLAIM_GROUPS",
-		groups: groupByClaim(claims),
-		ledger: STATIC_LEDGER,
-		after: [
-			...constList({
-				name: "NO_NEGATIVE_NAMES",
-				doc: [
-					"/**",
-					" * Class names whose `-` spelling compiles to nothing although their root",
-					" * negates, which only a resolver can tell (merge/claim-tables.ts,",
-					" * `NAMES_WITH_NO_NEGATIVE`).",
-					" */",
-				],
-				names: noNegative,
-			}),
-			"",
-		],
-	});
+	return [
+		...moduleDoc(import.meta.url, {
+			lead: ["`ri()` conflict claims for static utilities — the full-class-name table."],
+			why: "every claim below is the set of properties the utility families emit for that class, so the engine and its claim cannot drift apart. The deliberate exceptions, and the reason each one exists, live in `scripts/claims/ledgers.mjs`.",
+			tail: [
+				"Kept apart from prefix-props.generated.ts because the two answer different questions:",
+				"this one is keyed by a whole class name (`flex`, `sr-only`), that one by a",
+				"prefix a value follows (`p-`, `text-`). Data only: merge/claim-tables.ts",
+				"decodes both.",
+			],
+		}),
+		"",
+		...claimTableLines(
+			"STATIC_CLAIM_GROUPS",
+			groupByClaim(claims),
+			STATIC_LEDGER,
+			"static utility, space-separated",
+		),
+		"",
+		...constList({
+			name: "NO_NEGATIVE_NAMES",
+			doc: [
+				"/**",
+				" * Class names whose `-` spelling compiles to nothing although their root",
+				" * negates, which only a resolver can tell (merge/claim-tables.ts,",
+				" * `NAMES_WITH_NO_NEGATIVE`).",
+				" */",
+			],
+			names: noNegative,
+		}),
+		"",
+	].join("\n");
 }
 
 /**
@@ -298,30 +256,32 @@ function renderReadings({ claims, readings }) {
 			),
 		),
 	);
-	return renderClaimTable({
-		url: import.meta.url,
-		lead: [
-			"`ri()` conflict claims per root — the properties a class under each root sets,",
-			"one claim per reading of its value (merge/resolve.ts, `readingOf`).",
-		],
-		emitter: "the resolvers",
-		of: "the probes of that reading",
-		keyedBy: "`root:reading` (a root alone is its `value` reading)",
-		name: "PREFIX_CLAIM_GROUPS",
-		groups,
-		ledger: PREFIX_LEDGER,
-		before: [
-			"/**",
-			" * Every reading `readingOf` (merge/resolve.ts) gave one of the generator's",
-			" * probes, claimed or not: the `Reading` union is derived from this list. A",
-			" * value that compiles to no rule has no reading, and claims nothing.",
-			" */",
-			"export const PREFIX_READINGS = [",
-			...readings.map((reading) => `\t${JSON.stringify(reading)},`),
-			"] as const;",
-			"",
-		],
-	});
+	return [
+		...moduleDoc(import.meta.url, {
+			lead: [
+				"`ri()` conflict claims per root — the properties a class under each root sets,",
+				"one claim per reading of its value (merge/resolve.ts, `readingOf`).",
+			],
+			why: "every claim below is the set of properties the resolvers emit for the probes of that reading, so the engine and its claim cannot drift apart. The deliberate exceptions, and the reason each one exists, live in `scripts/claims/ledgers.mjs`.",
+		}),
+		"",
+		"/**",
+		" * Every reading `readingOf` (merge/resolve.ts) gave one of the generator's",
+		" * probes, claimed or not: the `Reading` union is derived from this list. A",
+		" * value that compiles to no rule has no reading, and claims nothing.",
+		" */",
+		"export const PREFIX_READINGS = [",
+		...readings.map((reading) => `\t${JSON.stringify(reading)},`),
+		"] as const;",
+		"",
+		...claimTableLines(
+			"PREFIX_CLAIM_GROUPS",
+			groups,
+			PREFIX_LEDGER,
+			"`root:reading` (a root alone is its `value` reading)",
+		),
+		"",
+	].join("\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -335,7 +295,7 @@ function renderReadings({ claims, readings }) {
  */
 export function generate() {
 	const statics = deriveStatics(claimTheme(""));
-	const readings = deriveReadings(claimTheme(PROBE_THEME), new Set(statics.claims.keys()));
+	const readings = deriveReadings(probeTheme(), new Set(statics.claims.keys()));
 	return new Map([
 		["src/merge/static-props.generated.ts", renderStatics(statics)],
 		["src/merge/prefix-props.generated.ts", renderReadings(readings)],

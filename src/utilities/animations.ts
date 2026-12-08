@@ -3,8 +3,9 @@
  * lookup for named keyframes, and timing control.
  */
 
+import { BARE_VALUE } from "./build.js";
 import { type UtilityContext, type UtilityResolver, wholeCSS } from "./context.js";
-import { BARE_VALUE, single, type UtilityResult } from "./result.js";
+import { single, type UtilityResult } from "./result.js";
 import type { SlotRegistration } from "./slots.js";
 import { type Ladder, percentAsFraction, type ValueSteps } from "./ladder.js";
 import { ENTER_EXIT_SAMPLES, SPIN_SAMPLES, sampled } from "./samples.js";

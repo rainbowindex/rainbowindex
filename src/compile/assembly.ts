@@ -2,27 +2,32 @@
  * CSS section assembly: the stylesheet a compilation and its theme make, in
  * canonical order —
  *   @import → @property → @font-face → :root → [data-theme] → corner-shape → @keyframes → preflight → utilities
- * — each part in the `@layer` `@cascade` gives it (compile/layers.ts).
+ * — each part in the `@layer` `@cascade` gives it.
  */
 
-import { compileCSSFunctions } from "../theme/functions.js";
+import { compileCSSFunctions } from "../theme/tokens/functions.js";
 import { preflightModules, printPreflight } from "../theme/preflight.js";
 import {
 	createTokenUsage,
 	mergeTokenUsage,
 	type ReadonlyTokenUsage,
 	type TokenUsage,
-} from "../theme/token-refs.js";
+} from "../theme/tokens/token-refs.js";
 import type { CompiledClasses } from "../engine/index.js";
 import { fontOutputOf } from "../fonts/emit.js";
 import { missingMetrics, slotMetrics } from "../fonts/metrics.js";
-import { type FontSlot, loadsFont } from "../fonts/model.js";
-import { checkPaletteContrast } from "../theme/contrast.js";
+import { type FontSlot, loadsFont, themeSlots } from "../fonts/model.js";
+import { checkPaletteContrast } from "../theme/color/contrast.js";
 import { cornerShapeBlock } from "../theme/corner-shape.js";
-import { generateThemeOverrides, propertyBlock } from "../theme/emit.js";
-import type { PropertyRegistration, ResolvedTheme } from "../theme/resolved-theme.js";
+import { generateThemeOverrides } from "../theme/color/declarations.js";
+import type { ResolvedTheme } from "../theme/resolved-theme.js";
 import type { SlotRegistration } from "../utilities/slots.js";
-import { printBlock, printTokenBlock } from "../css/print.js";
+import {
+	type PropertyRegistration,
+	printBlock,
+	printTokenBlock,
+	propertyBlock,
+} from "../css/print.js";
 import type { Report } from "../report.js";
 import { layeredSections } from "./layers.js";
 import { ASSEMBLY_ORDER, staged } from "./stages.js";
@@ -40,10 +45,11 @@ interface BaseOutput {
 	imports: string[];
 	/**
 	 * The sections that are not empty, in canonical order: `@property`,
-	 * `@font-face`, `:root`, `[data-theme]`, corner shape, `@keyframes`,
-	 * preflight.
+	 * `@font-face`, `:root`, `[data-theme]`, corner shape, `@keyframes`.
 	 */
 	sections: string[];
+	/** The preflight sheet, its layer left to compile/layers.ts; null for no module. */
+	preflight: string | null;
 	/**
 	 * The font slots written: known once the demand is closed, so what is said
 	 * about them is said by the caller then, and only for the base that closed it.
@@ -69,7 +75,7 @@ function closeBase(input: AssemblyInput, theme: ResolvedTheme, report: Report): 
 	return closeDemand(
 		demand,
 		(read) => renderBase(input, theme, read, report),
-		(base) => base.sections.join("\n"),
+		(base) => [...base.sections, base.preflight ?? ""].join("\n"),
 	);
 }
 
@@ -86,7 +92,7 @@ function renderBase(
 	report: Report,
 ): BaseOutput {
 	const compile = (css: string) => compileCSSFunctions(css, theme, report);
-	const slots = theme.fonts.filter(({ slot }) => demand.usedFonts.has(slot));
+	const slots = themeSlots(theme.fonts).filter(({ slot }) => demand.usedFonts.has(slot));
 	const fonts = slots.map(fontOutputOf);
 	const sections = [
 		compile(propertyBlocks(theme.registeredProperties, input.registrations).join("\n\n")),
@@ -95,14 +101,12 @@ function renderBase(
 		generateThemeOverrides(theme.colors, demand.usedColorNames).join("\n\n"),
 		cornerShapeBlock(theme) ?? "",
 		compile([...input.keyframes, ...themeKeyframes(theme, demand)].join("\n\n")),
-		printPreflight(
-			preflightModules(theme.preflight),
-			!(theme.layer?.mode === "split" && theme.layer.base),
-		),
 	];
+	const preflight = printPreflight(preflightModules(theme.preflight));
 	return {
 		imports: fonts.flatMap((font) => font.imports),
 		sections: sections.filter((section) => section !== ""),
+		preflight: preflight !== "" ? preflight : null,
 		fonts: slots,
 	};
 }
@@ -151,6 +155,11 @@ function propertyBlocks(
 // Assembly
 // ---------------------------------------------------------------------------
 
+/** The utilities section's text: a compilation's rules, in the order it holds them, a blank line apart. */
+export function utilitiesCSS(compilation: Pick<CompiledClasses, "rules">): string {
+	return compilation.rules.map((rule) => rule.css).join("\n\n");
+}
+
 /**
  * The generated sections a compilation and its theme make, in canonical order
  * and in the layers `@cascade` names: what every surface emits ahead of the
@@ -191,11 +200,12 @@ export function assembleStylesheet(
 
 	// The utility rules, already in cascade order. Their `@property` and
 	// `@keyframes` blocks are the base's, placed among the other sections above.
-	const utilities = compilation.rules.map((rule) => rule.css).join("\n\n");
+	const utilities = utilitiesCSS(compilation);
 	return layeredSections(
 		{
 			imports: base.imports.length > 0 ? base.imports.join("\n") : null,
 			base: base.sections,
+			preflight: base.preflight,
 			utilities: utilities !== "" ? utilities : null,
 		},
 		theme.layer,

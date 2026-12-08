@@ -11,11 +11,11 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { DEFAULT_COLORS } from "../../src/theme/colors.js";
 import { withCode } from "../helpers/diagnostics.js";
 import { colorOf, parseColorBody } from "../helpers/directive-bodies.js";
 import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { readTheme, themeOf } from "../helpers/theme.js";
+import { readTheme, shippedDefaults, themeOf } from "../helpers/theme.js";
+import { ownEntries } from "./kit.js";
 
 describe("an @color entry's block", () => {
 	it("takes `value:` for a colour that is not a ramp, and `ramp:` for one that is", () => {
@@ -37,6 +37,14 @@ describe("an @color entry's block", () => {
 		const { theme, codes } = readTheme("@color { broken { data-theme: true; } }");
 		expect(codes).toEqual(["RI-1126"]);
 		expect(theme.colors.broken).toBeUndefined();
+	});
+
+	it("is read only once its entry's name is one the theme can hold (RI-1035)", () => {
+		// The name is checked before the block, as in every body of names: a
+		// block under a name nothing can use is not read, so says nothing more.
+		const { theme, codes } = readTheme("@color { Bad.name { data-theme: maybe; } }");
+		expect(codes).toEqual(["RI-1035"]);
+		expect(theme.colors["Bad.name"]).toBeUndefined();
 	});
 
 	it("reads a `dark: shift …` override as the strategy, not as a bare flag", () => {
@@ -131,9 +139,11 @@ describe("an @color entry's block", () => {
 
 describe("@color in the theme", () => {
 	it("adds a colour to the shipped palette, and keeps the rest", () => {
-		const { colors } = themeOf(BRAND_COLOR);
-		expect(colors.brand).toEqual({ type: "generative", chroma: 0.18, hue: 330, parabolic: true });
-		expect(Object.keys(colors)).toEqual([...Object.keys(DEFAULT_COLORS), "brand"]);
+		const theme = themeOf(BRAND_COLOR);
+		expect(ownEntries(theme, "colors")).toEqual({
+			brand: { type: "generative", chroma: 0.18, hue: 330, parabolic: true },
+		});
+		expect(theme.colors).toMatchObject(shippedDefaults().colors);
 	});
 
 	it("replaces a shipped colour it redeclares", () => {

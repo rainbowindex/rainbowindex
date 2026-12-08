@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { mulberry32 } from "../../bench/src/prng.mjs";
+import { mulberry32 } from "../../scripts/lib/prng.mjs";
 import {
 	CandidateCollector,
 	type ClassCandidate,
@@ -60,8 +60,11 @@ function referenceAssign(
 /**
  * What each candidate was assigned, in order, as `value: origin`, then the
  * helper's name and `#` the call's id where it has them: `b: helper clsx #1`.
+ * The id is the collector's own, the index of the context it marked: unlike
+ * the kit's `assignments`, which renumbers calls for a whole reading, these
+ * tests pin which mark a candidate took.
  */
-function assignments(candidates: ClassCandidate[]): string[] {
+function rawAssignments(candidates: ClassCandidate[]): string[] {
 	return candidates.map(({ value, origin, helperName, callId }) =>
 		[`${value}: ${origin}`, helperName, callId === undefined ? undefined : `#${callId}`]
 			.filter((part) => part !== undefined)
@@ -87,7 +90,7 @@ describe("CandidateCollector context resolution", () => {
 			["g", 70, 80], // exactly the safelist span
 			["h", 5, 12], // straddles outer.start -> not contained
 		]);
-		expect(assignments(candidates)).toEqual([
+		expect(rawAssignments(candidates)).toEqual([
 			"h: plain",
 			"a: attribute",
 			"b: helper clsx #1",
@@ -120,7 +123,7 @@ describe("CandidateCollector context resolution", () => {
 	});
 
 	test("matches the old full-scan exactly on randomized overlapping layouts", () => {
-		// Seeded (bench/src/prng.mjs): deterministic layouts, so failures reproduce.
+		// Seeded (scripts/lib/prng.mjs): deterministic layouts, so failures reproduce.
 		const rand = mulberry32(0xc0ffee);
 		const origins: ClassContextOrigin[] = ["attribute", "helper", "safelist"];
 		for (let round = 0; round < 25; round++) {
@@ -167,7 +170,7 @@ describe("origin provenance", () => {
 		collector.mark(0, 40, "helper", "ri");
 		collector.add("mode", 3, 4, {}); // a comment's word, from the file scan
 		collector.add("p-2", 10, 3, { list: LIST }); // tokenized inside the call
-		expect(assignments(collector.finish())).toEqual(["mode: plain", "p-2: helper ri #0"]);
+		expect(rawAssignments(collector.finish())).toEqual(["mode: plain", "p-2: helper ri #0"]);
 	});
 
 	test("the file scan reading a place a class list read changes nothing", () => {
@@ -176,7 +179,7 @@ describe("origin provenance", () => {
 		collector.add("flex", 5, 4, { list: LIST });
 		collector.add("flex", 5, 4, {});
 		const candidates = collector.finish();
-		expect(assignments(candidates)).toEqual(["flex: attribute"]);
+		expect(rawAssignments(candidates)).toEqual(["flex: attribute"]);
 		expect(candidates[0].list).toEqual(LIST);
 	});
 
@@ -186,13 +189,16 @@ describe("origin provenance", () => {
 		collector.mark(8, 17, "expression");
 		collector.add("default", 9, 7, { list: LIST });
 		collector.add("p-2", 20, 3, { list: LIST });
-		expect(assignments(collector.finish())).toEqual(["default: expression", "p-2: helper ri #0"]);
+		expect(rawAssignments(collector.finish())).toEqual([
+			"default: expression",
+			"p-2: helper ri #0",
+		]);
 	});
 
 	test("an empty context marks nothing", () => {
 		const collector = new CandidateCollector(DISCARD);
 		collector.mark(5, 5, "helper", "ri");
 		collector.add("p-2", 5, 3, { list: LIST });
-		expect(assignments(collector.finish())).toEqual(["p-2: plain"]);
+		expect(rawAssignments(collector.finish())).toEqual(["p-2: plain"]);
 	});
 });

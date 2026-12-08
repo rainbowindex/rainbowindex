@@ -7,12 +7,11 @@
 
 import { describe, expect, test } from "vitest";
 import { blankTrivia, closingBrace, cssTrivia } from "../../src/editor/css-text.js";
+import { spanned } from "../helpers/spans.js";
 
 /** Each comment and string in `css`, as `kind:text` with `?` for one that did not close. */
 const trivia = (css: string) =>
-	cssTrivia(css).map(
-		({ kind, start, end, closed }) => `${kind}:${css.slice(start, end)}${closed ? "" : "?"}`,
-	);
+	cssTrivia(css).map((run) => `${run.kind}:${spanned(css, run)}${run.closed ? "" : "?"}`);
 
 describe("cssTrivia", () => {
 	test.each([

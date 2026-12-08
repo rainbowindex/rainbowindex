@@ -1,21 +1,23 @@
 /**
- * The theme's variables (theme/variables.ts) are one table that `:root`,
+ * The theme's variables (theme/tokens/variables.ts) are one table that `:root`,
  * `--theme()` and the token scan all read. These tests hold the readers to the
  * table rather than to each other: what `:root` writes is what `--theme()`
  * knows, value for value, and a family the table lists is one the scan records
  * and `:root` writes when a stylesheet reads it.
  */
 
-import postcss from "postcss";
 import { describe, expect, it } from "vitest";
-import { createTokenUsage, recordTokenReferences } from "../../src/theme/token-refs.js";
-import { THEME_VARIABLES } from "../../src/theme/variables.js";
-import { compileFunctions, functionValue, themeValue } from "../helpers/functions.js";
+import { systemStack } from "../../src/fonts/model.js";
+import { designTokenTree, type Token, type Tree } from "../../src/theme/tokens/design-tokens.js";
+import { createTokenUsage, recordTokenReferences } from "../../src/theme/tokens/token-refs.js";
+import { THEME_VARIABLES } from "../../src/theme/tokens/variables.js";
+import { rootVariables } from "../helpers/compiled-css.js";
+import { compileFunctions, themeRefuses, themeValue } from "../helpers/functions.js";
+import { literalsOf } from "../helpers/module-source.js";
 import { holdRule } from "../helpers/policy.js";
-import { readRepoFile, sourceFiles, stringsOf } from "../helpers/repo.js";
+import { readRepoFile, sourceFiles } from "../helpers/repo.js";
 import { compileStylesheet } from "../helpers/stylesheet.js";
 import { themeOf } from "../helpers/theme.js";
-import { rootVariables } from "../helpers/compiled-css.js";
 
 /** A theme with at least one token in every family the table lists. */
 const THEME_CSS = `
@@ -58,20 +60,25 @@ describe("THEME_VARIABLES", () => {
 		);
 		const reader = `.reader {\n${names.map((name, i) => `  --r${i}: var(${name});`).join("\n")}\n}`;
 		const { css } = await compileStylesheet(`${THEME_CSS}\n${reader}`);
-		const root = rootVariables(postcss.parse(css));
+		const root = rootVariables(css);
 		expect(Object.keys(root).length).toBeGreaterThan(40);
 
-		// Every variable `:root` writes is one `--theme()` knows, holding what
-		// `--theme(… inline)` would write where the theme states a literal.
-		for (const [name, value] of Object.entries(root)) {
+		// Every variable `:root` writes is one `--theme()` knows.
+		for (const name of Object.keys(root)) {
 			expect(themeValue(name, theme), name).toBe(`var(${name})`);
-			const inline = themeValue(name, theme, true);
-			if (inline !== null) expect(inline, name).toBe(value);
 		}
-		// And every variable whose value the theme states is written.
+		// Every variable whose value the theme states is written as that value,
+		// which `--theme(… inline)` writes too; one whose value it does not state
+		// (a colour, a font slot) `--theme(… inline)` refuses, with RI-2002.
 		for (const family of THEME_VARIABLES) {
 			for (const { name, value } of family.variables(theme)) {
-				if (value !== null) expect(root[name], name).toBe(value);
+				const inline = compileFunctions(`--theme(${name} inline)`, theme);
+				if (value === null) {
+					expect(inline.codes, name).toEqual(["RI-2002"]);
+				} else {
+					expect(root[name], name).toBe(value);
+					expect(inline, name).toMatchObject({ value, codes: [] });
+				}
 			}
 		}
 	});
@@ -79,13 +86,15 @@ describe("THEME_VARIABLES", () => {
 	it("gives the token scan every family `:root` writes only when read", () => {
 		// A read of a family's variable lands in the family's own set, and a read
 		// of a family `:root` writes whole lands nowhere.
-		for (const { prefix, used } of THEME_VARIABLES) {
+		for (const { prefix, write } of THEME_VARIABLES) {
 			const usage = createTokenUsage();
 			recordTokenReferences(`var(--${prefix}-probe)`, usage);
 			const recorded = Object.entries(usage).flatMap(([set, names]) =>
 				names.size === 0 ? [] : [[set, [...names]]],
 			);
-			expect(recorded, prefix).toEqual(used === null ? [] : [[used, ["probe"]]]);
+			expect(recorded, prefix).toEqual(
+				typeof write === "string" ? [] : [[write.demand, ["probe"]]],
+			);
 		}
 	});
 });
@@ -98,11 +107,10 @@ describe("a font slot's settings variables", () => {
   body: Georgia, serif;
 }
 `);
-	const known = (name: string) => themeValue(name, settings) !== null;
-
-	it("are known to --theme() exactly where `:root` writes them", () => {
-		expect(known("--font-display--features")).toBe(true);
-		expect(known("--font-mono--variations")).toBe(true);
+	it("are known to --theme() exactly where `:root` writes them, and RI-2001 elsewhere", () => {
+		for (const name of ["--font-display--features", "--font-mono--variations"]) {
+			expect(themeValue(name, settings), name).toBe(`var(${name})`);
+		}
 		// A slot whose @font sets neither, a slot @font leaves alone, and the
 		// setting a slot's @font does not give it: nothing writes these.
 		for (const name of [
@@ -113,15 +121,44 @@ describe("a font slot's settings variables", () => {
 			"--font-sans--features",
 			"--font-sans--variations",
 		]) {
-			expect(known(name), name).toBe(false);
+			expect(themeRefuses(name, settings), name).toEqual(["RI-2001"]);
 		}
 	});
+});
 
-	it("reports RI-2001 for one `:root` never writes, and none for one it does", () => {
-		expect(functionValue("--theme(--font-display--features)", settings)).toBe(
-			"var(--font-display--features)",
+describe("a font slot in `:root` and in tokens.json", () => {
+	// One slot of each kind, beside the two built-ins `@font` leaves alone.
+	const FONTS_CSS = `
+@font {
+  sans: Georgia, serif;
+  display: system;
+  body { family: var(--brand-font); }
+  head { family: "Inter"; from: google; }
+  file { family: "Brand"; face { src: url("/b.woff2"); } }
+}
+`;
+	const SLOTS = ["sans", "serif", "mono", "display", "body", "head", "file"];
+
+	it("has a family token for every slot `:root` writes, and a system slot's stack in both", async () => {
+		const reader = `.reader {\n${SLOTS.map((s) => `  --r-${s}: var(--font-${s});`).join("\n")}\n}`;
+		const { css } = await compileStylesheet(`${FONTS_CSS}\n${reader}`);
+		const root = rootVariables(css);
+		const font = designTokenTree(themeOf(FONTS_CSS)).font as Tree<Token>;
+		const read = Object.fromEntries(
+			SLOTS.map((slot) => [
+				slot,
+				{ root: root[`--font-${slot}`], json: (font[slot] as Token | undefined)?.json?.$value },
+			]),
 		);
-		expect(compileFunctions("--theme(--font-sans--features)", settings).codes).toEqual(["RI-2001"]);
+		expect(read).toEqual({
+			sans: { root: `"Georgia", serif`, json: "Georgia" },
+			serif: { root: systemStack("serif"), json: systemStack("serif") },
+			mono: { root: systemStack("mono"), json: systemStack("mono") },
+			display: { root: systemStack("sans"), json: systemStack("sans") },
+			body: { root: `var(--brand-font), ${systemStack("sans")}`, json: "var(--brand-font)" },
+			head: { root: expect.stringMatching(/^"Inter", /), json: "Inter" },
+			file: { root: expect.stringMatching(/^"Brand", /), json: "Brand" },
+		});
 	});
 });
 
@@ -134,15 +171,14 @@ describe("the readers of the table", () => {
 		// its row now (`beyond`, `suffixes`, `path`, `type`). Every module is
 		// read, so the next reader is held from the day it lands.
 		const spelled = sourceFiles().flatMap((file) =>
-			stringsOf(readRepoFile(file), file)
-				.filter((text) => THEME_VARIABLES.some(({ prefix }) => text.startsWith(`--${prefix}-`)))
-				.map((text) => ({ where: file, text })),
+			literalsOf(readRepoFile(file), file)
+				.filter(({ text }) => THEME_VARIABLES.some(({ prefix }) => text.startsWith(`--${prefix}-`)))
+				.map(({ text }) => ({ where: file, text })),
 		);
 		holdRule(
 			spelled,
 			{
 				allowed: [
-					{ where: "src/theme/variables.ts", why: "the rows themselves" },
 					{
 						where: "src/fonts/model.ts",
 						why: "`fontSlot`: the slot's names, which the font row reads",
@@ -165,11 +201,6 @@ describe("the readers of the table", () => {
 					},
 				],
 				pending: [
-					{
-						where: "src/utilities/spacing.ts",
-						count: 2,
-						to: "`fluidBoundVariables` and the scope names in theme/fluid.ts",
-					},
 					{
 						where: "src/cascade/property-groups.ts",
 						count: 2,

@@ -21,14 +21,14 @@
 
 import { type Diagnostic, diagnostic } from "../diagnostics.js";
 import type { FontSlot } from "../fonts/model.js";
-import { readEntryBlock } from "./entries/block.js";
-import { flatPolicy, wellFormed } from "./entries/policy.js";
-import { type BlockEntry, type BodyEntry, nameOf } from "./entries/scan.js";
+import { type NestedEntrySpec, readNestedEntry } from "./entries/block.js";
+import { asDeclaration, flatPolicy, namedEntries } from "./entries/policy.js";
+import type { BlockEntry, BodyEntry } from "./entries/scan.js";
 import { readPreamble } from "./font-family.js";
-import { EMPTY_SLOT_BODY, nestedFontEntries, readSlotBody, slotSpec } from "./font-slot-body.js";
+import { EMPTY_SLOT_BODY, nestedFontEntries, optionBlock, readSlotBody } from "./font-slot-body.js";
 import { buildSlot } from "./font-slot-build.js";
 import type { BodyCap } from "./foundation.js";
-import { acceptsKey, atEntry, type BodyReport } from "./report.js";
+import type { BodyReport } from "./report.js";
 
 /**
  * The most slots a `@font` body holds, to bound the fetches its slots make:
@@ -58,26 +58,40 @@ export function fontSlotRedefined(slot: string): Diagnostic {
 }
 
 /**
+ * The slots a `@font` slot's block reserves: its family, which it cannot do
+ * without (RI-1221), and where it loads from. One written with a `{ … }` block
+ * after it keeps its value, and the block is said of; one whose block never
+ * closes is read as it stands.
+ */
+function slotSpec(slot: string): NestedEntrySpec<"family" | "from"> {
+	return {
+		slots: { family: ["family"], from: ["from"] },
+		malformed: {
+			blocked: (entry) => ({ say: optionBlock(slot, entry.key), read: asDeclaration(entry) }),
+		},
+		required: {
+			slot: "family",
+			missing: () =>
+				diagnostic(
+					"RI-1221",
+					`@font slot "${slot}" has a block but no \`family:\` declaration, so it names no font. Write \`${slot} { family: "<Family>", <fallback>; }\`, or \`family: system;\` for the system stack.`,
+				),
+		},
+	};
+}
+
+/**
  * Read the canonical `@font` slot, `sans { family: …; from: google; … }`: its
  * `family` and `from` declarations are the slot's family and where it loads
  * from, and every other declaration is its body, read as every block nested
- * in `@font` is ({@link nestedFontEntries}).
+ * in `@font` is ({@link nestedFontEntries}) once its family is.
  */
 function readNestedSlot(slot: string, block: BlockEntry, report: BodyReport): FontSlot | null {
-	const read = readEntryBlock(nestedFontEntries(block, slot, report), slotSpec(slot), report);
-	const { family, from } = read.slots;
-	if (family === undefined || family === "") {
-		report.report(
-			diagnostic(
-				"RI-1221",
-				`@font slot "${slot}" has a block but no \`family:\` declaration, so it names no font. Write \`${slot} { family: "<Family>", <fallback>; }\`, or \`family: system;\` for the system stack.`,
-			),
-		);
-		return null;
-	}
+	const read = readNestedEntry(nestedFontEntries(block, slot, report), slotSpec(slot), report);
+	if (read === null) return null;
 	// The body is read even for slots that ignore it (system, unsafe family) so
 	// its diagnostics — unknown keys, metrics problems — fire.
-	const pre = readPreamble(family, from, slot, report);
+	const pre = readPreamble(read.required, read.slots.from, slot, report);
 	return buildSlot(slot, pre, readSlotBody(read.rest, slot, report), report);
 }
 
@@ -95,18 +109,13 @@ function readNestedSlot(slot: string, block: BlockEntry, report: BodyReport): Fo
  */
 export function readFontBody(entries: Iterable<BodyEntry>, report: BodyReport): FontSlot[] {
 	const configs: FontSlot[] = [];
-	const slotReport: BodyReport = { ...report, keys: "options" };
 
 	// The canonical slot is a block. Keys and block names arrive unescaped from
-	// the scanner, so `\32 xl { … }` and `2xl: …` name the same slot.
-	for (const entry of wellFormed(entries, flatPolicy(report), report)) {
-		const slot = nameOf(entry);
-		const about = atEntry(report, entry.at);
-		const slotAbout = atEntry(slotReport, entry.at);
-		// The name becomes `--font-<slot>` and the class `font-<slot>`, so it is
-		// held to the name rules every other scale's keys are.
-		if (!acceptsKey(about, slot)) continue;
-
+	// the scanner, so `\32 xl { … }` and `2xl: …` name the same slot. The name
+	// becomes `--font-<slot>` and the class `font-<slot>`, so it is held to the
+	// name rules every other scale's keys are.
+	for (const { entry, name: slot, about } of namedEntries(entries, flatPolicy(report), report)) {
+		const slotAbout: BodyReport = { ...about, keys: "options" };
 		if (entry.kind === "block") {
 			const read = readNestedSlot(slot, entry, slotAbout);
 			if (read !== null) configs.push(read);

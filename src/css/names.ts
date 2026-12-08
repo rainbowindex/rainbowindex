@@ -81,12 +81,9 @@ export const CSS_CUSTOM_IDENT_RE = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
  *
  * A CSS identifier may carry any non-ASCII letter, mark or digit, so `ふわっ` is
  * a name CSS accepts — `@animate { ふわっ { … } }` emits `.animate-ふわっ`, and
- * lightningcss parses it. Every textual reader has to accept the same set or
- * such a name goes missing in a way nothing reports: the markup scanner's
- * class-token grammar (scanner/token-grammar.ts), the selector reader that
- * collects the classes a stylesheet styles for itself (editor/styled-classes.ts), the token
- * references that decide which variables reach `:root` (theme/token-refs.ts), and
- * the names the directives accept ({@link CSS_NAME_RE}).
+ * lightningcss parses it. Every textual reader of a name has to accept the
+ * same set — so it splices this class rather than spelling its own — or such
+ * a name goes missing in a way nothing reports.
  *
  * Letters, marks and digits, and no punctuation. CSS's own set is a list of
  * codepoint ranges and taking it literally is what would blow the scan up: it

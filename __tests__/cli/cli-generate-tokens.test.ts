@@ -7,17 +7,16 @@
  * points, keeps a person's file as `.bak` is cli-contracts.test.ts's.
  *
  * Which variables the module names is held to the rows `:root` is written from
- * (theme/variables.ts), the one list of them, rather than to a list of families
+ * (theme/tokens/variables.ts), the one list of them, rather than to a list of families
  * kept here.
  */
 
 import { describe, expect, it } from "vitest";
-import { cliContext } from "../../src/cli/context.js";
-import { THEME_VARIABLES, type ThemeVariable } from "../../src/theme/variables.js";
-import { parsed } from "../helpers/cli.js";
-import { captureTerminal } from "../helpers/console.js";
+import { THEME_VARIABLES, type ThemeVariable } from "../../src/theme/tokens/variables.js";
+import { captureCommands } from "../helpers/cli.js";
 import { throwsDiagnostic } from "../helpers/diagnostics.js";
-import { ACTIVATE, entry, files, read, testProject } from "../helpers/test-project.js";
+import { expectInOrder } from "../helpers/order.js";
+import { entry, files, read, testProject } from "../helpers/test-project.js";
 import { themeOf } from "../helpers/theme.js";
 
 const THEME = entry(`@color { brand: 0.18 330; surface: oklch(0.98 0.01 260); }
@@ -46,11 +45,10 @@ const EVERY_FAMILY = entry(`@color { brand: 0.18 330; surface: #fff / #111; }
 @fluid { min: 20rem; max: 80rem; }
 `);
 
-const out = captureTerminal();
+const cli = captureCommands();
 
-/** Run `rainbowindex generate-tokens <argv>` in `root`, as the command line runs it, printing into `out`. */
-const generate = (root: string, ...argv: string[]) =>
-	parsed(["generate-tokens", ...argv]).runWith(cliContext(root, { stdio: out }));
+/** Run `rainbowindex generate-tokens <argv>` in `root`, as the command line runs it. */
+const generate = (root: string, ...argv: string[]) => cli.run(root, ["generate-tokens", ...argv]);
 
 /**
  * Run the command on a project whose entry is `css`, and answer the project and
@@ -71,7 +69,7 @@ async function tokensOf(css: string, root = testProject({ "app.css": css })) {
 const referenced = (module: string): string[] =>
 	[...new Set([...module.matchAll(/var\((--[\w-]+)\)/g)].map((match) => match[1]))].sort();
 
-/** Every variable `:root` writes for the theme `css` (theme/variables.ts). */
+/** Every variable `:root` writes for the theme `css` (theme/tokens/variables.ts). */
 const writtenFor = (css: string): string[] => {
 	const theme = themeOf(css);
 	return [
@@ -147,7 +145,7 @@ describe("tokens.json", () => {
 
 	it("writes a colour with no hex form as the CSS it is written as", async () => {
 		const { json } = await tokensOf(
-			`${ACTIVATE}@color { brand: #ff0000; mix: color-mix(in oklab, red, blue); }\n`,
+			entry("@color { brand: #ff0000; mix: color-mix(in oklab, red, blue); }\n"),
 		);
 		const { color } = json;
 		expect(color.brand).toEqual({ $type: "color", $value: "#ff0000" });
@@ -159,7 +157,7 @@ describe("a colour that is both a variable and a ramp", () => {
 	// `paper` is a semantic colour, written as `--color-paper`, and a ramp named
 	// `paper` writes its stops beside it: `:root` holds both, so both are tokens.
 	it("files its one variable under DEFAULT, beside its stops, in both files", async () => {
-		const { module, json } = await tokensOf(`${ACTIVATE}@color { paper: 0.18 330; }\n`);
+		const { module, json } = await tokensOf(entry("@color { paper: 0.18 330; }\n"));
 		expect(module).toContain('DEFAULT: "var(--color-paper)"');
 		expect(module).toContain('"500": "var(--color-paper-500)"');
 		const { paper } = json.color;
@@ -195,18 +193,20 @@ describe("both files", () => {
 		// tokens in different orders have to produce byte-identical files, or a
 		// committed token file churns every time someone reorders their CSS.
 		const forward = await tokensOf(
-			`${ACTIVATE}@color { alpha: 0.18 30; beta: 0.18 90; gamma: 0.18 150; }\n@breakpoint { sm: 40rem; md: 48rem; lg: 64rem; }\n`,
+			entry(
+				"@color { alpha: 0.18 30; beta: 0.18 90; gamma: 0.18 150; }\n@breakpoint { sm: 40rem; md: 48rem; lg: 64rem; }\n",
+			),
 		);
 		const reversed = await tokensOf(
-			`${ACTIVATE}@color { gamma: 0.18 150; beta: 0.18 90; alpha: 0.18 30; }\n@breakpoint { lg: 64rem; md: 48rem; sm: 40rem; }\n`,
+			entry(
+				"@color { gamma: 0.18 150; beta: 0.18 90; alpha: 0.18 30; }\n@breakpoint { lg: 64rem; md: 48rem; sm: 40rem; }\n",
+			),
 		);
 		expect(reversed.module).toBe(forward.module);
 		expect(reversed.jsonText).toBe(forward.jsonText);
 		// And the order really is sorted, not merely equal.
-		const { module } = forward;
-		expect(module.indexOf("alpha:")).toBeLessThan(module.indexOf("beta:"));
-		expect(module.indexOf("beta:")).toBeLessThan(module.indexOf("gamma:"));
-		expect(module.indexOf("lg:")).toBeLessThan(module.indexOf("md:"));
+		expectInOrder(forward.module, ["alpha:", "beta:", "gamma:"]);
+		expectInOrder(forward.module, ["lg:", "md:", "sm:"]);
 	});
 });
 

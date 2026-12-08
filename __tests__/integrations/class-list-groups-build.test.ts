@@ -14,11 +14,13 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { hasRuleFor } from "../../scripts/lib/class-rule.mjs";
+import { readRules } from "../helpers/compiled-css.js";
 import { codesOf, withCode } from "../helpers/diagnostics.js";
 import { describeOnBuild } from "../helpers/dist.js";
 import { runPostcss } from "../helpers/postcss.js";
-import { ACTIVATE, testProject } from "../helpers/test-project.js";
-import { linkedViteApp, viteBuild } from "../helpers/vite-app.js";
+import { entry, testProject } from "../helpers/test-project.js";
+import { linkedViteApp, viteBuild } from "./vite-app.js";
 
 /** The words a browser's `classList` holds for an element with this `class` attribute. */
 const classList = (attribute: string): string[] => attribute.trim().split(/\s+/);
@@ -30,10 +32,20 @@ function classOf(html: string, id: string): string {
 	return found[1];
 }
 
-/** Whether `css` has a rule on the class `name`, as the compiler escapes it. */
+/** Whether a rule of `css` has the class `name` in its selector, and not a longer class it begins. */
 function hasRuleOn(css: string, name: string): boolean {
-	return css.includes(`.${name.replace(/[^\w-]/g, "\\$&")}`);
+	return readRules(css).some(({ selector }) => hasRuleFor(selector, name));
 }
+
+/** The declarations of the rule on `selector`, at any depth, by property. */
+const declaredOn = (css: string, selector: string) =>
+	readRules(css).find((rule) => rule.selector === selector)?.own;
+
+/** What `@apply hover:(underline p-2)` gives `.link` on hover. */
+const LINK_HOVER = {
+	"text-decoration-line": "underline",
+	padding: "calc(2 * var(--spacing))",
+};
 
 const PAGE = `<!doctype html><html><body>
 <a id="group" class="hover:{underline p-4} block">grouped</a>
@@ -48,7 +60,9 @@ describeBuilt("a brace group through `vite build`", { timeout: 60_000 }, () => {
 	const app = () =>
 		linkedViteApp({
 			"index.html": PAGE,
-			"src/styles.css": `${ACTIVATE}@spacing {\n\tbase: 0.25rem;\n}\n.link {\n\t@apply hover:(underline p-2);\n}\n`,
+			"src/styles.css": entry(
+				`@spacing {\n\tbase: 0.25rem;\n}\n.link {\n\t@apply hover:(underline p-2);\n}\n`,
+			),
 			"src/main.ts": `import "./styles.css";\ndocument.body.dataset.note = "sm:{flex}";\n`,
 		});
 
@@ -72,7 +86,7 @@ describeBuilt("a brace group through `vite build`", { timeout: 60_000 }, () => {
 		const { css } = await viteBuild(
 			linkedViteApp({
 				"index.html": `<!doctype html><html><body><a id="x" class="hover:{p-4 p-7 underline}">x</a><script type="module" src="/src/main.ts"></script></body></html>`,
-				"src/styles.css": `${ACTIVATE}@spacing {\n\tbase: 0.25rem;\n}\n`,
+				"src/styles.css": entry(`@spacing {\n\tbase: 0.25rem;\n}\n`),
 				"src/main.ts": `import "./styles.css";\n`,
 			}),
 		);
@@ -95,16 +109,15 @@ describeBuilt("a brace group through `vite build`", { timeout: 60_000 }, () => {
 		const words = classList(classOf(html, "written"));
 		expect(words).toEqual(["hover:underline", "hover:p-4", "block"]);
 		for (const word of words) expect(hasRuleOn(css, word), word).toBe(true);
-		expect(css).toContain(".hover\\:underline:hover");
-		expect(css).toContain(".hover\\:p-4:hover");
+		expect(readRules(css).map(({ selector }) => selector)).toEqual(
+			expect.arrayContaining([".hover\\:underline:hover", ".hover\\:p-4:hover"]),
+		);
 	});
 
 	it("works in `@apply`, with no other step", async () => {
 		const { html, css } = await viteBuild(app());
 		expect(classOf(html, "applied")).toBe("link");
-		const rule = /\.link:hover\s*\{([^}]*)\}/.exec(css);
-		expect(rule?.[1]).toContain("text-decoration-line: underline");
-		expect(rule?.[1]).toContain("padding: calc(2 * var(--spacing))");
+		expect(declaredOn(css, ".link:hover")).toEqual(LINK_HOVER);
 	});
 });
 
@@ -112,7 +125,7 @@ describe("a brace group through PostCSS alone", () => {
 	const SOURCE = { "src/App.tsx": `<a className="hover:{underline p-4} block" />` };
 
 	it("is reported as it is under Vite, and emits no rule", async () => {
-		const { css, warnings } = await runPostcss(ACTIVATE, { cwd: testProject(SOURCE) });
+		const { css, warnings } = await runPostcss(entry(), { cwd: testProject(SOURCE) });
 		expect(codesOf(warnings)).toEqual(["RI-1413"]);
 		expect(warnings[0]).toContain("Write `hover:underline hover:p-4`.");
 		for (const name of ["hover:underline", "hover:p-4", "underline", "p-4"]) {
@@ -122,9 +135,9 @@ describe("a brace group through PostCSS alone", () => {
 	});
 
 	it("leaves `@apply`'s form working", async () => {
-		const { css } = await runPostcss(`${ACTIVATE}.link {\n\t@apply hover:(underline p-2);\n}\n`, {
+		const { css } = await runPostcss(entry(`.link {\n\t@apply hover:(underline p-2);\n}\n`), {
 			cwd: testProject(SOURCE),
 		});
-		expect(/\.link:hover\s*\{[^}]*text-decoration-line: underline/.test(css)).toBe(true);
+		expect(declaredOn(css, ".link:hover")).toEqual(LINK_HOVER);
 	});
 });

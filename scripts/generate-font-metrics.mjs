@@ -11,7 +11,7 @@
  * `ptSans`), and re-run. A name capsize does not have, or has without the average
  * character width the fallback is sized from, throws: a table that quietly
  * lacks a family it lists is one whose fallback nobody gets.
- * `__tests__/generated.test.ts` reads the same package, offline, and fails when
+ * `__tests__/core/generated.test.ts` reads the same package, offline, and fails when
  * the checked-in table is not what this writes.
  */
 

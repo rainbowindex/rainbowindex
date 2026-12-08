@@ -1,20 +1,18 @@
 /**
- * Arbitrary values, properties and variants, and the `(--x)` shorthand: how
- * the parser reads each, what each compiles to, and the one reading every
- * bracket value goes through (vocabulary/arbitrary.ts) — sanitized, decoded,
- * balanced — on every root the dispatch registers.
+ * Arbitrary values and properties, and the `(--x)` shorthand: how the parser
+ * reads each, what each compiles to, and the one reading every bracket value
+ * goes through (vocabulary/arbitrary.ts) — sanitized, decoded, balanced — on
+ * every root the dispatch registers. An arbitrary variant's rule is
+ * cascade/variants.test.ts's.
  */
 
 import { describe, expect, it, test } from "vitest";
 import { parseUtility } from "../../src/utilities/parser.js";
-import { bracketText, refusalOf, refusalOfWritten } from "../../src/vocabulary/rule-text.js";
-import { readFile } from "../helpers/candidates.js";
-import { colorMix } from "../helpers/emitted.js";
 import { sweepRoots } from "../helpers/roots.js";
 import { parseError } from "../helpers/css-parse.js";
-import { declsOf, resolveClass } from "../helpers/resolve.js";
-import { rows } from "../helpers/rows.js";
-import { compileClasses, ruleShape, rulesOf } from "../helpers/rules.js";
+import { declsOf } from "../helpers/resolve.js";
+import { emits, rows } from "../helpers/rows.js";
+import { compileClasses, expectRefused, ruleShape, rulesOf } from "../helpers/rules.js";
 import { themeOf, withFixtures } from "../helpers/theme.js";
 
 /** A value no family reads: every spelling of it, and what compiling one reports. */
@@ -222,51 +220,8 @@ describe("arbitrary properties", () => {
 		// An empty value is no property, and is no structure break either.
 		["[color:]", []],
 	])("compiles %s, which a declaration cannot hold, to nothing", (cls, codes) => {
-		expect(compileClasses([cls])).toMatchObject({ rules: [], codes });
+		expectRefused(cls, codes);
 	});
-});
-
-describe("arbitrary variants", () => {
-	test.each([
-		["[&_p]:mt-4", "[&_p]", "mt"],
-		["[&>*]:flex", "[&>*]", "flex"],
-		["[@media(width>=123px)]:flex", "[@media(width>=123px)]", "flex"],
-	])("parses %s as the variant %s on %s", (cls, variant, utility) => {
-		expect(parseUtility(cls)).toMatchObject({ variants: [variant], utility });
-	});
-
-	const MT_4 = "margin-block-start: calc(4 * var(--spacing));";
-	test.each([
-		// `&` stands for the class's own selector; `_` is the descendant space.
-		["[&_p]:mt-4", [], ".\\[\\&_p\\]\\:mt-4 p", MT_4],
-		["[&>*]:flex", [], ".\\[\\&\\>\\*\\]\\:flex>*", "display: flex;"],
-		["[&:hover]:flex", [], ".\\[\\&\\:hover\\]\\:flex:hover", "display: flex;"],
-		[
-			"[@media(width>=123px)]:flex",
-			["@media(width>=123px)"],
-			".\\[\\@media\\(width\\>\\=123px\\)\\]\\:flex",
-			"display: flex;",
-		],
-		[
-			"[@supports(display:flex)]:grid",
-			["@supports(display:flex)"],
-			".\\[\\@supports\\(display\\:flex\\)\\]\\:grid",
-			"display: grid;",
-		],
-		// With no `&`, the selector matches the element itself, not a descendant.
-		["[p]:mt-4", [], ".\\[p\\]\\:mt-4:is(p)", MT_4],
-		// A selector that opens with a combinator is relative to the element.
-		["[>div]:flex", [], ".\\[\\>div\\]\\:flex >div", "display: flex;"],
-	])("compiles %s", (cls, wrappers, selector, declaration) => {
-		expect(ruleShape(cls)).toEqual({ wrappers, selector, declarations: [declaration] });
-	});
-
-	test.each(["[&{color:red}]:flex", "[@import_url(evil.css)]:flex"])(
-		"refuses %s, which would write a rule of its own, with RI-1004",
-		(cls) => {
-			expect(compileClasses([cls])).toMatchObject({ rules: [], codes: ["RI-1004"] });
-		},
-	);
 });
 
 describe("the (--x) shorthand", () => {
@@ -346,7 +301,7 @@ describe("a `color` hint", () => {
 		// The hint asks for a reading the root does not have. `p-[color:…]` used
 		// to write `padding: var(--x)` while `rounded-[color:…]` wrote nothing; the
 		// claim side is swept over every root in merge-parity-props.test.ts.
-		expect(compileClasses([cls]).rules).toEqual([]);
+		expectRefused(cls, ["RI-1002"]);
 	});
 
 	test.each([
@@ -376,7 +331,7 @@ describe("an arbitrary value that names nothing", () => {
 		// Not a hint, so not sliced away either: the class keeps it whole and
 		// resolves to nothing, rather than quietly becoming the colour.
 		expect(parseUtility("border-(a.b:--x)").parts?.hint).toBeNull();
-		expect(compileClasses(["border-(a.b:--x)"]).rules).toEqual([]);
+		expectRefused("border-(a.b:--x)", []);
 	});
 
 	test.each([
@@ -390,81 +345,40 @@ describe("an arbitrary value that names nothing", () => {
 	});
 });
 
-describe("arbitrary modifiers", () => {
-	const palette = withFixtures(["colors"]);
-
-	test.each([
-		["bg-error-500/[50%]", `background-color: ${colorMix("var(--color-error-500)", "50%")};`],
-		["bg-error-500/[0.5]", `background-color: ${colorMix("var(--color-error-500)", "50%")};`],
-		[
-			"text-info-500/(--my-opacity)",
-			`color: ${colorMix("var(--color-info-500)", "var(--my-opacity)")};`,
-		],
-	])("compiles %s", (cls, declaration) => {
-		expect(ruleShape(cls, palette).declarations).toContain(declaration);
-	});
-
-	it("font-[#f00]/[.5], a family with a bracket modifier, emits nothing where font-[#f00] emits", () => {
-		// Neither a family nor a weight takes a `/modifier`, so the modified
-		// class is no class.
-		expect(compileClasses(["font-[#f00]/[.5]"]).rules).toEqual([]);
-		expect(ruleShape("font-[#f00]").declarations).toEqual(["font-family: #f00;"]);
-	});
-});
-
-describe("the scanner takes every arbitrary spelling out of markup whole", () => {
-	test.each([
-		["[color:red] [mask-type:luminance]", ["[color:red]", "[mask-type:luminance]"]],
-		["[&_p]:mt-4 [@media(width>=123px)]:flex", ["[&_p]:mt-4", "[@media(width>=123px)]:flex"]],
-		["bg-(--my-color)", ["bg-(--my-color)"]],
-		[
-			"bg-error-500/[50%] text-info-500/(--opacity)",
-			["bg-error-500/[50%]", "text-info-500/(--opacity)"],
-		],
-	])("%s", (source, classes) => {
-		expect([...readFile({ content: source }).classes]).toEqual(expect.arrayContaining(classes));
-	});
-});
-
 /**
  * `;`, `{` and `}` end a declaration or a rule, so no value written into one
  * may carry them: every reader that writes a class's text into CSS refuses
- * them ({@link refusalOf}) — the whole class, never the character alone — and a
- * class an author wrote says why (RI-1002).
+ * them — the whole class, never the character alone — and a class an author
+ * wrote says why (RI-1002). How the text is read, each form NFKC folds into
+ * one included, is vocabulary/rule-text.test.ts's; here, what the parser and a
+ * custom utility's suffix make of it.
  */
 describe("what breaks a declaration", () => {
 	const glow = themeOf("@utility glow-* { box-shadow: 0 0 var(--value); }");
 
-	test.each([";", "{", "}"])("%j is refused by every reader", (character) => {
-		expect(refusalOf(`a${character}b`)).toBe("structure");
-		// The arbitrary property is no property at all.
+	test.each([";", "{", "}"])("%j leaves an arbitrary property no property at all", (character) => {
+		// That the compile refuses the class is "what no root reads" and
+		// "arbitrary properties".
 		expect(parseUtility(`[color:red${character}x]`).arbitraryProperty).toBeNull();
-		// A bracket value is refused whole, not stripped of it.
-		expect(bracketText(`[1px${character}2px]`)).toBeNull();
-		expect(compileClasses([`p-[1px${character}2px]`, `[color:red${character}x]`])).toMatchObject({
-			rules: [],
-			codes: ["RI-1002", "RI-1002"],
-		});
-		// A functional custom utility's bare suffix answers nothing.
-		expect(resolveClass(`glow-4px${character}`, glow)).toMatchObject({ result: null, codes: [] });
 	});
 
-	test.each(["；", "｛", "｝", "﹔", "﹛", "﹜"])(
-		"refuses %j, the form NFKC folds into one",
-		(character) => {
-			expect(refusalOfWritten(`a${character}b`)).toBe("structure");
-			expect(bracketText(`[1px${character}2px]`)).toBeNull();
-		},
-	);
+	describe("a functional custom utility's bare suffix answers nothing", () => {
+		emits(
+			[
+				["glow-4px;", null],
+				["glow-4px{", null],
+				["glow-4px}", null],
+				["glow-4px", { "box-shadow": "0 0 4px" }],
+			],
+			glow,
+		);
+	});
 
-	it("leaves the same values whole without one", () => {
-		expect(refusalOf("rgb(0 0 0)")).toBeNull();
+	it("leaves the same property whole without one", () => {
 		expect(parseUtility("[color:red]").arbitraryProperty).toEqual({
 			property: "color",
 			value: "red",
 		});
-		expect(bracketText("[1px_2px]")).toBe("1px 2px");
-		expect(resolveClass("glow-4px", glow).decls).toEqual({ "box-shadow": "0 0 4px" });
 	});
 });
 
@@ -474,7 +388,7 @@ describe("every bracket value is read the same way", () => {
 			["bg-[rgb(0_0_0]", "p-4", "text-error-500"],
 			withFixtures(["colors"]),
 		);
-		expect(result.rules.map((rule) => rule.selector)).toEqual([".p-4", ".text-error-500"]);
+		expect(result.selectors).toEqual([".p-4", ".text-error-500"]);
 		expect(parseError(rulesOf(result))).toBeNull();
 	});
 
@@ -510,11 +424,8 @@ describe("every bracket value is read the same way", () => {
 	it("refuses values that reach a generator without the parser's bracket check", () => {
 		// The `(--x,fallback)` shorthand and a value past the parser's length cap
 		// both arrive raw; neither may carry a `;` into the declaration.
-		expect(compileClasses(["p-(--x,red;color:blue)"])).toMatchObject({
-			rules: [],
-			codes: ["RI-1002"],
-		});
-		expect(compileClasses([`p-[1px;color:red;${"x".repeat(520)}]`]).rules).toEqual([]);
+		expectRefused("p-(--x,red;color:blue)", ["RI-1002"]);
+		expectRefused(`p-[1px;color:red;${"x".repeat(520)}]`, ["RI-1002"]);
 	});
 
 	test.each([

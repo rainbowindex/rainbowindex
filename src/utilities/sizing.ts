@@ -170,7 +170,7 @@ function resolveSize(ctx: UtilityContext): UtilityResult | null {
  * The sizing roots, each reading its own ladder. Every ladder's keywords are
  * whole names the parser keeps — `w-full` is not the `w` root with the value
  * `full` to it — claimed by the root, which writes the same property for every
- * value (`RowValues` in roots/types.ts).
+ * value.
  */
 export const SIZING: Family = {
 	rows: [

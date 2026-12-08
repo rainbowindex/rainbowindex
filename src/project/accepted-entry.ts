@@ -1,44 +1,33 @@
 /**
  * The lookup for a stylesheet to rewrite rather than one to compile — `init`
  * writing a preset, `migrate` finding a Tailwind entry: the entry lookup's
- * order (entry-lookup.ts), with the caller's own test of a text in place of
- * the compiler's judgement. Nothing but the text is read, so the order alone
+ * order ({@link stagedLookup}), with the caller's own test of a text in place
+ * of the compiler's judgement. Nothing but the text is read, so the order alone
  * decides: the file named, else `css`, else `fallback`, else the first
  * stylesheet accepted on the candidate paths, else on the walk. IO-free.
  */
 
-import { IS_DEV } from "../runtime.js";
-import { joinPath } from "../paths.js";
-import { CSS_ENTRY_CANDIDATES, entryWalkThrough } from "./css-entry.js";
-import { findingsOf, type LookupFinding } from "./entry-findings.js";
 import {
 	type EntryLookupOptions,
-	hostFiles,
-	namedEntry,
+	type LookupAnswer,
+	type LookupPolicy,
 	type StoppedLookup,
+	stagedLookup,
 } from "./entry-lookup.js";
-import { textReader, type UnreadableCandidate } from "./entry-sheets.js";
+import { type TextReader, textReader } from "./entry-sheets.js";
 
 export interface AcceptedLookupOptions extends Omit<EntryLookupOptions, "resolve"> {
 	/** Whether a stylesheet's text is one the caller is looking for. */
 	readonly accepts: (css: string) => boolean;
 }
 
-/** What the lookup for a stylesheet to rewrite answered. */
-export interface AcceptedAnswer {
-	readonly kind: "answered";
-	/** The stylesheet, under its one spelling, or `null` when none was accepted. */
-	readonly entry: string | null;
-	/** Candidates that are there and could not be read, with why: RI-1404's subjects. */
-	readonly unreadable: readonly UnreadableCandidate[];
-	/**
-	 * The other stylesheets accepted in the stage that decided, RI-1619's
-	 * subject: read in development only, where RI-1619 is said.
-	 */
-	readonly secondEntries: readonly string[];
-	/** What the lookup found besides the stylesheet, as the commands say it (`findingsOf`). */
-	readonly found: readonly LookupFinding[];
-}
+/**
+ * What the lookup for a stylesheet to rewrite answered: the stylesheet, under
+ * its one spelling, or `null` when none was accepted; RI-1619's subject is the
+ * other stylesheets accepted in the stage that decided. No walk overturns a
+ * stage here, so `passedOver` is always `null`.
+ */
+export type AcceptedAnswer = LookupAnswer<string>;
 
 /**
  * The stylesheet a caller looks for by its text, read whole now. A named one is
@@ -46,49 +35,37 @@ export interface AcceptedAnswer {
  * lookup.
  */
 export function lookUpAccepted(options: AcceptedLookupOptions): StoppedLookup | AcceptedAnswer {
-	const { root, files, accepts } = options;
-	const host = hostFiles(root, files);
-	const unreadable: UnreadableCandidate[] = [];
-	const texts = textReader(host, unreadable);
-	// The stylesheets among `paths` whose text is accepted, by identity, in order.
-	const stage = (paths: Iterable<string>): string[] => {
-		const found = new Set<string>();
-		for (const path of paths) {
-			const read = texts.read(path);
-			if (read !== null && accepts(read.text)) found.add(read.path);
-		}
-		return [...found];
-	};
-	// The first stage that accepts a stylesheet decides.
-	const decided = (): string[] => {
-		const first = stage(CSS_ENTRY_CANDIDATES.map((path) => joinPath(root, path)));
-		return first.length > 0 ? first : stage(entryWalkThrough(root, host.listFolder));
-	};
-
-	const named = namedEntry(options, host, files.isFile ?? ((path) => texts.read(path) !== null));
-	if (named?.kind === "stopped") return named;
-	if (named !== null) {
-		const others = IS_DEV ? decided().filter((path) => path !== named.path) : [];
-		return answer(named.path, unreadable, others);
-	}
-	const [entry = null, ...others] = decided();
-	return answer(entry, unreadable, IS_DEV ? others : []);
+	return stagedLookup(options, (files, unreadable) =>
+		acceptingPolicy(textReader(files, unreadable), options.accepts),
+	);
 }
 
-/** The answer, frozen, with what it found worded once. */
-function answer(
-	entry: string | null,
-	unreadable: readonly UnreadableCandidate[],
-	secondEntries: readonly string[],
-): AcceptedAnswer {
-	const subjects = {
-		unreadable: Object.freeze([...unreadable]),
-		secondEntries: Object.freeze([...secondEntries]),
+/**
+ * A stage is the stylesheets whose text `accepts` takes; the first stage that
+ * holds one decides, and its first is the answer.
+ */
+function acceptingPolicy(
+	texts: TextReader,
+	accepts: (css: string) => boolean,
+): LookupPolicy<string, string> {
+	return {
+		stage(paths) {
+			const found = new Map<string, string>();
+			for (const path of paths) {
+				const read = texts.read(path);
+				if (read !== null && accepts(read.text) && !found.has(read.path)) {
+					found.set(read.path, read.text);
+				}
+			}
+			return found;
+		},
+		settles: (stage) => stage.size > 0,
+		choose(_first, answering) {
+			const [entry = null, ...others] = answering.keys();
+			return { entry, others, passedOver: null };
+		},
+		entryAt: (path) => path,
+		beside: (path, _entry, answering) => [...answering.keys()].filter((other) => other !== path),
+		isFile: (path) => texts.read(path) !== null,
 	};
-	return Object.freeze({
-		kind: "answered",
-		entry,
-		...subjects,
-		found: Object.freeze(findingsOf({ entry, passedOver: null, ...subjects })),
-	});
 }

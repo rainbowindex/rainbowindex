@@ -12,7 +12,7 @@ import { createCompiler } from "../../src/engine/index.js";
 import { codesOf, withCode } from "../helpers/diagnostics.js";
 import { BRAND_COLOR } from "../helpers/fixture-css.js";
 import { compileClasses, rulesOf } from "../helpers/rules.js";
-import { defaultTheme, themeOf, withFixtures } from "../helpers/theme.js";
+import { shippedDefaults, themeOf, withFixtures } from "../helpers/theme.js";
 
 /** A text size and a shadow, so a class can record a token and a support row. */
 const TOKENS = "@text { lg: 1.25rem, 1.4; }\n@shadow { md: 0 4px 8px oklch(0 0 0 / 0.15); }";
@@ -57,7 +57,7 @@ describe("the entry a class makes", () => {
 		// The utility resolved — `p-[3px]` is a padding — so the class is not an
 		// arbitrary value that failed, and RI-1002 saying it could not resolve
 		// one sends the reader after the wrong half of the class.
-		const theme = defaultTheme();
+		const theme = shippedDefaults();
 		for (const cls of ["hovr:p-[3px]", "hovr:bg-[red]"]) {
 			expect(compileClassMemo(cls, theme), cls).toMatchObject({
 				kind: "unknown-variant",
@@ -121,7 +121,7 @@ describe("an arbitrary value nothing takes (RI-1002)", () => {
 		// value to the family's own slot, which wrote `border-color: FOO:bar`.
 		for (const cls of spellings) {
 			const result = compileClasses([cls]);
-			expect(rulesOf(result), cls).toBe("");
+			expect(result.css, cls).toBe("");
 			expect(result.codes, cls).toEqual(["RI-1002"]);
 		}
 	});
@@ -251,7 +251,7 @@ describe("the per-class memo", () => {
 	});
 
 	it("compiles correctly while it clears at its cap, in that compile and in later ones", () => {
-		// The cap is crossed by flooding; the clear itself is core/memo.test.ts's
+		// The cap is crossed by flooding; the clear itself is root/memo.test.ts's
 		// `BoundedMap`. A broken clear skips the branch rather than hanging, so the
 		// results below are still checked.
 		const MORE_THAN_THE_CAP = CLASS_COMPILE_MEMO_CAP + 1;

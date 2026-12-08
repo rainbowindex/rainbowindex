@@ -5,8 +5,8 @@
  * serves (project/tsconfig.ts): every read goes through the `read` it is handed.
  */
 
-import { isJSONObject, parseJSONC } from "../jsonc.js";
-import { isAbsolutePath, joinPath, parentPath, starPattern } from "../paths.js";
+import { isJSONObject, parseJSONCObject } from "../jsonc.js";
+import { isAbsolutePath, joinPath, nodeModulesFolders, slashes, starPattern } from "../paths.js";
 
 /** How a host reads a file: its text, or `undefined` when there is none. */
 export type ConfigRead = (path: string) => string | undefined;
@@ -22,7 +22,7 @@ export function extendedConfigs(value: unknown, dir: string, read: ConfigRead): 
 	const specifiers = typeof value === "string" ? [value] : Array.isArray(value) ? value : [];
 	return specifiers.flatMap((specifier) => {
 		if (typeof specifier !== "string") return [];
-		const resolved = extendedConfig(specifier.replaceAll("\\", "/"), dir, read);
+		const resolved = extendedConfig(slashes(specifier), dir, read);
 		return resolved === undefined ? [] : [resolved];
 	});
 }
@@ -40,13 +40,11 @@ function extendedConfig(specifier: string, dir: string, read: ConfigRead): strin
 	const named = /^(@[^/]+\/[^/]+|[^/@][^/]*)(?:\/(.+))?$/.exec(specifier);
 	if (named === null) return undefined;
 	const [, name, subpath] = named;
-	for (let at = dir; ; at = parentPath(at)) {
-		if (!at.endsWith("/node_modules")) {
-			const found = packageConfig(joinPath(at, `node_modules/${name}`), subpath, read);
-			if (found !== undefined) return found;
-		}
-		if (parentPath(at) === at) return undefined;
+	for (const folder of nodeModulesFolders(dir)) {
+		const found = packageConfig(joinPath(folder, name), subpath, read);
+		if (found !== undefined) return found;
 	}
+	return undefined;
 }
 
 /**
@@ -83,9 +81,7 @@ function manifestAt(
 ): Readonly<Record<string, unknown>> | undefined {
 	// Parsed from the injected reader's text, not through `readJSONFile`: this
 	// module runs in the browser too, where the host hands over the files.
-	const text = read(joinPath(folder, "package.json"));
-	const json = text === undefined ? undefined : parseJSONC(text);
-	return isJSONObject(json) ? json : undefined;
+	return parseJSONCObject(read(joinPath(folder, "package.json")));
 }
 
 function folderConfig(

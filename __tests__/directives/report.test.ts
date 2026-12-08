@@ -11,25 +11,30 @@
  * `.animate-🌀` while `class="animate-🌀"` scanned as the truncated `animate-`.
  * The case rule drifted the same way: `@utility Café` warned while
  * `@color { Café: … }` emitted `.bg-Café-500` in silence. Every assertion here
- * is made of every directive that names a class, keyed by the registry, so a
- * directive left behind is a trap the table catches.
+ * is made of every place a directive names a class, read off the registry, so
+ * one left behind is a trap the table catches.
  */
 
 import { describe, expect, it } from "vitest";
 import { escapeSelector } from "../../src/css/escape.js";
-import { DIRECTIVE_TYPE_NAMES, type DirectiveType } from "../../src/directives/names.js";
-import type { DirectiveSpec } from "../../src/directives/foundation.js";
 import { DIRECTIVES } from "../../src/directives/registry.js";
 import { readFile } from "../helpers/candidates.js";
+import { expectRules } from "../helpers/compiled-css.js";
 import { withCode } from "../helpers/diagnostics.js";
-import { SCALE_VALUES, scaleEntry } from "../helpers/directive-samples.js";
+import { SCALE_VALUES } from "../helpers/directive-samples.js";
 import { compileStylesheet } from "../helpers/stylesheet.js";
-import { readTheme } from "../helpers/theme.js";
 import { entry } from "../helpers/test-project.js";
+import { readTheme } from "../helpers/theme.js";
+import { type NamedDirective, OPENERS, SAMPLE_ENTRY, sampleSheet } from "./kit.js";
 
-/** How a directive names a class: a stylesheet that declares `name`, and the class it makes. */
+/**
+ * How a directive names a class, where it is not what its sample entry and
+ * its registry row say: a stylesheet that declares `name`, the class it makes,
+ * and what a name no scanner reads draws.
+ */
 interface Naming {
-	readonly css: (name: string) => string;
+	/** A stylesheet that declares `name`: the directive's sample entry, by default. */
+	readonly css?: (name: string) => string;
 	/**
 	 * The class `name` makes, for a directive whose registry row names no class
 	 * prefix: a variant, a font slot, a utility's own name.
@@ -37,55 +42,76 @@ interface Naming {
 	readonly reaches?: (name: string) => string;
 	/** A value for the `DEFAULT` key, for a scale that gives one to its bare class. */
 	readonly bare?: string;
+	/** What a name no scanner reads draws, where it is not RI-1035 alone. */
+	readonly refused?: readonly string[];
 }
 
 /**
- * Every directive, by the registry's names: how it names a class, or null for
- * one whose names reach none. `@custom` names a variant too, and is null here:
- * its names are ASCII by RI-1017, which pins them so.
+ * Every place the registry names a class, by how a stylesheet opens it: each
+ * body whose keys name one — a row's own, or a prelude keyword's — and the
+ * name any other prelude gives the body it opens (the row's `otherwise`),
+ * which is the name of what that body defines.
  */
-const NAMING: { readonly [D in DirectiveType]: Naming | null } = {
-	color: { css: (n) => `@color { ${scaleEntry("color", n)} }` },
-	text: { css: (n) => `@text { ${scaleEntry("text", n)} }` },
-	rounded: { css: (n) => `@rounded { ${scaleEntry("rounded", n)} }`, bare: SCALE_VALUES.rounded },
-	shadow: { css: (n) => `@shadow { ${scaleEntry("shadow", n)} }`, bare: SCALE_VALUES.shadow },
-	weight: { css: (n) => `@weight { ${scaleEntry("weight", n)} }` },
-	ease: { css: (n) => `@ease { ${scaleEntry("ease", n)} }` },
-	blur: { css: (n) => `@blur { ${scaleEntry("blur", n)} }`, bare: SCALE_VALUES.blur },
-	z: { css: (n) => `@z { ${scaleEntry("z", n)} }` },
-	leading: { css: (n) => `@leading { ${scaleEntry("leading", n)} }` },
-	tracking: { css: (n) => `@tracking { ${scaleEntry("tracking", n)} }` },
-	opacity: { css: (n) => `@opacity { ${scaleEntry("opacity", n)} }` },
-	duration: { css: (n) => `@duration { ${scaleEntry("duration", n)} }` },
-	animate: {
-		css: (n) =>
-			`@animate {\n\t${n} { animation: ${n} 1s ease; @keyframes ${n} { to { opacity: 0 } } }\n}`,
-	},
+const NAMERS_OPENED = OPENERS.filter(({ named, spec }) => named || spec.keys !== "options");
+
+/**
+ * How each opener that names a class names it, where it differs from the
+ * sample. `@custom` names a variant too, and is not among them: its name is a
+ * prelude of its own (`read`), and ASCII by RI-1017, which pins it so.
+ */
+const NAMING: Readonly<Record<string, Naming>> = {
+	color: {},
+	text: {},
+	rounded: { bare: SCALE_VALUES.rounded },
+	shadow: { bare: SCALE_VALUES.shadow },
+	weight: {},
+	ease: {},
+	blur: { bare: SCALE_VALUES.blur },
+	z: {},
+	leading: {},
+	tracking: {},
+	opacity: {},
+	duration: {},
+	animate: {},
 	// A breakpoint names a variant rather than a class family, so the class
 	// parser's variant grammar has to read the names the key predicate admits —
-	// `a_b` was a key it took and a variant it could not parse.
-	breakpoint: {
-		css: (n) => `@breakpoint { ${scaleEntry("breakpoint", n)} }`,
-		reaches: (n) => `${n}:p-1`,
+	// `a_b` was a key it took and a variant it could not parse. A refused one
+	// leaves its class a variant nothing defines.
+	breakpoint: { reaches: (n) => `${n}:p-1`, refused: ["RI-1035", "RI-1004"] },
+	font: { reaches: (n) => `font-${n}` },
+	// The group form, a block per utility.
+	utility: { reaches: (n) => n },
+	"utility <name>": { css: (n) => `@utility ${n} { color: red; }`, reaches: (n) => n },
+	// A range name is refused under the code the docs give one, and leaves its
+	// class a range nothing defines.
+	"fluid <name>": {
+		css: (n) => `@fluid ${n} { max: 80rem; }`,
+		reaches: (n) => `fluid-${n}`,
+		refused: ["RI-1027", "RI-1503"],
 	},
-	font: { css: (n) => `@font { ${n}: system; }`, reaches: (n) => `font-${n}` },
-	utility: { css: (n) => `@utility ${n} { color: red; }`, reaches: (n) => n },
-	spacing: null,
-	fluid: null,
-	preflight: null,
-	custom: null,
-	source: null,
-	cascade: null,
-	register: null,
 };
 
-const NAMERS = DIRECTIVE_TYPE_NAMES.flatMap((directive) => {
-	const naming = NAMING[directive];
-	if (naming === null) return [];
-	const row: DirectiveSpec = DIRECTIVES[directive];
-	const prefix = row.classes?.prefix;
+/** Whether `directive` has a sample entry, so a row of it may leave its stylesheet out. */
+const isSampled = (directive: string): directive is NamedDirective =>
+	Object.hasOwn(SAMPLE_ENTRY, directive);
+
+const NAMERS = NAMERS_OPENED.flatMap(({ opener, type, named, spec }) => {
+	const naming: Naming | undefined = NAMING[opener];
+	// An opener with no naming is the check below's to report.
+	if (naming === undefined) return [];
+	const css =
+		naming.css ??
+		(isSampled(opener)
+			? (name: string) => sampleSheet(opener, name)
+			: () => {
+					throw new Error(`@${opener} names a class and has no stylesheet: give it a css`);
+				});
+	const prefix = DIRECTIVES[type].classes?.prefix;
 	const reaches = naming.reaches ?? ((name: string) => `${prefix}-${name}`);
-	return [{ directive, ...naming, reaches }];
+	const inVariant = !named && spec.keys === "variants";
+	return [
+		{ opener, type, inVariant, ...naming, css, reaches, refused: naming.refused ?? ["RI-1035"] },
+	];
 });
 
 /** Whether markup naming `className` yields it, undivided. */
@@ -94,18 +120,15 @@ const scans = (className: string): boolean =>
 		className,
 	);
 
-/** The rule `className` compiles to, in the CSS of a build that asks for it. */
-const ruleFor = (className: string) => `.${escapeSelector(className)} {`;
-
 describe("the directives that name a class", () => {
-	it("are every directive whose body's keys reach one", () => {
-		expect(NAMERS.map(({ directive }) => directive).sort()).toEqual(
-			DIRECTIVE_TYPE_NAMES.filter((directive) => DIRECTIVES[directive].keys !== "options").sort(),
-		);
+	it("are every body whose keys reach one, and every name a prelude gives", () => {
+		expect(Object.keys(NAMING).sort()).toEqual(NAMERS_OPENED.map(({ opener }) => opener).sort());
 	});
 });
 
-describe.each(NAMERS)("a name @$directive gives a class", ({ directive, css, reaches, bare }) => {
+describe.each(NAMERS)("a name @$opener gives a class", (namer) => {
+	const { type, inVariant, css, reaches, bare, refused } = namer;
+
 	it.each(["café", "ふわっ", "a_b"])(
 		"may be %s: scanned whole, and compiled with nothing said",
 		async (name) => {
@@ -113,7 +136,7 @@ describe.each(NAMERS)("a name @$directive gives a class", ({ directive, css, rea
 			expect(scans(className)).toBe(true);
 			const compiled = await compileStylesheet(entry(`${css(name)}\n`), [className]);
 			expect(compiled.codes).toEqual([]);
-			expect(compiled.css).toContain(ruleFor(className));
+			expectRules(compiled.css, [className]);
 		},
 	);
 
@@ -123,10 +146,7 @@ describe.each(NAMERS)("a name @$directive gives a class", ({ directive, css, rea
 			const className = reaches(name);
 			expect(scans(className)).toBe(false);
 			const compiled = await compileStylesheet(entry(`${css(name)}\n`), [className]);
-			// A refused breakpoint leaves its class a variant nothing defines.
-			expect(compiled.codes).toEqual(
-				directive === "breakpoint" ? ["RI-1035", "RI-1004"] : ["RI-1035"],
-			);
+			expect(compiled.codes).toEqual(refused);
 			expect(compiled.css).not.toContain(escapeSelector(className));
 		},
 	);
@@ -143,12 +163,11 @@ describe.each(NAMERS)("a name @$directive gives a class", ({ directive, css, rea
 		async (name) => {
 			const className = reaches(name);
 			const compiled = await compileStylesheet(entry(`${css(name)}\n`), [className]);
-			const inVariant = DIRECTIVES[directive].keys === "variants";
 			expect(scans(className)).toBe(inVariant);
 			expect(withCode(compiled, "RI-1038")).toEqual(
 				inVariant ? [] : [expect.stringContaining(`"${name}"`)],
 			);
-			expect(compiled.css).toContain(ruleFor(className));
+			expectRules(compiled.css, [className]);
 		},
 	);
 
@@ -160,11 +179,9 @@ describe.each(NAMERS)("a name @$directive gives a class", ({ directive, css, rea
 	 */
 	if (bare !== undefined) {
 		it("may be DEFAULT, which names its bare class", async () => {
-			const compiled = await compileStylesheet(entry(`@${directive} { DEFAULT: ${bare}; }\n`), [
-				directive,
-			]);
+			const compiled = await compileStylesheet(entry(`@${type} { DEFAULT: ${bare}; }\n`), [type]);
 			expect(compiled.codes).toEqual([]);
-			expect(compiled.css).toContain(`.${directive} {`);
+			expectRules(compiled.css, [type]);
 		});
 	}
 });
@@ -187,6 +204,10 @@ describe("the name rule", () => {
 		// The one clause a `@utility` name adds is its own grammar, not the rule.
 		expect(utility.warnings).toEqual([
 			`[RI-1035] Invalid @utility name "my util". ${RULE} A functional utility may also end in "-*". The utility was skipped.`,
+		]);
+		// A range name keeps the code the docs give it, and says the same rule.
+		expect(withCode(readTheme("@fluid bad name { max: 80rem; }"), "RI-1027")).toEqual([
+			`[RI-1027] Invalid @fluid range name "bad name". ${RULE} "text" and "spacing" configure the built-in ranges. The range was skipped.`,
 		]);
 	});
 

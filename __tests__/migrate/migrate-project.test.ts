@@ -2,23 +2,25 @@
  * The Tailwind migrator's IO half, `migrateProject`, run from source against
  * throwaway projects.
  *
- * `__tests__/artifacts/cli.test.ts` runs the built command end to end. These
- * pin what the command decides — what it refuses to overwrite, what it counts,
- * where it tells the translation the entry sits — without a build.
+ * `__tests__/artifacts/cli-migrate.test.ts` runs the built command end to
+ * end. These pin what the command decides — what it refuses to overwrite, what
+ * it counts, where it tells the translation the entry sits — without a build.
  */
 
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { cliContext } from "../../src/cli/context.js";
-import { analyzeProjectCSS } from "../../src/compile/analyze.js";
+import type { RiCode } from "../../src/diagnostics.js";
 import { resolveSourceFilesAsync } from "../../src/scanner/sources.js";
 import { parsed } from "../helpers/cli.js";
 import { captureTerminal } from "../helpers/console.js";
 import { messagesOf, throwsDiagnostic } from "../helpers/diagnostics.js";
 import { installedEngine } from "../helpers/package-layout.js";
-import type { RiCode } from "../../src/diagnostics.js";
-import { type ProjectFiles, read, testProject, entry } from "../helpers/test-project.js";
+import { posixRelative } from "../helpers/paths.js";
+import { type ProjectFiles, entry, read, testProject } from "../helpers/test-project.js";
+import { occurrences } from "../helpers/text.js";
+import { themeOf } from "../helpers/theme.js";
 
 /** The running test's project on disk: package.json lists Tailwind, plus the given files. */
 function project(files: ProjectFiles): string {
@@ -40,7 +42,7 @@ const exists = (root: string, rel: string): boolean => existsSync(join(root, rel
  */
 async function runMigrate(root: string, ...argv: string[]): Promise<{ summary: string }> {
 	out.clear();
-	await parsed(["migrate", "tailwind", ...argv]).runWith(cliContext(root, { stdio: out }));
+	await parsed(["migrate", "tailwind", ...argv]).run(cliContext(root, { stdio: out }));
 	return { summary: out.logs.join("\n") };
 }
 
@@ -186,13 +188,10 @@ describe("@source", () => {
 		const result = await runMigrate(root);
 		expect(result.summary).toContain("0 things need a person.");
 
-		const migrated = read(root, "src/app.rainbowindex.css");
-		const { theme, sink } = analyzeProjectCSS(migrated);
-		const warnings = messagesOf(sink);
-		expect(warnings).toEqual([]);
-		const scan = await resolveSourceFilesAsync([...theme.sources], root);
+		const { sources } = themeOf(read(root, "src/app.rainbowindex.css"));
+		const scan = await resolveSourceFilesAsync([...sources], root);
 		expect(messagesOf(scan)).toEqual([]);
-		expect(scan.files.map((file) => file.slice(root.length + 1)).sort()).toEqual([
+		expect(scan.files.map((file) => posixRelative(root, file)).sort()).toEqual([
 			"lib/a.tsx",
 			"src/components/c.tsx",
 			"src/main.tsx",
@@ -225,7 +224,7 @@ describe("@keyframes across files", () => {
 		// `marquee` stays where the rule that runs it can reach it; `fade`, which
 		// nothing over there animates with, goes into its `@animate` entry.
 		expect(migrated).toContain("@keyframes marquee {");
-		expect(migrated.match(/^@keyframes fade \{/gm)).toBeNull();
+		expect(occurrences(migrated, /^@keyframes fade \{/m)).toBe(0);
 		expect(result.summary).toContain("0 things need a person.");
 	});
 
@@ -236,7 +235,7 @@ describe("@keyframes across files", () => {
 		});
 		const result = await runMigrate(root, "--css", "src/app.css");
 		const migrated = read(root, "src/app.rainbowindex.css");
-		expect(migrated.match(/^@keyframes /gm)).toBeNull();
+		expect(occurrences(migrated, /^@keyframes /m)).toBe(0);
 		expect(result.summary).toContain("0 things need a person.");
 		expect(read(root, "migration-report.md")).not.toContain("@keyframes marquee");
 	});

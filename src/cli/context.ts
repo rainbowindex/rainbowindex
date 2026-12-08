@@ -4,10 +4,10 @@
  * each read once: the text of a file a plan reads and writes, the project's
  * facts (its manifest, manager and the paths probed at its root).
  *
- * Built by the run (`Invocation.run`, cli/args.ts), again for the app `create`
- * scaffolds ({@link CliContext.at}), and by a test with fakes, and handed to every
- * command and planner as a required argument, so a test that fakes one part does
- * not read the real thing for another.
+ * Built once for a run, again for the app `create` scaffolds
+ * ({@link CliContext.at}), or by a test with fakes, and handed to every command
+ * and planner as a required argument, so a test that fakes one part does not
+ * read the real thing for another.
  *
  * What it does not hold is read where it is used, on purpose: the sources `scan`
  * and `migrate` read, each once, and too many to keep (cli/scan.ts); the

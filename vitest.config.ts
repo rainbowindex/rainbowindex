@@ -21,9 +21,11 @@ export default defineConfig({
 			{ extends: true, test: { name: "artifacts", include: ["__tests__/artifacts/**/*.test.ts"] } },
 		],
 		testTimeout: 30_000,
-		// Every spy, stubbed environment variable and stubbed global is undone
-		// before the next test, so no test passes on what another left behind.
+		// Every spy, stubbed environment variable and stubbed global is undone,
+		// and every mock's record of calls emptied, before the next test, so no
+		// test passes on what another left behind.
 		restoreMocks: true,
+		clearMocks: true,
 		unstubEnvs: true,
 		unstubGlobals: true,
 		coverage: {

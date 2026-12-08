@@ -7,6 +7,7 @@
 
 import { describe, expect, it } from "vitest";
 import { patchViteConfig } from "../../src/cli/vite-config.js";
+import { occurrences } from "../helpers/text.js";
 
 const IMPORT = 'import rainbowindex from "rainbowindex/vite";';
 
@@ -228,7 +229,7 @@ describe("patchViteConfig", () => {
 			for (const key of ['"plugins"', "'plugins'"]) {
 				const out = patchViteConfig(`export default defineConfig({ ${key}: [react()] });\n`);
 				expect(out).toContain(`${key}: [rainbowindex(), react()]`);
-				expect(String(out).match(/plugins/g)).toHaveLength(1);
+				expect(occurrences(String(out), "plugins")).toBe(1);
 			}
 		});
 

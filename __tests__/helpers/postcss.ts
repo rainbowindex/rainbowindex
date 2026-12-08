@@ -1,16 +1,18 @@
 /**
- * One run of the PostCSS plugin, as a bundler makes it, read back once.
+ * Runs of the PostCSS plugin, as a bundler makes them, read back once.
  *
  * Every suite that drives the plugin wants the same three things out of a run —
  * the CSS, the warnings and the files the run declared it depends on — so the
  * `Result` is unwrapped here once, and how a run names its file and options is
- * one decision rather than one per suite.
+ * one decision rather than one per suite. A session ({@link postcssSession})
+ * keeps one processor across runs — a watched rebuild, or the plugins another
+ * integration injects — and reads each run the same way.
  */
 
 import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import postcss, { type Result, type Root } from "postcss";
-import { warningCode } from "../../src/diagnostics.js";
+import postcss, { type AcceptedPlugin, type Result, type Root } from "postcss";
+import { warningCode } from "../../src/editor/compat.js";
 import rainbowindex, { type RainbowIndexOptions } from "../../src/integrations/postcss/index.js";
 import { type Heard, heard } from "./diagnostics.js";
 
@@ -46,14 +48,8 @@ export interface PostcssOutput extends Heard {
 	readonly result: Result<Root>;
 }
 
-/**
- * Run `css` through the plugin once. A plugin error — an invalid option, a
- * stylesheet the compiler refuses — rejects, as it fails a build.
- */
-export async function runPostcss(css: string, options: PostcssRun): Promise<PostcssOutput> {
-	const { from, ...pluginOptions } = options;
-	const file = from === undefined || isAbsolute(from) ? from : join(options.cwd, from);
-	const result = await postcss([rainbowindex(pluginOptions)]).process(css, { from: file });
+/** What a run's `Result` says, read once. */
+function outputOf(result: Result<Root>): PostcssOutput {
 	const warnings = result.warnings();
 	return {
 		css: result.css,
@@ -69,6 +65,56 @@ export async function runPostcss(css: string, options: PostcssRun): Promise<Post
 			.map((message) => String(message.file)),
 		result,
 	};
+}
+
+/** Where a session's runs are: the folder a relative file is under, and the file a run names when it names none. */
+export interface SessionPlace {
+	readonly cwd?: string;
+	readonly from?: string;
+}
+
+/** One run of a session: `css` as the file `from` (absolute, or relative to the session's `cwd`), or as the session's own file. */
+export type PostcssSession = (css: string, from?: string) => Promise<PostcssOutput>;
+
+/**
+ * One processor, run as often as a test asks: the plugin made once with
+ * `plugins`' options — rooted at their `cwd`, their `from` the file a run
+ * names by default — or the PostCSS plugins given, such as the ones the Vite
+ * plugin injects. `at` places the runs. An option the plugin refuses throws
+ * here; a stylesheet the compiler refuses rejects its run, as it fails a build.
+ *
+ *     const rebuild = postcssSession({ cwd: app }, { from: "entry.css" });
+ *     const injected = postcssSession(vite.postcss, { cwd: root });
+ */
+export function postcssSession(
+	plugins: PostcssRun | readonly AcceptedPlugin[],
+	at: SessionPlace = {},
+): PostcssSession {
+	let processor: ReturnType<typeof postcss>;
+	let place: SessionPlace;
+	if (Array.isArray(plugins)) {
+		processor = postcss([...(plugins as readonly AcceptedPlugin[])]);
+		place = at;
+	} else {
+		const { from, ...pluginOptions } = plugins as PostcssRun;
+		processor = postcss([rainbowindex(pluginOptions)]);
+		place = { cwd: at.cwd ?? pluginOptions.cwd, from: at.from ?? from };
+	}
+	return async (css, from = place.from) => {
+		const file =
+			from === undefined || isAbsolute(from) || place.cwd === undefined
+				? from
+				: join(place.cwd, from);
+		return outputOf(await processor.process(css, { from: file }));
+	};
+}
+
+/**
+ * Run `css` through the plugin once. A plugin error — an invalid option, a
+ * stylesheet the compiler refuses — rejects, as it fails a build.
+ */
+export async function runPostcss(css: string, options: PostcssRun): Promise<PostcssOutput> {
+	return postcssSession(options)(css);
 }
 
 /**

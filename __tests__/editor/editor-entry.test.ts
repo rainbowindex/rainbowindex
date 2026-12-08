@@ -1,4 +1,18 @@
+/**
+ * The published editor entry (src/entries/editor.ts), as a host loads it. Each
+ * capability it lists keeps its promise, and a promise is what the entry adds:
+ * the names it publishes are the modules' own, a session carries the member a
+ * host calls, and a contract shape a host reads (a diagnostic's span, a frozen
+ * lookup answer) holds. What each module does is its area suite's.
+ */
+
 import { describe, expect, onTestFinished, test } from "vitest";
+import * as applyStatements from "../../src/editor/apply-statements.js";
+import * as classText from "../../src/editor/class-text.js";
+import * as cssText from "../../src/editor/css-text.js";
+import * as declarations from "../../src/editor/declarations.js";
+import * as editorScales from "../../src/editor/scales.js";
+import * as editorSession from "../../src/editor/session.js";
 import * as entry from "../../src/entries/editor.js";
 import {
 	CLASS_HELPER_NAMES,
@@ -15,25 +29,44 @@ import {
 	version,
 } from "../../src/entries/editor.js";
 import { CSS_ENTRY_CANDIDATES as PROJECT_CANDIDATES } from "../../src/project/css-entry.js";
-import { collect } from "../../src/report.js";
 import { extractClassesFromSource } from "../../src/scanner/class-extraction.js";
 import {
 	answered,
 	type EntryLookupFiles,
 	lookUpEntry as PROJECT_LOOKUP,
 } from "../../src/project/entry-lookup.js";
-import { codesOf, ownCodes } from "../helpers/diagnostics.js";
+import * as themeScales from "../../src/theme/scales.js";
+import * as grammar from "../../src/vocabulary/grammar.js";
+import * as groups from "../../src/vocabulary/groups.js";
+import { codesOf, hearing, ownCodes } from "../helpers/diagnostics.js";
 import { BRAND_COLOR as BRAND } from "../helpers/fixture-css.js";
+import { memoryTree } from "../helpers/memory-tree.js";
 import { freshImport } from "../helpers/modules.js";
 import { publishedNames } from "../helpers/repo.js";
+import { spanned } from "../helpers/spans.js";
 import { ACTIVATE } from "../helpers/test-project.js";
 
 /** The editor entry as a host loads it. */
 type EditorEntry = typeof entry;
 
+/** The entry publishes `module`'s own `names`: each is the module's, not a copy. */
+function expectPublishes<M>(
+	e: EditorEntry,
+	module: M,
+	names: readonly (keyof M & keyof EditorEntry)[],
+): void {
+	for (const name of names) expect(e[name], String(name)).toBe(module[name]);
+}
+
+/** The entry's session is the editor's, and carries `member` for a host to call. */
+function expectSessionHas(e: EditorEntry, member: keyof editorSession.EditorSession): void {
+	expect(e.createEditorSession).toBe(editorSession.createEditorSession);
+	expect(e.createEditorSession()[member]).toBeTypeOf("function");
+}
+
 /**
  * The lookup over `tree` (absolute path → text), read as a host reads its open
- * documents, with no resolver: `readText` from the tree unless `files` says
+ * documents, with no resolver: the tree's `hostFiles` unless `files` says
  * otherwise.
  */
 const lookUp = (
@@ -43,7 +76,7 @@ const lookUp = (
 ) =>
 	e.lookUpEntry({
 		root: "/p",
-		files: { readText: (path) => tree[path], list: () => Object.keys(tree), ...files },
+		files: { ...memoryTree(tree, { root: "/p" }).hostFiles, ...files },
 		resolve: () => null,
 	});
 
@@ -64,7 +97,7 @@ const PROMISES: { readonly [C in EditorCapability]: (e: EditorEntry) => void } =
 		const flex = e
 			.extractClassCandidates({ path: "a.html", content })
 			.find((c) => c.value === "flex");
-		expect(content.slice(flex?.start, flex?.end)).toBe("flex");
+		expect(spanned(content, flex)).toBe("flex");
 	},
 	"candidate-call-ids": (e) => {
 		const [a, b] = e.extractClassCandidates({ path: "a.ts", content: 'ri("p-1 m-1");' });
@@ -133,9 +166,7 @@ const PROMISES: { readonly [C in EditorCapability]: (e: EditorEntry) => void } =
 	"stylesheet-rendering": (e) => {
 		expect(e.createEditorSession().render(["flex"]).css).toContain(".flex");
 	},
-	"class-sorting": (e) => {
-		expect(e.createEditorSession().sortClasses(["pt-8", "p-4"])).toEqual(["p-4", "pt-8"]);
-	},
+	"class-sorting": (e) => expectSessionHas(e, "sortClasses"),
 	"class-comparison": (e) => {
 		expect(e.createEditorSession().compareClasses("pt-8", "p-4")).toBeGreaterThan(0);
 		expect("sortKey" in (e.createEditorSession().inspector.explain("p-4") ?? {})).toBe(false);
@@ -150,11 +181,11 @@ const PROMISES: { readonly [C in EditorCapability]: (e: EditorEntry) => void } =
 	"diagnostic-urls": (e) => {
 		expect(e.diagnosticUrl("RI-1106")).toBe("https://rainbowindex.dev/d/RI-1106");
 	},
-	"session-invalidation": (e) => expect(e.createEditorSession().invalidate).toBeTypeOf("function"),
+	"session-invalidation": (e) => expectSessionHas(e, "invalidate"),
 	"path-aliases": (e) => {
 		const config = '{ "aliases": { "@": "./src" } }';
 		const aliases = e.createPathAliases({
-			readFile: (path) => (path === "/p/rainbowindex.json" ? config : undefined),
+			readFile: memoryTree({ "/p/rainbowindex.json": config }).readFile,
 		});
 		expect(aliases.lookup("@/tokens.css", "/p/src", { root: "/p" }).files).toEqual([
 			"/p/src/tokens.css",
@@ -202,40 +233,18 @@ const PROMISES: { readonly [C in EditorCapability]: (e: EditorEntry) => void } =
 		expect(a.list).toEqual(b.list);
 		expect(c.list).not.toEqual(a.list);
 	},
-	"candidate-groups": (e) => {
-		const css = ".a { @apply hover:(p-1); }";
-		const [{ classes }] = e.extractApplyStatements(css);
-		expect(classes[0].groups?.map(({ open, close }) => css.slice(open, close + 1))).toEqual([
-			"(p-1)",
-		]);
-	},
+	"candidate-groups": (e) => expectPublishes(e, applyStatements, ["extractApplyStatements"]),
 	"written-parts": (e) => {
 		expect(e.parseUtility("sm:hover:p-4!")).toMatchObject({
 			variantPrefix: "sm:hover:",
 			base: "p-4",
 		});
 	},
-	"class-problems": (e) => {
-		const session = e.createEditorSession({ css: ".card { border: 0; }" });
-		const problems = session.classProblems('<div class="card felx"></div>', "a.html");
-		expect(problems.map((p) => [p.offender, p.fix?.text])).toEqual([["felx", "flex"]]);
-	},
-	"class-conflicts": (e) => {
-		const [conflict] = e
-			.createEditorSession()
-			.classConflicts('<i class="px-2 px-4"></i>', "a.html");
-		expect(conflict.overriddenBy.map((c) => c.value)).toEqual(["px-4"]);
-	},
-	"apply-statements": (e) => {
-		const [statement] = e.extractApplyStatements(".a { @apply hover:(p-1) m-1; }");
-		expect(statement.classes.map((c) => c.value)).toEqual(["hover:p-1", "m-1"]);
-	},
-	"css-text-readers": (e) => {
-		const css = '.a { content: "}"; }';
-		expect(e.closingBrace(css, 3)).toBe(css.length - 1);
-		expect(e.blankTrivia(css)).toBe(".a { content:    ; }");
-		expect(e.cssTrivia(css)).toEqual([{ kind: "string", start: 14, end: 17, closed: true }]);
-	},
+	"class-problems": (e) => expectSessionHas(e, "classProblems"),
+	"class-conflicts": (e) => expectSessionHas(e, "classConflicts"),
+	"apply-statements": (e) => expectPublishes(e, applyStatements, ["extractApplyStatements"]),
+	"css-text-readers": (e) =>
+		expectPublishes(e, cssText, ["closingBrace", "blankTrivia", "cssTrivia"]),
 	"passed-over-diagnostic": (e) => {
 		const said = e.passedOverDiagnostic({
 			candidate: "/p/src/index.css",
@@ -245,20 +254,15 @@ const PROMISES: { readonly [C in EditorCapability]: (e: EditorEntry) => void } =
 		expect(said.code).toBe("RI-1620");
 		expect(said.message).toContain('"/p/src/index.css" was passed over');
 	},
-	"important-groups": (e) => {
-		const css = ".a { @apply hover:(p-4 p-2)!; }";
-		const [{ classes }] = e.extractApplyStatements(css);
-		expect(classes.map(({ value }) => value)).toEqual(["hover:p-4!", "hover:p-2!"]);
-		expect(classes.map(({ start, end }) => css.slice(start, end))).toEqual(["p-4", "p-2"]);
-	},
+	"important-groups": (e) => expectPublishes(e, applyStatements, ["extractApplyStatements"]),
 	"class-lists-without-groups": (e) => {
 		const content = '<div class="hover:{p-4 p-2} m-1"></div>';
-		const found: string[] = [];
-		const report = { report: ({ code }: { code: string }) => found.push(code) };
-		e.extractClassCandidates({ path: "a.html", content }, report);
+		const { codes } = hearing((report) =>
+			e.extractClassCandidates({ path: "a.html", content }, report),
+		);
 		const candidates = e.authoredCandidates({ path: "a.html", content });
 		expect(candidates.map(({ value }) => value)).toEqual(["m-1"]);
-		expect(found).toEqual(["RI-1413"]);
+		expect(codes).toEqual(["RI-1413"]);
 	},
 	"unread-import-records": (e) => {
 		expect(lookUp(PASSED_OVER, {}, e)).toMatchObject({
@@ -272,52 +276,16 @@ const PROMISES: { readonly [C in EditorCapability]: (e: EditorEntry) => void } =
 		expect(ownCodes(inlined)).toEqual(["RI-1041"]);
 	},
 	"class-list-readers": (e) => {
-		const list = "café:{p-2 m-1}! p-[3px]";
-		expect(e.opensGroup(list, 5)).toBe(true);
-		expect(e.groupClose(list, 5)).toBe(13);
-		expect(e.bracketClose(list, 18)).toBe(22);
-		expect(e.classListSpans(list).map(({ start, end }) => list.slice(start, end))).toEqual([
-			"café:{p-2 m-1}!",
-			"p-[3px]",
-		]);
+		expectPublishes(e, classText, ["classListSpans"]);
+		expectPublishes(e, groups, ["opensGroup", "groupClose"]);
+		expectPublishes(e, grammar, ["bracketClose"]);
 	},
 	"theme-scales": (e) => {
-		expect(e.THEME_SCALES.find(({ directive }) => directive === "weight")).toEqual({
-			directive: "weight",
-			field: "weights",
-			prefix: "font",
-			liftsBlocks: true,
-		});
-		expect(e.BARE_SCALE_KEY).toBe("DEFAULT");
+		expectPublishes(e, editorScales, ["THEME_SCALES"]);
+		expectPublishes(e, themeScales, ["BARE_SCALE_KEY"]);
 	},
-	"declaration-sites": (e) => {
-		const css =
-			"@utility card {\n\tpadding: 0;\n}\n@rounded {\n\troof-\\* {\n\t\tborder-radius: 1px;\n\t}\n}\n";
-		expect(
-			e.declarationSites(css).map(({ kind, name, span }) => [kind, name, css.slice(...span)]),
-		).toEqual([
-			["utility", "card", "card"],
-			["utility", "rounded-roof", "roof"],
-		]);
-	},
-	"css-reread": (e) => {
-		let reads = 0;
-		const session = e.createEditorSession({
-			css: '@import "./tokens.css";',
-			cssPath: "/p/index.css",
-			resolveImport: () => {
-				reads++;
-				return null;
-			},
-		});
-		void session.theme;
-		session.setCss(session.css);
-		void session.theme;
-		expect(reads).toBe(1);
-		session.setCss(session.css, { reread: true });
-		void session.theme;
-		expect(reads).toBe(2);
-	},
+	"declaration-sites": (e) => expectPublishes(e, declarations, ["declarationSites"]),
+	"css-reread": (e) => expectSessionHas(e, "setCss"),
 	"class-map-helper-names": (e) => {
 		expect(e.CLASS_MAP_HELPER_NAMES).toContain("classMap");
 	},
@@ -334,28 +302,15 @@ const PROMISES: { readonly [C in EditorCapability]: (e: EditorEntry) => void } =
 		expect(e.sourceRegionAt(input, 20)).toEqual({ kind: "comment", span: [18, 26] });
 		expect(e.sourceRegionAt(input, input.content.length)).toBeNull();
 	},
-	"declaration-values": (e) => {
-		const css = "@color {\n\tbrand: 0.18 330;\n\tink: black / white;\n}\n";
-		expect(
-			e
-				.declarationSites(css)
-				.map(({ name, value, halves }) => [
-					name,
-					value && css.slice(...value),
-					halves?.map((half) => css.slice(...half)),
-				]),
-		).toEqual([
-			["brand", "0.18 330", undefined],
-			["ink", "black / white", ["black", "white"]],
-		]);
-	},
+	"declaration-values": (e) => expectPublishes(e, declarations, ["declarationSites"]),
 	"diagnostic-places": (e) => {
 		// The build's RI-1413 carries its place as fields, as the editor's does: the
 		// file it names, and its span in that file's text, which `placeKey` reads.
 		const content = '<p class="hover:{a b}"></p><i class="hover:{a b}"></i>';
-		const heard = collect();
-		extractClassesFromSource({ path: "a.html", content }, heard);
-		const [first, second] = heard.found;
+		const { found } = hearing((report) =>
+			extractClassesFromSource({ path: "a.html", content }, report),
+		);
+		const [first, second] = found;
 		expect(first.file).toBe("a.html");
 		expect(first.span?.[0]).toBe(content.indexOf("hover:{"));
 		expect(second.span?.[0]).toBe(content.lastIndexOf("hover:{"));
@@ -402,7 +357,7 @@ const PROMISES: { readonly [C in EditorCapability]: (e: EditorEntry) => void } =
 		};
 		const lookup = e.lookUpAccepted({
 			root: "/p",
-			files: { readText: (path) => tree[path], list: () => Object.keys(tree) },
+			files: memoryTree(tree, { root: "/p" }).hostFiles,
 			accepts: (css) => css.includes("tailwindcss"),
 		});
 		expect(lookup).toMatchObject({ kind: "answered", entry: "/p/app/globals.css" });
@@ -472,26 +427,28 @@ describe("rainbowindex/editor entry", () => {
 		// The host hands over its file reads; the reader is the one every Node
 		// surface resolves through, so the file an alias opens in the editor is the
 		// file the build opens. A resolver built on it, as a host builds one:
-		const disk = new Map([
-			["/p/tsconfig.json", '{ "files": [], "references": [{ "path": "./tsconfig.app.json" }] }'],
-			[
-				"/p/tsconfig.app.json",
-				'{ "compilerOptions": { /* shadcn */ "paths": { "@/*": ["./src/*"] } } }',
-			],
-			["/p/src/index.css", '@import "@/styles/tokens.css";\nh1 { font-size: 2rem; }\n'],
-			["/p/src/styles/tokens.css", BRAND],
-		]);
-		const aliases = createPathAliases({ readFile: (path) => disk.get(path) });
+		const index = '@import "@/styles/tokens.css";\nh1 { font-size: 2rem; }\n';
+		const tree = memoryTree(
+			{
+				"/p/tsconfig.json": '{ "files": [], "references": [{ "path": "./tsconfig.app.json" }] }',
+				"/p/tsconfig.app.json":
+					'{ "compilerOptions": { /* shadcn */ "paths": { "@/*": ["./src/*"] } } }',
+				"/p/src/index.css": index,
+				"/p/src/styles/tokens.css": BRAND,
+			},
+			{ root: "/p" },
+		);
+		const aliases = createPathAliases({ readFile: tree.readFile });
 		const resolve: ImportResolver = (specifier) => {
 			const { files } = aliases.lookup(specifier, "/p/src", { root: "/p" });
-			const path = files.find((file) => disk.has(file));
-			const content = path === undefined ? undefined : disk.get(path);
-			return path === undefined || content === undefined
-				? null
-				: { path, content, fromPackage: false };
+			for (const path of files) {
+				const content = tree.readText(path);
+				if (typeof content === "string") return { path, content, fromPackage: false };
+			}
+			return null;
 		};
 		const session = createEditorSession({
-			css: disk.get("/p/src/index.css"),
+			css: index,
 			cssPath: "/p/src/index.css",
 			resolveImport: resolve,
 		});

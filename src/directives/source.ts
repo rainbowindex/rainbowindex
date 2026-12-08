@@ -9,15 +9,15 @@
  * ```
  */
 
-import { classTokens } from "../chars.js";
+import { asciiLowercase } from "../chars.js";
+import { cssWords } from "../css/whitespace.js";
 import { wholeCall } from "../css/calls.js";
-import { keyword } from "../css/keywords.js";
 import { readString } from "../css/lexer.js";
 import { topLevelCSSWords } from "../css/top-level.js";
 import { diagnostic } from "../diagnostics.js";
 import type { Report } from "../report.js";
 import type { SourceDirective } from "../theme/resolved-theme.js";
-import type { BodyRefused, ResolveContext } from "./foundation.js";
+import type { BodyRefused } from "./foundation.js";
 
 /** RI-1055 for a `@source` written some way its grammar does not take. */
 function malformedDiagnostic(written: string) {
@@ -61,13 +61,13 @@ export function parseSource(prelude: string, report: Report): SourceDirective | 
 		);
 		return null;
 	}
-	const negated = keyword(words[0]) === "not";
+	const negated = asciiLowercase(words[0]) === "not";
 	const [only, ...extra] = negated ? words.slice(1) : words;
 	if (only === undefined || extra.length > 0) return malformed(prelude, report);
 	const call = negated ? null : wholeCall(only);
 	if (call?.name === "inline") {
 		const classes = soleString(call.inner);
-		if (classes === null || classTokens(classes).length === 0) {
+		if (classes === null || cssWords(classes).length === 0) {
 			report.report(
 				diagnostic(
 					"RI-1055",
@@ -76,7 +76,7 @@ export function parseSource(prelude: string, report: Report): SourceDirective | 
 			);
 			return null;
 		}
-		return { kind: "inline", classes: classTokens(classes) };
+		return { kind: "inline", classes: cssWords(classes) };
 	}
 	const pattern = soleString(only);
 	return pattern === null ? malformed(prelude, report) : { kind: "glob", pattern, negated };
@@ -87,7 +87,7 @@ export function isExcludedInline(prelude: string): boolean {
 	const [head, second, ...rest] = topLevelCSSWords(prelude);
 	return (
 		head !== undefined &&
-		keyword(head) === "not" &&
+		asciiLowercase(head) === "not" &&
 		rest.length === 0 &&
 		wholeCall(second ?? "")?.name === "inline"
 	);
@@ -95,17 +95,10 @@ export function isExcludedInline(prelude: string): boolean {
 
 /**
  * A `@source` is its prelude, so a block that holds anything is refused, and
- * the directive with it: the registry row's `refusesBody`.
+ * the directive with it.
  */
 export const SOURCE_BODY_REFUSED: BodyRefused = {
-	refused: true,
+	kind: "refused",
 	drops: "directive",
 	say: (body) => malformedDiagnostic(`{ ${body} }`),
 };
-
-/** The registry row's reader: one source onto the theme, naming nothing. */
-export function resolveSource({ theme, prelude, report }: ResolveContext): readonly string[] {
-	const source = parseSource(prelude ?? "", report);
-	if (source) theme.sources = [...theme.sources, source];
-	return [];
-}

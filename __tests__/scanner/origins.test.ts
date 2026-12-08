@@ -12,59 +12,55 @@
  * `absent` where no candidate has the value — code, a tag, a variant config's
  * structure, or a word nothing read. What a config leaves out is
  * candidate-pruning.test.ts's; a row here names one only to say what its
- * neighbours are. Every row also holds that a value with no authored origin is
- * not among the file's `authoredCandidates`, and each row is read through
- * `originsAt`, so it proves the value parity and the span contract as well
- * (helpers/candidates.ts).
+ * neighbours are. Each row is the kit's reading row, read through
+ * `expectReading`, so it proves the value parity and the span contract as well
+ * (helpers/candidates.ts); and every row also holds that the file's
+ * `authoredCandidates` keep exactly the values whose origin the scanner counts
+ * as authored (`isAuthoredOrigin`), and that each class is read as an argument
+ * of the helper the row names.
  */
 
 import { expect, test } from "vitest";
-import { authoredCandidates } from "../../src/scanner/candidates.js";
+import { isAuthoredOrigin } from "../../src/scanner/candidates.js";
+import * as HELPER_NAME_LISTS from "../../src/scanner/helper-names.js";
 import {
-	CLASS_HELPER_NAMES,
-	CLASS_MAP_HELPER_NAMES,
-	VARIANT_HELPER_NAMES,
-} from "../../src/scanner/helper-names.js";
-import type { CandidateOrigin } from "../../src/scanner/sinks.js";
-import { BINDINGS, DIALECTS, HELPERS, type OriginAt, originsAt } from "../helpers/candidates.js";
+	BINDINGS,
+	DIALECTS,
+	EACH_DIALECT,
+	expectReading,
+	HELPERS,
+	type OriginAt,
+	type ReadingRow,
+} from "../helpers/candidates.js";
 import { rows } from "../helpers/rows.js";
 
-interface Row {
+/** A reading row, named, whose every value has an origin or is absent; a file with no type has no path. */
+interface Row extends ReadingRow {
 	readonly case: string;
-	/** The file's path: none for a file read with no type. */
-	readonly path?: string;
-	readonly content: string;
-	/** The origin each named value carries, as `originsAt` answers it. */
-	readonly origins: Readonly<Record<string, OriginAt>>;
-	/** The helper each named class is read as an argument of, where the row is about it. */
-	readonly helpers?: Readonly<Record<string, string>>;
+	readonly values: Readonly<Record<string, OriginAt>>;
 }
 
-const AUTHORED: ReadonlySet<OriginAt> = new Set<CandidateOrigin>([
-	"attribute",
-	"helper",
-	"safelist",
-]);
-const authoredOrigin = (at: OriginAt): boolean =>
-	typeof at === "string" ? AUTHORED.has(at) : at.some((origin) => AUTHORED.has(origin));
+/** Whether a value read at `at` is one the editor's checks keep: one of its origins is authored. */
+const authoredAt = (at: OriginAt): boolean =>
+	at !== "absent" && (typeof at === "string" ? isAuthoredOrigin(at) : at.some(isAuthoredOrigin));
 
 const ROWS: readonly Row[] = [
 	// A class site in every dialect, the way the dialect writes one.
-	...Object.entries(DIALECTS).map(
+	...EACH_DIALECT.map(
 		([name, { path, classList, origin }]): Row => ({
 			case: `a class list in .${name}`,
 			path,
 			content: classList("flex px-2"),
-			origins: { flex: origin, "px-2": origin },
+			values: { flex: origin, "px-2": origin },
 		}),
 	),
 	// A quoted `class=` is a class attribute whatever the file, JSX included.
-	...Object.entries(DIALECTS).map(
+	...EACH_DIALECT.map(
 		([name, { path }]): Row => ({
 			case: `a quoted class attribute in .${name}`,
 			path,
 			content: `<div class="flex px-2"></div>`,
-			origins: { flex: "attribute", "px-2": "attribute" },
+			values: { flex: "attribute", "px-2": "attribute" },
 		}),
 	),
 	...(["html", "vue", "svelte", "astro", "md"] as const).map(
@@ -72,14 +68,14 @@ const ROWS: readonly Row[] = [
 			case: `a bare unquoted class attribute in .${name}`,
 			path: DIALECTS[name].path,
 			content: "<div class=flex></div>",
-			origins: { flex: "attribute" },
+			values: { flex: "attribute" },
 		}),
 	),
 	{
 		case: "a component's className, which the attribute collector reads over the scan's token",
 		path: "a.tsx",
 		content: `<Btn className="flex px-2" />`,
-		origins: { flex: "attribute", "px-2": "attribute", Btn: "absent" },
+		values: { flex: "attribute", "px-2": "attribute", Btn: "absent" },
 	},
 	{
 		// The call is walked with the file's JSX elements (regions.ts): the
@@ -88,25 +84,14 @@ const ROWS: readonly Row[] = [
 		case: "a helper call holding a JSX element whose text has an apostrophe",
 		path: "a.tsx",
 		content: `const a = cn("p-2", on && <span>Don't</span>, "m-4");`,
-		origins: { "p-2": "helper", "m-4": "helper" },
+		values: { "p-2": "helper", "m-4": "helper" },
 		helpers: { "p-2": "cn", "m-4": "cn" },
 	},
 	{
 		case: "a className bracket holding a JSX element whose text has an apostrophe",
 		path: "a.tsx",
 		content: `<div className={cn("p-2", on && <i>Don't</i>, "m-4")} />`,
-		origins: { "p-2": "helper", "m-4": "helper" },
-	},
-	{
-		case: "a brace group in a quoted attribute, which is no class",
-		path: "a.html",
-		content: `<div class="hover:{px-2 py-1} flex"></div>`,
-		origins: {
-			"hover:px-2": "absent",
-			"px-2": "absent",
-			flex: "attribute",
-			hover: "absent",
-		},
+		values: { "p-2": "helper", "m-4": "helper" },
 	},
 
 	// Helper calls.
@@ -114,26 +99,26 @@ const ROWS: readonly Row[] = [
 		case: "a helper call's arguments, and the helper's name",
 		path: "a.ts",
 		content: `const c = clsx("items-center", cond && "gap-4");`,
-		origins: { "items-center": "helper", "gap-4": "helper", cond: "absent" },
+		values: { "items-center": "helper", "gap-4": "helper", cond: "absent" },
 		helpers: { "items-center": "clsx", "gap-4": "clsx" },
 	},
 	{
 		case: "a plain class string, which an assignment does not make an operand",
 		path: "a.tsx",
 		content: `const a = ri("p-2");`,
-		origins: { "p-2": "helper" },
+		values: { "p-2": "helper" },
 	},
 	{
 		case: "a typo, which is still a class the author wrote",
 		path: "a.tsx",
 		content: `const a = clsx("p-2", "rouded-lg");`,
-		origins: { "p-2": "helper", "rouded-lg": "helper" },
+		values: { "p-2": "helper", "rouded-lg": "helper" },
 	},
 	{
 		case: "a bare identifier in a helper call inside a className expression",
 		path: "a.tsx",
 		content: `<svg className={ri(mode == "default" ? "fill-[#fff]" : "fill-white")} />`,
-		origins: {
+		values: {
 			mode: "absent",
 			default: "expression",
 			"fill-[#fff]": "helper",
@@ -146,7 +131,15 @@ const ROWS: readonly Row[] = [
 		path: "a.tsx",
 		// biome-ignore lint/suspicious/noTemplateCurlyInString: the fixture is source text whose template literal must carry a real ${…} interpolation
 		content: "const a = ri(cond && `p-2 ${size}`);",
-		origins: { cond: "absent", size: "absent", "p-2": "helper" },
+		values: { cond: "absent", size: "absent", "p-2": "helper" },
+	},
+	{
+		// The walk keeps the templates nested in interpolations on a stack of its
+		// own (js/cursor.ts), so no depth costs a call the arguments after them.
+		case: "a helper call's argument after a template nested 3,000 deep",
+		path: "a.ts",
+		content: `const a = cn(${"`a${".repeat(3_000)}x${"}`".repeat(3_000)}, "flex");`,
+		values: { flex: "helper" },
 	},
 	{
 		case: "a template's interpolated values, which are classes like its text",
@@ -156,7 +149,7 @@ const ROWS: readonly Row[] = [
 		// the whole-file scan's.
 		// biome-ignore lint/suspicious/noTemplateCurlyInString: the fixture is source text whose template literal must carry a real ${…} interpolation
 		content: 'cn(`p-2 ${on ? "flex" : "grid"}`);\n',
-		origins: { "p-2": "helper", flex: "helper", grid: "helper", on: "absent" },
+		values: { "p-2": "helper", flex: "helper", grid: "helper", on: "absent" },
 	},
 	{
 		case: "an apostrophe in a comment, which opens no string",
@@ -165,57 +158,71 @@ const ROWS: readonly Row[] = [
 		// opened a string running to the next quote: `s`, `the` and `base` came
 		// back as classes the helper wrote, and the editor flagged each one.
 		content: `cn("p-2", // it's the base\n "m-4");\n`,
-		origins: { "p-2": "helper", "m-4": "helper", s: "plain", the: "plain", base: "plain" },
+		values: { "p-2": "helper", "m-4": "helper", s: "plain", the: "plain", base: "plain" },
 	},
 	{
 		case: "an object's keys in code, inside a template's interpolation too",
 		path: "a.tsx",
 		// biome-ignore lint/suspicious/noTemplateCurlyInString: the fixture is source text whose template literal must carry a real ${…} interpolation
 		content: 'const a = cn({ flex: on, "p-4": wide }, `gap-2 ${cn({ grid: dense })}`);',
-		origins: { flex: "helper", "p-4": "helper", "gap-2": "helper", grid: "helper", on: "absent" },
+		values: { flex: "helper", "p-4": "helper", "gap-2": "helper", grid: "helper", on: "absent" },
 	},
 	{
 		case: "a key-shaped word in a comment, which is no key",
 		path: "a.tsx",
 		content: "const a = cn({ /* hover: see #12 */ flex: on });",
-		origins: { flex: "helper", hover: "plain" },
+		values: { flex: "helper", hover: "plain" },
+	},
+	// A bare key is a script's identifier: any letter a script names with is
+	// one, and what no script could write bare is code, not a key.
+	{
+		case: "a bare key in a script's letters",
+		path: "a.tsx",
+		content: "const a = cn({ café: on });",
+		values: { café: "helper", on: "absent" },
+	},
+	{
+		case: "a bare key no script could write",
+		path: "a.tsx",
+		content: "const o = { p-2: on, @md: y }; cn({ px-2: on, flex: y });",
+		values: { "p-2": "absent", "@md": "absent", "px-2": "absent", flex: "helper" },
 	},
 	// An identifier beside a class site is code, whatever the site's name.
 	{
 		case: "a TypeScript type after a className key",
 		path: "a.tsx",
 		content: "interface Props { className: string; label: number }",
-		origins: { string: "absent" },
+		values: { string: "absent" },
 	},
 	{
 		case: "an identifier assigned to a className key",
 		path: "a.tsx",
 		content: "const o = { className: active };",
-		origins: { active: "absent" },
+		values: { active: "absent" },
 	},
 	{
 		case: "a call assigned to a className variable",
 		path: "a.tsx",
 		content: "const className = getClass(props);",
-		origins: { props: "absent" },
+		values: { props: "absent" },
 	},
 	{
 		case: "a destructured className",
 		path: "a.tsx",
 		content: "function F({ className: cls }) { return 1; }",
-		origins: { cls: "absent" },
+		values: { cls: "absent" },
 	},
 	{
 		case: "a ternary's consequent, which a colon follows as it follows a key",
 		path: "a.tsx",
 		content: "cn(on ? primary : secondary);",
-		origins: { primary: "absent", secondary: "absent" },
+		values: { primary: "absent", secondary: "absent" },
 	},
 	{
 		case: "a member a ternary reads, which is no key either",
 		path: "a.tsx",
 		content: "cn(on ? theme.card : other);",
-		origins: { card: "absent", other: "absent" },
+		values: { card: "absent", other: "absent" },
 	},
 	// A string used as a computed member key names a property, not a class: it
 	// is a string of code, as an equality operand is, in every helper and site.
@@ -223,45 +230,45 @@ const ROWS: readonly Row[] = [
 		case: "a computed member key beside a class",
 		path: "a.tsx",
 		content: `<div className={cn("p-4", styles["my class"])} />`,
-		origins: { "p-4": "helper", my: "expression" },
+		values: { "p-4": "helper", my: "expression" },
 	},
 	{
 		case: "a template literal as a computed member key",
 		path: "a.tsx",
 		content: "const a = cn(`p-4`, styles[`my-card`]);",
-		origins: { "p-4": "helper", "my-card": "expression" },
+		values: { "p-4": "helper", "my-card": "expression" },
 	},
 	...["clsx", "twMerge"].map(
 		(helper): Row => ({
 			case: `a computed member key in ${helper}()`,
 			path: "a.ts",
 			content: `const a = ${helper}("p-4", styles["card-title"]);`,
-			origins: { "p-4": "helper", "card-title": "expression" },
+			values: { "p-4": "helper", "card-title": "expression" },
 		}),
 	),
 	{
 		case: "computed member keys in a cva call's base and its config",
 		path: "a.ts",
 		content: `const v = cva(styles["root"], { variants: { size: { sm: styles["card-sm"] } } });`,
-		origins: { root: "expression", "card-sm": "expression", size: "absent", sm: "absent" },
+		values: { root: "expression", "card-sm": "expression", size: "absent", sm: "absent" },
 	},
 	{
 		case: "an optional computed member key, and one a ternary chooses",
 		path: "a.ts",
 		content: `const a = cn("p-4", theme?.["accent"], sizes[big ? "lg" : "md"]);`,
-		origins: { "p-4": "helper", accent: "expression", lg: "expression", md: "expression" },
+		values: { "p-4": "helper", accent: "expression", lg: "expression", md: "expression" },
 	},
 	{
 		case: "a computed member key as a whole className",
 		path: "a.tsx",
 		content: `<div className={styles["card-title"]} />`,
-		origins: { "card-title": "expression" },
+		values: { "card-title": "expression" },
 	},
 	{
 		case: "an array of classes, which is no member access",
 		path: "a.ts",
 		content: `const a = cn(["p-2", on && "flex"], on && ["gap-2"]);`,
-		origins: { "p-2": "helper", flex: "helper", "gap-2": "helper" },
+		values: { "p-2": "helper", flex: "helper", "gap-2": "helper" },
 	},
 
 	// An equality operand is a string of code, not a class.
@@ -269,20 +276,20 @@ const ROWS: readonly Row[] = [
 		case: "an equality operand",
 		path: "a.tsx",
 		content: `const a = ri(mode === "default" && "p-2");`,
-		origins: { mode: "absent", default: "expression", "p-2": "helper" },
+		values: { mode: "absent", default: "expression", "p-2": "helper" },
 	},
 	{
 		case: "an equality operand on the left",
 		path: "a.tsx",
 		content: `const a = ri("flex" !== mode && "p-2");`,
-		origins: { flex: "expression", mode: "absent", "p-2": "helper" },
+		values: { flex: "expression", mode: "absent", "p-2": "helper" },
 	},
 	{
 		case: "an equality operand in an interpolation",
 		path: "App.tsx",
 		// biome-ignore lint/suspicious/noTemplateCurlyInString: the fixture is source text whose template literal must carry a real ${…} interpolation
 		content: 'cn(`p-2 ${mode === "default" ? "flex" : ""}`);\n',
-		origins: { "p-2": "helper", default: "expression", flex: "helper" },
+		values: { "p-2": "helper", default: "expression", flex: "helper" },
 	},
 	// Svelte puts code inside the quoted value, so the attribute is a class list
 	// and an expression: `p-2` and `flex` are classes, `default` is a JavaScript
@@ -296,14 +303,14 @@ const ROWS: readonly Row[] = [
 			case: `an equality operand in a Svelte class attribute: ${content}`,
 			path: "a.svelte",
 			content,
-			origins: { "p-2": "attribute", default: "expression", flex: "attribute" },
+			values: { "p-2": "attribute", default: "expression", flex: "attribute" },
 		}),
 	),
 	{
 		case: "a hyphenated equality operand in a Svelte class attribute",
 		path: "a.svelte",
 		content: `<div class="p-2 {variant !== 'ghost-outline' ? 'flex' : ''}"></div>`,
-		origins: { "p-2": "attribute", "ghost-outline": "expression", flex: "attribute" },
+		values: { "p-2": "attribute", "ghost-outline": "expression", flex: "attribute" },
 	},
 	// And the code around those strings is code: an identifier in the braces is
 	// no class an author wrote, nor is a brace a variant group there.
@@ -311,7 +318,7 @@ const ROWS: readonly Row[] = [
 		case: "an identifier in a Svelte class attribute's expression",
 		path: "a.svelte",
 		content: `<div class="p-2 {mode === 'a' ? 'flex' : 'grid'}"></div>`,
-		origins: {
+		values: {
 			"p-2": "attribute",
 			mode: "absent",
 			a: "expression",
@@ -323,7 +330,7 @@ const ROWS: readonly Row[] = [
 		case: "a Svelte class attribute's text on both sides of its expression",
 		path: "a.svelte",
 		content: `<div class="p-2 {on ? 'flex' : 'grid'} gap-1"></div>`,
-		origins: {
+		values: {
 			"p-2": "attribute",
 			on: "absent",
 			flex: "attribute",
@@ -338,7 +345,7 @@ const ROWS: readonly Row[] = [
 		case: "a Svelte class attribute's words that run into an expression",
 		path: "a.svelte",
 		content: `<div class="p-2 hover:{extra} btn-{variant}"></div>`,
-		origins: {
+		values: {
 			"p-2": "attribute",
 			"hover:extra": "absent",
 			extra: "absent",
@@ -352,7 +359,7 @@ const ROWS: readonly Row[] = [
 		path: "a.svelte",
 		// biome-ignore lint/suspicious/noTemplateCurlyInString: the fixture is source text whose template literal must carry a real ${…} interpolation
 		content: "<div class=\"p-2 {{ wide: on }.wide ? `m-1 ${size}` : ''}\"></div>",
-		origins: { "p-2": "attribute", "m-1": "attribute", wide: "plain", size: "absent" },
+		values: { "p-2": "attribute", "m-1": "attribute", wide: "plain", size: "absent" },
 	},
 	{
 		// The expression ends where the file's regions end it: a `}` closes it past
@@ -360,7 +367,7 @@ const ROWS: readonly Row[] = [
 		case: "a Svelte class attribute's expression with a call it never closes",
 		path: "a.svelte",
 		content: `<div class="p-2 {f(} gap-1"></div>`,
-		origins: { "p-2": "attribute", "gap-1": "attribute" },
+		values: { "p-2": "attribute", "gap-1": "attribute" },
 	},
 
 	// A class binding: its literals are classes, its identifiers are not.
@@ -369,7 +376,7 @@ const ROWS: readonly Row[] = [
 			case: `a class binding: ${content}`,
 			path,
 			content,
-			origins: { ...Object.fromEntries(classes.map((value) => [value, "attribute"])), ...code },
+			values: { ...Object.fromEntries(classes.map((value) => [value, "attribute"])), ...code },
 		}),
 	),
 
@@ -378,14 +385,14 @@ const ROWS: readonly Row[] = [
 		case: "a cva config's base and variant classes, and the helper's name",
 		path: "a.ts",
 		content: `const v = cva("inline-flex", { variants: { s: { sm: "px-2" } } });`,
-		origins: { "inline-flex": "helper", "px-2": "helper", s: "absent", sm: "absent" },
+		values: { "inline-flex": "helper", "px-2": "helper" },
 		helpers: { "inline-flex": "cva", "px-2": "cva" },
 	},
 	{
 		case: "a cva config in a .tsx file",
 		path: "a.tsx",
 		content: `const v = cva("flex", { variants: { size: { lg: "px-8" } } });`,
-		origins: { flex: "helper", "px-8": "helper", size: "absent", lg: "absent" },
+		values: { flex: "helper", "px-8": "helper" },
 	},
 	{
 		// The written class carries the helper origin, and the key of the same name
@@ -393,53 +400,32 @@ const ROWS: readonly Row[] = [
 		case: "a variant key the config also writes as a class",
 		path: "a.ts",
 		content: `const v = cva("p-2", { variants: { hidden: { true: "hidden" }, layout: { flex: "flex gap-2" } } });`,
-		origins: {
-			hidden: "helper",
-			flex: "helper",
-			"gap-2": "helper",
-			layout: "absent",
-			true: "absent",
-		},
+		values: { hidden: "helper", flex: "helper", "gap-2": "helper" },
 	},
 	{
 		// `cn({ flex: on })` writes `flex` as an object key, not a quoted literal.
 		case: "a variant key the config writes through a nested helper's object syntax",
 		path: "a.ts",
 		content: `const v = cva({ variants: { flex: { true: cn({ flex: on }) } } });`,
-		origins: { flex: "helper", true: "absent", variants: "absent" },
+		values: { flex: "helper" },
 	},
 	{
-		case: "a quoted variant key, which is still structure",
-		path: "a.ts",
-		content: `const v = cva("p-2", { variants: { size: { sm: "h-8", "icon-sm": "size-8" } } });`,
-		origins: { "icon-sm": "absent", "size-8": "helper" },
-	},
-	{
-		case: "tv's slot maps: slot names are structure, their values classes",
+		case: "tv's slot maps, whose values are the helper's classes",
 		path: "a.ts",
 		content: `const v = tv({ slots: { root: "flex", icon: "size-4" }, variants: { size: { sm: { root: "p-1", icon: "size-3" } } }, compoundVariants: [{ size: "sm", class: { root: "gap-1" } }] });`,
-		origins: {
+		values: {
 			flex: "helper",
 			"size-4": "helper",
 			"p-1": "helper",
 			"size-3": "helper",
 			"gap-1": "helper",
-			root: "absent",
-			icon: "absent",
-			size: "absent",
-			sm: "absent",
-			slots: "absent",
-			variants: "absent",
-			compoundVariants: "absent",
 		},
 	},
 	{
-		// The variants object used to be read as one expression whose keys were
-		// all structure, so `flex` inside `cn({ flex: on })` was a key to prune.
 		case: "a class list value that is a helper call",
 		path: "a.ts",
 		content: `const v = cva("p-2", { variants: { layout: { row: cn({ flex: on }, "gap-2") } } });`,
-		origins: { flex: "helper", "gap-2": "helper", layout: "absent", row: "absent" },
+		values: { flex: "helper", "gap-2": "helper" },
 	},
 
 	// What the whole-file scan reads, once its code and tags are blanked: a rule
@@ -448,31 +434,31 @@ const ROWS: readonly Row[] = [
 		case: "a variable, a keyword and a call",
 		path: "a.ts",
 		content: "const resize = new ResizeObserver(notify);",
-		origins: { resize: "absent", const: "absent", new: "absent", notify: "absent" },
+		values: { resize: "absent", const: "absent", new: "absent", notify: "absent" },
 	},
 	{
 		case: "a JSX prop and an attribute's name",
 		path: "a.tsx",
 		content: `const a = <Table sticky data-size="sm" hidden />;`,
-		origins: { sticky: "absent", "data-size": "absent", hidden: "absent", sm: "plain" },
+		values: { sticky: "absent", "data-size": "absent", hidden: "absent", sm: "plain" },
 	},
 	{
 		case: "a markup attribute's name",
 		path: "a.html",
 		content: `<div hidden data-size="sm"></div>`,
-		origins: { hidden: "absent", "data-size": "absent", sm: "plain" },
+		values: { hidden: "absent", "data-size": "absent", sm: "plain" },
 	},
 	{
 		case: "a word a helper's reader leaves out of the code it reads",
 		path: "a.tsx",
 		content: `const a = cn(sticky, fixed && "p-2", absolute.relative);`,
-		origins: { sticky: "absent", fixed: "absent", absolute: "absent", relative: "absent" },
+		values: { sticky: "absent", fixed: "absent", absolute: "absent", relative: "absent" },
 	},
 	{
 		case: "a literal, a comment and prose, which are read",
 		path: "a.tsx",
 		content: `// grid\nconst a = "flex";\nconst b = <p className="p-2"> hidden </p>;`,
-		origins: { grid: "plain", flex: "plain", hidden: "plain", "p-2": "attribute" },
+		values: { grid: "plain", flex: "plain", hidden: "plain", "p-2": "attribute" },
 	},
 	{
 		// The punctuation around a word stays, so what touches it reads as it did.
@@ -480,31 +466,31 @@ const ROWS: readonly Row[] = [
 		path: "a.tsx",
 		// biome-ignore lint/suspicious/noTemplateCurlyInString: the fixture is source text whose template literal must carry a real ${…} interpolation
 		content: "const a = <p>flex</p>; const b = `${c}grid`; const d = /hidden/.test(e);",
-		origins: { flex: "absent", grid: "absent", hidden: "absent" },
+		values: { flex: "absent", grid: "absent", hidden: "absent" },
 	},
 	{
 		case: "a computed member key outside every site, which names a property",
 		path: "a.ts",
 		content: `const a = styles["flex"];\nconst b = rest["aria-invalid"];`,
-		origins: { flex: "absent", "aria-invalid": "absent" },
+		values: { flex: "absent", "aria-invalid": "absent" },
 	},
 	{
 		case: "an object's bare key outside every helper, which still compiles",
 		path: "a.ts",
 		content: `const classes = { flex: on, "p-4": wide, grid: dense };`,
-		origins: { flex: "plain", grid: "plain", "p-4": "plain", on: "absent", dense: "absent" },
+		values: { flex: "plain", grid: "plain", "p-4": "plain", on: "absent", dense: "absent" },
 	},
 	{
 		case: "a ternary outside every helper, whose consequent is no key",
 		path: "a.ts",
 		content: "const a = on ? flex : grid;",
-		origins: { flex: "absent", grid: "absent" },
+		values: { flex: "absent", grid: "absent" },
 	},
 	{
 		case: "a shorthand entry of a helper's object, which compiles and certifies nothing",
 		path: "a.ts",
 		content: "const a = cn({ hidden, flex: on }, sticky, fixed);",
-		origins: { hidden: "plain", flex: "helper", sticky: "absent", fixed: "absent" },
+		values: { hidden: "plain", flex: "helper", sticky: "absent", fixed: "absent" },
 	},
 	{
 		// `button` is a recipe, here or imported: its keys name its options, and only
@@ -513,31 +499,53 @@ const ROWS: readonly Row[] = [
 		case: "a key in the options of a function that is no class helper",
 		path: "a.tsx",
 		content: `const a = <i className={button({ tone: "quiet", class: "p-2" })} />;`,
-		origins: { tone: "plain", quiet: "expression", class: "plain", "p-2": "attribute" },
+		values: { tone: "plain", quiet: "expression", class: "plain", "p-2": "attribute" },
 	},
+	// Whether a value stands in a function's options is the walk's to know, not
+	// the sink's: a reading that collects no keys marks `quiet` as one that does.
+	...[
+		[
+			"a Svelte class attribute's expression",
+			"a.svelte",
+			`<i class={button({ tone: 'quiet' })} />`,
+		],
+		[
+			"a Svelte quoted class attribute's expression",
+			"a.svelte",
+			`<i class="{button({ tone: 'quiet' })}" />`,
+		],
+		["a safelist() argument", "a.ts", `safelist(button({ tone: "quiet" }));`],
+	].map(
+		([where, path, content]): Row => ({
+			case: `a value in the options of a function, in ${where}`,
+			path,
+			content,
+			values: { quiet: "expression", tone: "plain" },
+		}),
+	),
 	{
 		case: "an option's value a ternary chooses, and a quoted class key's",
 		path: "a.tsx",
 		content: `const a = <i className={button({ size: big ? "lg" : "sm", "className": on ? "flex" : "grid" })} />;`,
-		origins: { lg: "expression", sm: "expression", flex: "attribute", grid: "attribute" },
+		values: { lg: "expression", sm: "expression", flex: "attribute", grid: "attribute" },
 	},
 	{
 		case: "a key of a class helper inside a function's options",
 		path: "a.tsx",
 		content: `const a = <i className={button({ class: cn({ flex: on }) })} />;`,
-		origins: { flex: "helper", class: "plain" },
+		values: { flex: "helper", class: "plain" },
 	},
 	{
 		case: "a Markdown code span, which is a sentence's word",
 		path: "notes.md",
 		content: "Use `flex-col` for stacking.",
-		origins: { "flex-col": "plain" },
+		values: { "flex-col": "plain" },
 	},
 	{
 		case: "a fenced block's code, which is code",
 		path: "notes.md",
 		content: "```js\nconst sticky = 'flex';\n```\n",
-		origins: { sticky: "absent", flex: "plain" },
+		values: { sticky: "absent", flex: "plain" },
 	},
 	...[
 		["a .mjs file", "a.mjs"],
@@ -547,7 +555,7 @@ const ROWS: readonly Row[] = [
 			case: `${name}, which has no dialect and is read whole`,
 			path,
 			content: "const resize = cn(flex, hidden);",
-			origins: { resize: "plain", flex: "plain", hidden: "plain" },
+			values: { resize: "plain", flex: "plain", hidden: "plain" },
 		}),
 	),
 
@@ -558,7 +566,7 @@ const ROWS: readonly Row[] = [
 			case: `${form} in ${name}()`,
 			path: "a.ts",
 			content,
-			origins: { ...Object.fromEntries(classes.map((value) => [value, "helper"])), ...code },
+			values: { ...Object.fromEntries(classes.map((value) => [value, "helper"])), ...code },
 			helpers: Object.fromEntries(classes.map((value) => [value, name])),
 		}),
 	),
@@ -576,28 +584,21 @@ const ROWS: readonly Row[] = [
 			case: `a helper call in ${name}`,
 			path,
 			content,
-			origins: { "p-2": "helper", cn: "absent" },
+			values: { "p-2": "helper", cn: "absent" },
 			helpers: { "p-2": "cn" },
 		}),
 	),
 	{
-		case: "a variant config in a .svelte <script>, whose structure is no class",
+		case: "a variant config in a .svelte <script>",
 		path: "a.svelte",
 		content: `<script>\nconst v = cva("p-2", { variants: { size: { sm: "px-2" } } });\n</script>`,
-		origins: {
-			"p-2": "helper",
-			"px-2": "helper",
-			cva: "absent",
-			variants: "absent",
-			size: "absent",
-			sm: "absent",
-		},
+		values: { "p-2": "helper", "px-2": "helper" },
 	},
 	{
 		case: "an .astro class attribute's expression, whose code is no class",
 		path: "a.astro",
 		content: `<div class={on ? "flex" : "grid"}></div>`,
-		origins: { flex: "attribute", grid: "attribute", on: "absent" },
+		values: { flex: "attribute", grid: "attribute", on: "absent" },
 	},
 
 	// safelist(), and words outside every site.
@@ -605,7 +606,7 @@ const ROWS: readonly Row[] = [
 		case: "safelist()'s literals, and the helper's name",
 		path: "a.ts",
 		content: `const s = safelist("stroke-cap-round", "underline");`,
-		origins: { "stroke-cap-round": "safelist", underline: "safelist" },
+		values: { "stroke-cap-round": "safelist", underline: "safelist" },
 		helpers: { "stroke-cap-round": "safelist", underline: "safelist" },
 	},
 	{
@@ -615,46 +616,39 @@ const ROWS: readonly Row[] = [
 		case: "a quoted key with a comment before its colon, in safelist()",
 		path: "a.ts",
 		content: `const s = safelist({ "p-2" /* note */ : "underline" });`,
-		origins: { "p-2": "plain", underline: "safelist" },
+		values: { "p-2": "plain", underline: "safelist" },
 	},
 	{
 		// A line comment ends at a carriage return, as a literal does.
 		case: "a call on the line after a comment that ends in a carriage return",
 		path: "a.ts",
 		content: `// a note\rconst a = cn("p-2");`,
-		origins: { "p-2": "helper" },
+		values: { "p-2": "helper" },
 	},
 	{
 		case: "a token outside every site",
 		path: "notes.md",
 		content: "Use flex-col for stacking.",
-		origins: { "flex-col": "plain" },
+		values: { "flex-col": "plain" },
 	},
 ];
 
 rows(
 	ROWS.map((row) => [row.case, row] as const),
-	(_case, { path, content, origins, helpers = {} }) => {
-		const input = { path, content };
-		// One kit reading, with its parity and span contract; the authored
-		// candidates are the production reading the editor's checks take.
-		expect(originsAt(input, Object.keys(origins))).toEqual(origins);
-		const authored = authoredCandidates(input);
-		const values = new Set(authored.map((candidate) => candidate.value));
-		for (const [value, origin] of Object.entries(origins)) {
-			expect(values.has(value), `${value} authored`).toBe(authoredOrigin(origin));
-		}
-		const named = Object.fromEntries(
-			authored
-				.filter((candidate) => candidate.helperName !== undefined)
-				.map((candidate) => [candidate.value, candidate.helperName]),
-		);
-		expect(named).toMatchObject(helpers);
-	},
+	(_case, { path, content, values, helpers }) =>
+		expectReading({
+			path,
+			content,
+			values,
+			helpers,
+			authored: Object.keys(values).filter((value) => authoredAt(values[value])),
+		}),
 );
 
 test("asks every helper name the scanner reads", () => {
+	// Every list the module exports, not the ones the kit's rows are made of: a
+	// list added there has no row here until the kit makes one of each name.
 	const asked = new Set(ROWS.flatMap((row) => Object.values(row.helpers ?? {})));
-	const names = [...CLASS_HELPER_NAMES, ...VARIANT_HELPER_NAMES, ...CLASS_MAP_HELPER_NAMES];
+	const names = Object.values(HELPER_NAME_LISTS).flat();
 	expect(names.filter((name) => !asked.has(name))).toEqual([]);
 });

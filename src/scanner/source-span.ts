@@ -3,10 +3,9 @@
 // ---------------------------------------------------------------------------
 // The way back from the text a token was read in to the document it was cut
 // from: through the group expansion, the long-line drop, an `@apply` body's
-// pieces. The token scan (token-scan.ts) and the stylesheet's `@apply` reader
-// (apply-statements.ts) both map through it.
+// pieces.
 
-import type { OutputMap, SourceSpan } from "../directives/output-map.js";
+import type { OutputMap, SourceSpan } from "../vocabulary/output-map.js";
 
 /** One variant group a member stands in: see {@link ClassCandidate.groups}. */
 export interface CandidateGroup {

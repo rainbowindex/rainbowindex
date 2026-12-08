@@ -1,9 +1,8 @@
 /**
  * One valid entry per directive that holds `name: value` entries, written
- * once: the registry-keyed tables of the directive suites (resolver.test.ts's
- * samples, report.test.ts's naming, flat-scales.test.ts's probe) build their
- * entries from it, so a directive added to the registry needs one value here,
- * and every table reads it the same way.
+ * once: a table keyed by the directive registry builds its entries from it,
+ * so a directive added to the registry needs one value here, and every table
+ * reads it the same way.
  *
  * A value is written as a theme stores it — `theme[field]` holds it verbatim —
  * so a suite can assert the read entry equals what it wrote. The bodies that
@@ -25,7 +24,7 @@ export type ValueScaleDirective =
 /**
  * A value each directive's entry accepts, as its theme record holds it. The
  * colour is one explicit colour, not a ramp, so its name alone is a class
- * (`bg-<name>`), as report.test.ts's naming needs.
+ * (`bg-<name>`), for a table that names a class by it.
  */
 export const SCALE_VALUES: { readonly [D in ValueScaleDirective]: string } = {
 	color: "#1a2b3c",

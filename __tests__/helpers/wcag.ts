@@ -1,10 +1,10 @@
 /**
  * WCAG 2.x arithmetic, for the suite that holds a theme to its ratios: the
- * theme's contrast suite. RI-1106 measures with APCA instead (`src/theme/apca.ts`), so
+ * theme's contrast suite. RI-1106 measures with APCA instead (`src/theme/color/apca.ts`), so
  * nothing in the engine reads this.
  */
 
-import type { Srgba } from "../../src/theme/color-text.js";
+import type { Srgba } from "../../src/theme/color/color-text.js";
 
 /**
  * `top` laid over `below` the way a page paints a translucent color: each

@@ -1,15 +1,19 @@
 /**
- * The package ships two defaults — the colour palette and the spacing base.
- * Every named scale starts empty. This is the end-to-end guard for that: the
- * same classes are compiled twice, once against a bare theme and once against
- * a theme whose directives name the tokens, so a default that creeps back in
- * fails here rather than in a consumer's stylesheet.
+ * The package ships three defaults — the colour palette, the spacing base and
+ * the elevation shadows (`DEFAULT_SHADOWS`). Every other named scale starts
+ * empty, and so does every other shadow name. This is the end-to-end guard for
+ * that: the same classes are compiled twice, once against a bare theme and once
+ * against a theme whose directives name the tokens, so a default that creeps
+ * back in fails here rather than in a consumer's stylesheet.
  */
 import { describe, expect, it } from "vitest";
+import { DEFAULT_SHADOWS } from "../../src/theme/elevation.js";
 import { compileClasses } from "../helpers/rules.js";
 
 const TOKEN_CLASSES = [
 	"sm:flex",
+	"shadow",
+	"shadow-md",
 	"@sm:flex",
 	"font-bold",
 	"ease-in",
@@ -35,6 +39,7 @@ const KEYWORD_CLASSES = [
 
 const DECLARED = `
 @breakpoint { sm: 40rem; }
+@shadow { --DEFAULT: 0 1px 2px black; md: 0 4px 8px black; }
 @weight { bold: 700; }
 @ease { in: cubic-bezier(0.4, 0, 1, 1); }
 @blur { md: 12px; }
@@ -44,7 +49,7 @@ const DECLARED = `
 @fluid compact { min: 20rem; max: 48rem; }
 `;
 
-describe("no scale ships", () => {
+describe("no scale ships but the elevation shadows", () => {
 	it("a named-token class resolves to nothing on a bare theme", () => {
 		expect(compileClasses(TOKEN_CLASSES).rules).toEqual([]);
 	});
@@ -52,6 +57,12 @@ describe("no scale ships", () => {
 	it("every one of them comes back once a directive names the token", () => {
 		const { rules } = compileClasses(TOKEN_CLASSES, DECLARED);
 		expect(rules).toHaveLength(TOKEN_CLASSES.length);
+	});
+
+	it("the elevation shadows need no directive, the one scale that ships", () => {
+		const elevation = Object.keys(DEFAULT_SHADOWS).map((step) => `shadow-${step}`);
+		expect(elevation.length).toBeGreaterThan(0);
+		expect(compileClasses(elevation).rules).toHaveLength(elevation.length);
 	});
 
 	it("keyword and arbitrary forms need no theme", () => {

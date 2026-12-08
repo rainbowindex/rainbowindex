@@ -5,7 +5,9 @@
  */
 
 import { describe, expect, test } from "vitest";
-import { expectMigrated, migrate, expectStep } from "./helpers.js";
+import { expectInOrder } from "../helpers/order.js";
+import { occurrences } from "../helpers/text.js";
+import { expectMigrated, expectSteps, migrate } from "./helpers.js";
 
 describe("comments", () => {
 	test("a license header stays on top, and the rules keep their comments as written", () => {
@@ -60,7 +62,7 @@ describe("comments", () => {
 			"/* Rewritten to a @color variant — the class names keep working. */\n/* `dark:` follows `.dark`, as it did under Tailwind. */\n@color dark {",
 		);
 		expect(result.css).toContain("/* Hover or focus. */\n@custom hocus (&:hover, &:focus);");
-		expect(result.css.match(/Rewritten to a @color variant/g)).toHaveLength(1);
+		expect(occurrences(result.css, "Rewritten to a @color variant")).toBe(1);
 		expect(result.css.trimEnd().endsWith("*/")).toBe(false);
 		expectMigrated(result.css);
 	});
@@ -79,7 +81,7 @@ describe("comments", () => {
 		expect(result.css).toContain(
 			"@color {\n\t/* Brand palette, from Figma. */\n\tbrand: oklch(0.6 0.2 250);\n}",
 		);
-		expect(result.css.match(/Brand palette/g)).toHaveLength(1);
+		expect(occurrences(result.css, "Brand palette")).toBe(1);
 		expectMigrated(result.css);
 	});
 
@@ -90,9 +92,7 @@ describe("comments", () => {
 @import "tw-animate-css";
 .a { color: red; }`);
 		expect(result.css).toContain('/* Animations for the dialog. */\n@import "tw-animate-css";');
-		expect(result.css.indexOf("Animations for the dialog")).toBeLessThan(
-			result.css.indexOf("@color {"),
-		);
+		expectInOrder(result.css, ["Animations for the dialog", "@color {"]);
 	});
 
 	test("a comment above a statement that is dropped goes with it", () => {
@@ -101,7 +101,7 @@ describe("comments", () => {
 @plugin "@tailwindcss/typography";
 .a { color: red; }`);
 		expect(result.css).not.toContain("Prose styles for the blog");
-		expectStep(result, "@plugin", { kind: "at-rule/plugin" });
+		expectSteps(result, [{ found: '@plugin "@tailwindcss/typography"', kind: "at-rule/plugin" }]);
 	});
 
 	test("a note on a statement's own line, and a heading set off by a blank line, stay where they were", () => {
@@ -134,6 +134,6 @@ describe("comments", () => {
 @source not inline("container");
 .a { color: red; }`);
 		expect(result.css).not.toContain("Keep the container class out");
-		expectStep(result, "not inline", { kind: "source/not-inline" });
+		expectSteps(result, [{ found: '@source not inline("container")', kind: "source/not-inline" }]);
 	});
 });

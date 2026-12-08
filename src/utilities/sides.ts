@@ -1,17 +1,11 @@
 /**
  * Which CSS properties each directional family writes, and the roots its sides
- * are spelled as.
- *
- * The utility generators emit their declarations from these maps
- * (utilities/spacing.ts, borders.ts), and the registration rows register their keys
- * as roots (utilities/roots/). `ri()`'s claims are generated from what the
- * generators emit, so they follow these maps through the engine; the border side
- * roots `ri()` reads come from `pnpm gen roots` (vocabulary/root-names.generated.ts).
+ * are spelled as: each map's keys are roots, and its values the properties a
+ * class of that root writes.
  *
  * Every map below is built from one side table, so a side added to it is a side
  * every family has. Where each logical property lands physically, which the
- * `-physical-` infix writes, is the vocabulary's (vocabulary/properties.ts,
- * `LOGICAL_TO_PHYSICAL`), which the cascade reads too.
+ * `-physical-` infix writes, is the vocabulary's, not this module's.
  */
 
 import type { Position } from "../vocabulary/properties.js";
@@ -111,13 +105,20 @@ export const BORDER_SIDE_COLORS = sideMap(
 /** A corner's two logical ends: the block end first, as its property spells it. */
 const CORNER_ENDS = ["start", "end"] as const;
 
+/** One end of a corner's block or inline side. */
+type CornerEnd = (typeof CORNER_ENDS)[number];
+
+/** The radius property of the corner where a block end meets an inline end. */
+const cornerProperty = (block: CornerEnd, inline: CornerEnd): string =>
+	`border-${block}-${inline}-radius`;
+
 /** The corners an edge touches, in the order the radius properties list them. */
 function cornersOf(position: Position | ""): string[] {
 	const corners: string[] = [];
 	for (const block of CORNER_ENDS) {
 		for (const inline of CORNER_ENDS) {
 			if (position === `block-${block}` || position === `inline-${inline}`) {
-				corners.push(`border-${block}-${inline}-radius`);
+				corners.push(cornerProperty(block, inline));
 			}
 		}
 	}
@@ -134,23 +135,27 @@ export const ROUNDED_SIDE: PropertyMap = Object.freeze(
 	),
 );
 
-/** `rounded-<corner>` → one corner: the two sides it joins, block side first. */
+/**
+ * `rounded-<corner>` → one corner, named by the ends of the two sides it joins,
+ * block side first: `tl` is where the block start meets the inline start.
+ */
+const CORNERS: Readonly<Record<string, readonly [block: CornerEnd, inline: CornerEnd]>> = {
+	tl: ["start", "start"],
+	tr: ["start", "end"],
+	bl: ["end", "start"],
+	br: ["end", "end"],
+	ss: ["start", "start"],
+	se: ["start", "end"],
+	es: ["end", "start"],
+	ee: ["end", "end"],
+};
+
+/** `rounded-<corner>` → the one corner it rounds ({@link CORNERS}). */
 export const ROUNDED_CORNER: PropertyMap = Object.freeze(
 	Object.fromEntries(
-		Object.entries({
-			tl: ["t", "l"],
-			tr: ["t", "r"],
-			bl: ["b", "l"],
-			br: ["b", "r"],
-			ss: ["bs", "s"],
-			se: ["bs", "e"],
-			es: ["be", "s"],
-			ee: ["be", "e"],
-		}).map(([corner, [block, inline]]) => {
-			const [property] = cornersOf(SIDES[block]).filter((p) =>
-				cornersOf(SIDES[inline]).includes(p),
-			);
-			return [`rounded-${corner}`, Object.freeze([property])];
-		}),
+		Object.entries(CORNERS).map(([corner, [block, inline]]) => [
+			`rounded-${corner}`,
+			Object.freeze([cornerProperty(block, inline)]),
+		]),
 	),
 );

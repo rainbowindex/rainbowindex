@@ -13,35 +13,36 @@
  * every `@color` has merged. So such a value is read as its sides
  * ({@link PendingColor}), which the draft theme holds (foundation.ts'
  * `ThemeDraft`) until {@link finishColors}, `@color`'s registry `finish`,
- * writes each one by the rule every reader of a name follows (`colorNamed`,
- * theme/colors.ts). The finished theme holds no pending value.
+ * writes each one by what a name means as an alias source (`colorNamed`,
+ * theme/color/colors.ts). The finished theme holds no pending value.
  */
 
-import { trimCSSWhitespace } from "../chars.js";
-import { mixColorAlpha, parseAlphaPercent } from "../css/alpha.js";
+import { asciiLowercase } from "../chars.js";
+import { parseAlphaPercent } from "../css/alpha.js";
 import { wholeCall } from "../css/calls.js";
-import { COLOR_FUNCTIONS, keyword } from "../css/keywords.js";
+import { COLOR_FUNCTIONS } from "../css/keywords.js";
 import { VALUE_TEXT } from "../css/lexer.js";
 import { CSS_NAME_RE } from "../css/names.js";
 import { readHue, readNumber } from "../css/numbers.js";
 import {
-	type Span,
 	splitTopLevelSpans,
 	topLevelCSSWords,
 	topLevelIndexOf,
 	trimSpan,
 } from "../css/top-level.js";
-import { type Diagnostic, diagnostic } from "../diagnostics.js";
-import { wrapHue } from "../theme/color-space.js";
-import { HEX_COLOR_RE } from "../theme/color-text.js";
+import { trimCSSWhitespace } from "../css/whitespace.js";
+import { type Diagnostic, diagnostic, type Span } from "../diagnostics.js";
+import { mixColorAlpha } from "../theme/color/color-mix.js";
+import { wrapHue } from "../theme/color/color-space.js";
+import { HEX_COLOR_RE } from "../theme/color/color-text.js";
 import {
 	type ColorDefinition,
 	colorNamed,
 	colorVariable,
 	colorVariableName,
 	resolveAliasTarget,
-} from "../theme/colors.js";
-import { COLOR_VAR_REF_RE } from "../theme/token-refs.js";
+} from "../theme/color/colors.js";
+import { COLOR_VAR_REF_RE } from "../theme/tokens/token-refs.js";
 import { splitColorStop } from "../vocabulary/colors.js";
 import { checkAliases } from "./aliases.js";
 import type { ReportAbout, ThemeDraft } from "./foundation.js";
@@ -56,7 +57,10 @@ import type { BodyReport } from "./report.js";
  * writes once the palette is whole, or CSS text, written as it stands — with
  * the `/alpha` after it, which either is mixed into ({@link mixColorAlpha}).
  */
-export type ColorSide = ({ readonly name: string } | { readonly text: string }) & {
+export type ColorSide = (
+	| { readonly kind: "name"; readonly name: string }
+	| { readonly kind: "text"; readonly text: string }
+) & {
 	readonly alpha?: number;
 };
 
@@ -109,7 +113,7 @@ const COLOR_KEYWORDS: ReadonlySet<string> = new Set(["transparent", "currentcolo
 
 /** Whether a value is one of {@link COLOR_KEYWORDS}, in any case, as CSS reads them. */
 function isColorKeyword(value: string): boolean {
-	return COLOR_KEYWORDS.has(keyword(value));
+	return COLOR_KEYWORDS.has(asciiLowercase(value));
 }
 
 /**
@@ -131,8 +135,8 @@ function isColorCall(text: string): boolean {
  * A stop shorthand (`theme-700`) is its variable, and the variable alone
  * (`var(--color-brand)`) the name it is the longhand of. A bare name — the same
  * grammar a key is, so `café/50` reads `café` — is a name, which
- * {@link finishColors} writes once the palette is whole, by the rule every
- * reader of a name follows ({@link colorNamed}). The CSS keywords, hex, a colour
+ * {@link finishColors} writes once the palette is whole, by what a name means
+ * as an alias source ({@link colorNamed}). The CSS keywords, hex, a colour
  * function and any other `var()` — the author's own — are text, written as they
  * stand.
  */
@@ -140,13 +144,13 @@ function readColor(text: string): ColorSide | null {
 	const { base, alpha: percent } = splitColorAlpha(text);
 	const alpha = percent === undefined ? {} : { alpha: percent };
 	const stop = stopReference(base);
-	if (stop !== null) return { text: stop, ...alpha };
+	if (stop !== null) return { kind: "text", text: stop, ...alpha };
 	const variable = colorVariableName(base);
-	if (variable !== null) return { name: variable, ...alpha };
+	if (variable !== null) return { kind: "name", name: variable, ...alpha };
 	if (isColorKeyword(base) || HEX_COLOR_RE.test(base) || isColorCall(base)) {
-		return { text: base, ...alpha };
+		return { kind: "text", text: base, ...alpha };
 	}
-	return CSS_NAME_RE.test(base) ? { name: base, ...alpha } : null;
+	return CSS_NAME_RE.test(base) ? { kind: "name", name: base, ...alpha } : null;
 }
 
 /**
@@ -158,7 +162,7 @@ function readColor(text: string): ColorSide | null {
  * palette entry still pending answers as a written one would.
  */
 function writeSide(side: ColorSide, palette: Readonly<Record<string, DraftColor>>): string {
-	const color = "text" in side ? side.text : nameValue(side.name, palette);
+	const color = side.kind === "text" ? side.text : nameValue(side.name, palette);
 	if (side.alpha === undefined) return color;
 	// `mixColorAlpha` refuses a CSS-wide keyword, which no alpha can modify
 	// (`@color { x: inherit/50 }`); the keyword is then the whole value, as it is
@@ -174,7 +178,7 @@ function nameValue(name: string, palette: Readonly<Record<string, DraftColor>>):
 }
 
 /** A pending value written against the whole palette: `explicit`, or a `pair`. */
-function written(
+function writeSides(
 	{ light, dark }: PendingColor,
 	palette: Readonly<Record<string, DraftColor>>,
 ): ColorDefinition {
@@ -292,8 +296,8 @@ function generativeColor(
  */
 function oneColor(value: string, side: ColorSide): DraftColor {
 	if (side.alpha === undefined) {
-		if ("text" in side && isColorKeyword(side.text)) return { type: "keyword", value };
-		if ("name" in side && side.name === value) return { type: "alias", source: value };
+		if (side.kind === "text" && isColorKeyword(side.text)) return { type: "keyword", value };
+		if (side.kind === "name" && side.name === value) return { type: "alias", source: value };
 	}
 	return { type: "sides", light: side };
 }
@@ -404,12 +408,14 @@ export function finishColors(theme: Pick<ThemeDraft, "colors">, about: ReportAbo
 		}
 		for (const side of def.dark === undefined ? [def.light] : [def.light, def.dark]) {
 			const referenced =
-				"name" in side ? [side.name] : [...side.text.matchAll(COLOR_VAR_REF_RE)].map((m) => m[1]);
+				side.kind === "name"
+					? [side.name]
+					: [...side.text.matchAll(COLOR_VAR_REF_RE)].map((m) => m[1]);
 			for (const ref of referenced) {
 				if (draft[ref]?.type === "generative") unanswered.push([name, noStop(name, ref)]);
 			}
 		}
-		palette[name] = written(def, draft);
+		palette[name] = writeSides(def, draft);
 	}
 	validateColorAliases(palette, about);
 	for (const [name, found] of unanswered) about("color", name, found);

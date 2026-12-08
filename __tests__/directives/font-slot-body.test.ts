@@ -12,7 +12,7 @@
 
 import { describe, expect, it } from "vitest";
 import { withCode } from "../helpers/diagnostics.js";
-import { nestedSlot, readFontSlots } from "../helpers/directive-bodies.js";
+import { nestedSlot, parseFontBody } from "../helpers/directive-bodies.js";
 import { file } from "../helpers/fonts.js";
 import { readTheme } from "../helpers/theme.js";
 
@@ -58,23 +58,29 @@ describe("an @font slot's metrics", () => {
 			},
 		],
 	])("reads %s", (_reading, body, metrics) => {
-		expect(nestedSlot('"Inter" from google', body)).toMatchObject({ slot: { metrics }, codes: [] });
+		expect(nestedSlot('"Inter" from google', body, "google")).toMatchObject({
+			slot: { metrics },
+			codes: [],
+		});
 	});
 
 	it.each([
 		["a partial value", 'metrics: "Arial" 105 92;'],
 		["an empty quoted name, rather than silently disabling them", 'metrics: "";'],
 	])("ignore %s, and say so (RI-1220)", (_value, body) => {
-		expect(nestedSlot('"Inter" from google', body)).toMatchObject({
+		expect(nestedSlot('"Inter" from google', body, "google")).toMatchObject({
 			slot: { metrics: { kind: "auto" } },
 			codes: ["RI-1220"],
 		});
 	});
 
 	it("are not stored on a stack the OS loads, which has none, and say so (RI-1220)", () => {
-		const { slot, codes } = nestedSlot('"Inter", ui-sans-serif', 'metrics: "Arial" 100 90 22 0;');
+		const { slot, codes } = nestedSlot(
+			'"Inter", ui-sans-serif',
+			'metrics: "Arial" 100 90 22 0;',
+			"manual",
+		);
 		expect(codes).toEqual(["RI-1220"]);
-		expect(slot.kind).toBe("manual");
 		expect(slot).not.toHaveProperty("metrics");
 	});
 
@@ -82,7 +88,11 @@ describe("an @font slot's metrics", () => {
 	describe("fallback", () => {
 		it("reads a quoted name as CSS reads a string, escapes and all", () => {
 			expect(
-				nestedSlot('"Inter" from google', String.raw`metrics: 'Bob\'s Font' 100 90 22 0;`),
+				nestedSlot(
+					'"Inter" from google',
+					String.raw`metrics: 'Bob\'s Font' 100 90 22 0;`,
+					"google",
+				),
 			).toMatchObject({
 				slot: { metrics: { kind: "manual", fallback: "Bob's Font", sizeAdjust: 100 } },
 				codes: [],
@@ -90,7 +100,9 @@ describe("an @font slot's metrics", () => {
 		});
 
 		it("keeps a name's words apart only at CSS whitespace", () => {
-			expect(nestedSlot('"Inter" from google', 'metrics: "Segoe UI" 100 90 22 0;')).toMatchObject({
+			expect(
+				nestedSlot('"Inter" from google', 'metrics: "Segoe UI" 100 90 22 0;', "google"),
+			).toMatchObject({
 				slot: { metrics: { kind: "manual", fallback: "Segoe UI", lineGap: 0 } },
 				codes: [],
 			});
@@ -100,28 +112,28 @@ describe("an @font slot's metrics", () => {
 
 describe("an @font slot", () => {
 	it("keeps a quoted features list, whose quotes are inert in the emitted CSS", () => {
-		expect(nestedSlot('"Inter", ui-sans-serif', 'features: "cv11", "ss01";').slot.features).toBe(
-			'"cv11", "ss01"',
-		);
+		const { slot } = nestedSlot('"Inter", ui-sans-serif', 'features: "cv11", "ss01";', "manual");
+		expect(slot.features).toBe('"cv11", "ss01"');
 	});
 
 	it("takes no face entries on a provider's slot, and says so (RI-1204)", () => {
 		const { slot, codes } = nestedSlot(
 			'"Inter" from google',
 			'face { src: url("/fonts/Inter.woff2"); }',
+			"google",
 		);
 		expect(codes).toEqual(["RI-1204"]);
-		expect(slot.kind).toBe("google");
 		expect(slot.face.source).toEqual({ kind: "google" }); // the provider's own
 	});
 
 	it("takes no preload on a provider's slot, and says so (RI-1219)", () => {
-		expect(nestedSlot('"Inter" from google', "preload: true;").codes).toEqual(["RI-1219"]);
+		expect(nestedSlot('"Inter" from google', "preload: true;", "google").codes).toEqual([
+			"RI-1219",
+		]);
 	});
 
 	it("still reports its body's problems when it holds the system stack", () => {
-		const { slot, warnings, codes } = nestedSlot("system", "preload: true; subzet: latin;");
-		expect(slot.kind).toBe("system");
+		const { warnings, codes } = nestedSlot("system", "preload: true; subzet: latin;", "system");
 		expect(codes).toEqual(["RI-1217", "RI-1219"]);
 		expect(withCode(warnings, "RI-1217")).toEqual([expect.stringContaining('"subzet"')]);
 	});
@@ -132,6 +144,7 @@ describe("an @font slot", () => {
 		const { warnings } = nestedSlot(
 			'"Brand"',
 			'weight: heavy; subzet: latin; face { src: url("/a.woff2"); style: slanted; } metrics: bogus 1;',
+			"local",
 		);
 		expect(warnings).toEqual([
 			expect.stringContaining('"heavy", which names no weight'),
@@ -148,8 +161,8 @@ describe("an @font slot's declarations", () => {
 		["a system", "system", "system"],
 		["a manual stack's", '"Inter", sans-serif', "manual"],
 		["a reference's", "var(--font-x)", "reference"],
-	])("takes no unicode-range on %s slot, and says so (RI-1219)", (_slot, family, kind) => {
-		const { warnings, codes } = nestedSlot(family, "unicode-range: U+0-FF;");
+	] as const)("takes no unicode-range on %s slot, and says so (RI-1219)", (_slot, family, kind) => {
+		const { warnings, codes } = nestedSlot(family, "unicode-range: U+0-FF;", kind);
 		expect(codes).toEqual(["RI-1219"]);
 		expect(warnings).toEqual([expect.stringContaining(`no effect on ${kind} fonts`)]);
 	});
@@ -158,12 +171,13 @@ describe("an @font slot's declarations", () => {
 		const { codes } = nestedSlot(
 			'"Inter" from google',
 			'unicode-range: "U+0-FF} .evil{color:red; }\n',
+			"google",
 		);
 		expect(codes).toEqual(["RI-1217"]);
 	});
 
 	it("reports an option it does not know (RI-1217)", () => {
-		const { warnings, codes } = nestedSlot('"Inter" from google', "fallbak: sans-serif;");
+		const { warnings, codes } = nestedSlot('"Inter" from google', "fallbak: sans-serif;", "google");
 		expect(codes).toEqual(["RI-1217"]);
 		expect(withCode(warnings, "RI-1217")).toEqual([expect.stringContaining('"fallbak"')]);
 	});
@@ -171,45 +185,47 @@ describe("an @font slot's declarations", () => {
 	// The spellings from before 0.5 were deprecated in 0.4.1 with a two-minor
 	// window, and 0.5, 0.6 and 0.7 have shipped: each is now an entry the
 	// grammar does not know, reported as one and read into nothing.
+	// A stack the OS loads loads no font, so it has no metrics to read.
+	const GOOGLE = { kind: "google", metrics: { kind: "auto" } } as const;
+	const STACK = { kind: "manual", metrics: undefined } as const;
 	it.each([
-		["from system", '"Whatever" from system', "", 1],
-		["fallback:", '"Inter" from google', "fallback: Arial, sans-serif;", 1],
-		["unicodeRange:", '"Inter" from google', "unicodeRange: U+0000-00FF;", 1],
-		["subset:", '"Inter" from google', "subset: latin;", 1],
+		["from system", '"Whatever" from system', "", 1, STACK],
+		["fallback:", '"Inter" from google', "fallback: Arial, sans-serif;", 1, GOOGLE],
+		["unicodeRange:", '"Inter" from google', "unicodeRange: U+0000-00FF;", 1, GOOGLE],
+		["subset:", '"Inter" from google', "subset: latin;", 1, GOOGLE],
 		[
 			"the five-key metrics cluster",
 			'"Inter" from google',
 			"sizeAdjust: 107.64; ascent: 90.49; descent: 22.48; lineGap: 0; metricsFallback: Arial;",
 			5,
+			GOOGLE,
 		],
-	])(
+	] as const)(
 		"reports the pre-0.5 spelling %s as RI-1217 and reads nothing from it",
-		(_form, family, body, count) => {
-			const { slot, codes } = nestedSlot(family, body);
+		(_form, family, body, count, { kind, metrics }) => {
+			const { slot, codes } = nestedSlot(family, body, kind);
 			expect(codes).toEqual(Array(count).fill("RI-1217"));
-			const google = family.includes("google");
-			expect(slot.kind).toBe(google ? "google" : "manual");
 			expect(slot.fallback).toEqual([]);
-			// A stack the OS loads loads no font, so it has no metrics to read.
-			expect(slot.metrics).toEqual(google ? { kind: "auto" } : undefined);
+			expect("metrics" in slot ? slot.metrics : undefined).toEqual(metrics);
 		},
 	);
 
 	it("reports the removed `@face { … }` block (RI-1217) and reads no face from it", () => {
-		const { slot, codes } = nestedSlot(
+		// Read as a stack the OS loads: a slot with no face.
+		const { codes } = nestedSlot(
 			'"Satoshi"',
 			'weight: 300 900; @face { src: "/fonts/Satoshi.woff2"; style: normal; }',
+			"manual",
 		);
 		expect(codes).toEqual(["RI-1217"]);
-		expect(slot.kind).toBe("manual");
 	});
 
 	it("reports the removed `italic:` shorthand as an option it does not know (RI-1217)", () => {
 		const { slot, warnings } = nestedSlot(
 			'"Satoshi"',
 			'face: url("/fonts/Satoshi.woff2"); italic: "/fonts/Satoshi-Italic.woff2";',
+			"local",
 		);
-		expect(slot.kind).toBe("local");
 		expect(slot.faces).toHaveLength(1);
 		expect(warnings).toEqual([expect.stringContaining('Unknown @font option "italic"')]);
 	});
@@ -218,6 +234,7 @@ describe("an @font slot's declarations", () => {
 		const { slot, warnings, codes } = nestedSlot(
 			'"Satoshi"',
 			'weight: 400 { face: url("/hidden.woff2"); } face: url("/real.woff2");',
+			"local",
 		);
 		expect(slot.faces.map((face) => face.source)).toEqual([file("/real.woff2")]);
 		expect(codes).toEqual(["RI-1217"]);
@@ -225,8 +242,7 @@ describe("an @font slot's declarations", () => {
 	});
 
 	it("reports a face entry with no source (RI-1217)", () => {
-		const { slot, warnings, codes } = nestedSlot('"Satoshi"', "face { style: italic; }");
-		expect(slot.kind).toBe("manual");
+		const { warnings, codes } = nestedSlot('"Satoshi"', "face { style: italic; }", "manual");
 		expect(codes).toEqual(["RI-1217"]);
 		expect(withCode(warnings, "RI-1217")).toEqual([expect.stringContaining("no `src:`")]);
 	});
@@ -237,6 +253,7 @@ describe("an @font slot's declarations", () => {
 		const { slot, codes } = nestedSlot(
 			'"Inter" from google',
 			"weight: 400 700\n display: optional;",
+			"google",
 		);
 		expect(codes).toEqual(["RI-1217"]);
 		expect(slot.face.weight).toBeUndefined();
@@ -259,13 +276,14 @@ describe("an @font face block's entries", () => {
 		const { slot, codes } = nestedSlot(
 			'"Brand"',
 			'face { src: url("/b.woff2"); weight: 100\n\t\t900; }',
+			"local",
 		);
 		expect(codes).toEqual([]);
 		expect(slot).toMatchObject({ faces: [{ weight: { text: "100\n\t\t900" } }] });
 	});
 
 	it("say so when a declaration runs on into the next line's own, as the slot's do", () => {
-		const read = readFontSlots(
+		const read = parseFontBody(
 			'sans { family: "Brand"; face { src: url("/b.woff2"); weight: 400\n\t\tstyle: italic; } }',
 		);
 		expect(read.codes).toEqual(["RI-1217"]);

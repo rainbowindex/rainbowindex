@@ -5,10 +5,10 @@
  */
 
 import { describe, expect, test } from "vitest";
-import { analyzeProjectCSS } from "../../src/compile/analyze.js";
 import { THEME_SCALES } from "../../src/editor/scales.js";
-import { BARE_SCALE_KEY } from "../../src/entries/editor.js";
 import { listThemeTokens } from "../../src/editor/tokens.js";
+import { BARE_SCALE_KEY } from "../../src/entries/editor.js";
+import { shippedDefaults, themeOf } from "../helpers/theme.js";
 
 describe("THEME_SCALES", () => {
 	test("lists each named scale once, the palette, the spacing base and the ranges apart", () => {
@@ -45,14 +45,18 @@ describe("THEME_SCALES", () => {
 	});
 
 	test("names a field the session's tokens hold, for every row", () => {
-		const tokens = listThemeTokens(analyzeProjectCSS("").theme);
+		const tokens = listThemeTokens(shippedDefaults());
 		for (const { directive, field } of THEME_SCALES)
 			expect(tokens, directive).toHaveProperty(field);
 	});
 
 	test("lifts a block exactly where the theme makes a utility of it", () => {
 		for (const { directive, prefix, liftsBlocks } of THEME_SCALES) {
-			const { theme } = analyzeProjectCSS(`@${directive} {\n\tlifted {\n\t\tcolor: red;\n\t}\n}\n`);
+			// Where no block is lifted, @breakpoint (RI-1053) and @font (RI-1221) say
+			// they skipped one.
+			const theme = themeOf(`@${directive} {\n\tlifted {\n\t\tcolor: red;\n\t}\n}\n`, {
+				expecting: ["RI-1053", "RI-1221"],
+			});
 			const made = theme.customUtilities.map(({ name }) => name);
 			expect(made, directive).toEqual(liftsBlocks ? [`${prefix}-lifted`] : []);
 		}

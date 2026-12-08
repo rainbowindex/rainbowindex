@@ -1,5 +1,5 @@
 /**
- * The reference ramp (theme/ramp.ts): a generative colour's stops, sampled from
+ * The reference ramp (theme/color/ramp.ts): a generative colour's stops, sampled from
  * one even-APCA lightness curve, and `appearances`, the one statement of what a
  * colour writes in each appearance — a ramp's dark stop is the lightness of its
  * mirror stop (`1000 - suffix`) in the light stop's own tone. The stops are
@@ -8,13 +8,15 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { apcaContrast, cssColorApcaY, oklchApcaY } from "../../src/theme/apca.js";
-import { formatOklch, gamutSafeChroma } from "../../src/theme/color-space.js";
-import type { ColorDefinition, GenerativeColor } from "../../src/theme/colors.js";
-import type { ColorStop } from "../../src/theme/ramp.js";
+import { apcaContrast, cssColorApcaY, oklchApcaY } from "../../src/theme/color/apca.js";
+import { formatOklch, gamutSafeChroma } from "../../src/theme/color/color-space.js";
+import type { GenerativeColor } from "../../src/theme/color/colors.js";
+import type { ColorStop } from "../../src/theme/color/ramp.js";
 import { DEFAULT_DARK_CONFIG } from "../../src/theme/dark-mode.js";
-import { appearances, REFERENCE_STOPS, rampStops } from "../../src/theme/ramp.js";
+import { appearances } from "../../src/theme/color/appearances.js";
+import { REFERENCE_STOPS, rampStops } from "../../src/theme/color/ramp.js";
 import { FIXTURE_COLORS, NEUTRAL, VIVID } from "../helpers/fixture-colors.js";
+import { DARK_OFF, paletteOf } from "./palette.js";
 
 /** A chroma that fits the sRGB gamut at every lightness, so no stop is clamped. */
 const MUTED: GenerativeColor = { type: "generative", chroma: 0.05, hue: 92, parabolic: true };
@@ -208,14 +210,12 @@ describe("a ramp stop's dark side", () => {
 });
 
 describe("appearances", () => {
-	const off = { ...DEFAULT_DARK_CONFIG, mode: "off" as const };
-
 	it("gives a ramp a mirrored dark stop, and none when fixed or under mode: off", () => {
 		expect(appearances(VIVID, 500, DEFAULT_DARK_CONFIG)?.dark).toMatch(/^oklch\(/);
 		expect(
 			appearances({ ...VIVID, dark: { strategy: "fixed" } }, 500, DEFAULT_DARK_CONFIG)?.dark,
 		).toBeNull();
-		expect(appearances(VIVID, 500, off)?.dark).toBeNull();
+		expect(appearances(VIVID, 500, DARK_OFF)?.dark).toBeNull();
 		expect(appearances(VIVID, null, DEFAULT_DARK_CONFIG)).toBeNull();
 	});
 
@@ -231,17 +231,14 @@ describe("appearances", () => {
 		}
 	});
 
-	it("gives a pair its dark side unless mode is off, and a single value none", () => {
-		const pair: ColorDefinition = { type: "pair", light: "#fff", dark: "#000" };
+	it("gives a pair its dark side unless mode is off, a single value none, and a keyword nothing", () => {
+		const { pair, single, clear } = paletteOf(
+			"pair: #fff / #000; single: #f00; clear: transparent;",
+		);
 		expect(appearances(pair, null, DEFAULT_DARK_CONFIG)).toEqual({ light: "#fff", dark: "#000" });
-		expect(appearances(pair, null, off)).toEqual({ light: "#fff", dark: null });
-		expect(appearances({ type: "explicit", value: "red" }, null, DEFAULT_DARK_CONFIG)).toEqual({
-			light: "red",
-			dark: null,
-		});
-		expect(
-			appearances({ type: "keyword", value: "transparent" }, null, DEFAULT_DARK_CONFIG),
-		).toBeNull();
+		expect(appearances(pair, null, DARK_OFF)).toEqual({ light: "#fff", dark: null });
+		expect(appearances(single, null, DEFAULT_DARK_CONFIG)).toEqual({ light: "#f00", dark: null });
+		expect(appearances(clear, null, DEFAULT_DARK_CONFIG)).toBeNull();
 	});
 });
 

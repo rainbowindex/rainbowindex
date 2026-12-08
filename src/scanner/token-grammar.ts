@@ -31,7 +31,7 @@ const IMPORTANT_SUFFIX = /!?/.source;
  * `grid-cols-[[full-start]_1fr_[full-end]]`. Deeper nesting is not expressible
  * in a regex and is not a shape anyone writes. The group expander reads the same
  * bracket by depth through the compiler's own matcher (vocabulary/grammar.ts,
- * `endOfBracket`); this is the regex approximation of it, and every bracket the
+ * `bracketClose`); this is the regex approximation of it, and every bracket the
  * grammar and its filters spell is one of the three bodies below.
  *
  * - A variant's bracket nests over anything but a line break (`SPACED_BODY`), so

@@ -402,7 +402,12 @@ Examples:
 	},
 };
 
+/** Whether `name` is a subcommand: a key of the table. */
+export function isSubcommand(name: string): name is Subcommand {
+	return Object.hasOwn(COMMANDS, name);
+}
+
 /** Every command by name, in the table's order, as the help screens and the flag map read them all alike. */
-export const SPECS: readonly (readonly [Subcommand, CommandHelp])[] = (
-	Object.keys(COMMANDS) as Subcommand[]
-).map((name) => [name, COMMANDS[name]]);
+export const SPECS: readonly (readonly [Subcommand, CommandHelp])[] = Object.keys(COMMANDS)
+	.filter(isSubcommand)
+	.map((name) => [name, COMMANDS[name]]);

@@ -15,33 +15,18 @@ import {
 	attachWatcher,
 	type FileScanResult,
 	type FileWatcher,
+	inIgnoredFolder,
 	MAX_FILE_SIZE,
 	ScanCache,
 	type ScanPlan,
 } from "../../src/scanner/scan-cache.js";
-import {
-	collectProjectClasses,
-	globSource,
-	resolveSourceFilesAsync,
-} from "../../src/scanner/sources.js";
-import { DiagnosticSink } from "../../src/sink.js";
+import { globSource, resolveSourceFilesAsync } from "../../src/scanner/sources.js";
 import type { SourceDirective } from "../../src/theme/resolved-theme.js";
-import { codesOf, withCode } from "../helpers/diagnostics.js";
-import { testProject, write } from "../helpers/test-project.js";
+import { withCode } from "../helpers/diagnostics.js";
+import { rewrite, testProject, write } from "../helpers/test-project.js";
+import { scanProject } from "./project-scan.js";
 
 const SOURCES: SourceDirective[] = [globSource("src/**/*.tsx")];
-
-/**
- * What a build's scan of `sources` under `root` yields (`collectProjectClasses`):
- * the classes, and what the scan raised, deduplicated and held to a budget as a
- * compile's warnings are. The project safelists no dependency, so `sources` are
- * all it reads.
- */
-async function scanProject(sources: readonly SourceDirective[], root: string, cache?: ScanCache) {
-	const sink = new DiagnosticSink();
-	const scanned = await collectProjectClasses(sources, [], root, sink, cache);
-	return { ...scanned, diagnostics: sink.diagnostics };
-}
 
 /**
  * A read held back while `hold` is set, so a test can move the file under it;
@@ -101,8 +86,8 @@ describe("a file's scan", () => {
 			"src/A.tsx": '<div className="flex items-center">',
 			"src/B.tsx": '<div className="underline">',
 		});
-		const first = await scanProject(SOURCES, root);
-		const second = await scanProject(SOURCES, root);
+		const first = await scanProject(root, SOURCES);
+		const second = await scanProject(root, SOURCES);
 		expect([...second.classes].sort()).toEqual([...first.classes].sort());
 		expect(second.classes).toContain("flex");
 		expect(second.classes).toContain("underline");
@@ -115,12 +100,12 @@ describe("a file's scan", () => {
 		// the filesystem's sub-ms precision, which would fake a cache miss.
 		const pinned = new Date(Math.floor(statSync(file).mtimeMs));
 		utimesSync(file, pinned, pinned);
-		await scanProject(SOURCES, root);
+		await scanProject(root, SOURCES);
 		// Same byte length, restored mtime: the cache serves the old result
 		// without re-reading. This fails if the cache stops being consulted.
 		write(root, "src/A.tsx", '<div className="flex-two">');
 		utimesSync(file, pinned, pinned);
-		const { classes } = await scanProject(SOURCES, root);
+		const { classes } = await scanProject(root, SOURCES);
 		expect(classes).toContain("flex-one");
 		expect(classes).not.toContain("flex-two");
 	});
@@ -130,10 +115,10 @@ describe("a file's scan", () => {
 			"src/A.tsx": '<div className="old-class">',
 			"src/B.tsx": '<div className="sibling-class">',
 		});
-		expect((await scanProject(SOURCES, root)).classes).toContain("old-class");
+		expect((await scanProject(root, SOURCES)).classes).toContain("old-class");
 		// A different size and a fresh mtime invalidate the entry.
 		write(root, "src/A.tsx", '<div className="brand-new-class">');
-		const { classes } = await scanProject(SOURCES, root);
+		const { classes } = await scanProject(root, SOURCES);
 		expect(classes).toContain("brand-new-class");
 		expect(classes).not.toContain("old-class");
 		expect(classes).toContain("sibling-class");
@@ -141,23 +126,21 @@ describe("a file's scan", () => {
 
 	test("is read again for a same-size edit with a newer mtime", async () => {
 		const root = testProject();
-		const file = write(root, "src/A.tsx", '<div className="flex-one">');
-		expect((await scanProject(SOURCES, root)).classes).toContain("flex-one");
+		write(root, "src/A.tsx", '<div className="flex-one">');
+		expect((await scanProject(root, SOURCES)).classes).toContain("flex-one");
 		// Same byte length, mtime bumped: kills a cache that compares size alone
 		// (the common editor-save case).
-		write(root, "src/A.tsx", '<div className="flex-two">');
-		const future = new Date(statSync(file).mtimeMs + 5_000);
-		utimesSync(file, future, future);
-		const { classes } = await scanProject(SOURCES, root);
+		rewrite(root, "src/A.tsx", '<div className="flex-two">');
+		const { classes } = await scanProject(root, SOURCES);
 		expect(classes).toContain("flex-two");
 		expect(classes).not.toContain("flex-one");
 	});
 
 	test("replays what reading the file raised", async () => {
 		const root = testProject({ "src/A.tsx": '<div className="hover:{p-1 p-2}">\n' });
-		const first = withCode(await scanProject(SOURCES, root), "RI-1413");
+		const first = withCode(await scanProject(root, SOURCES), "RI-1413");
 		expect(first.length).toBeGreaterThan(0);
-		expect(withCode(await scanProject(SOURCES, root), "RI-1413")).toEqual(first);
+		expect(withCode(await scanProject(root, SOURCES), "RI-1413")).toEqual(first);
 	});
 
 	// Root reads 0o000 files, so the EACCES this relies on never fires.
@@ -170,21 +153,21 @@ describe("a file's scan", () => {
 			// the failure forever.
 			chmodSync(file, 0o000);
 			try {
-				const first = await scanProject(SOURCES, root);
+				const first = await scanProject(root, SOURCES);
 				expect(withCode(first, "RI-1403")).toEqual([expect.stringContaining("Unreadable.tsx")]);
 			} finally {
 				chmodSync(file, 0o644);
 			}
-			const second = await scanProject(SOURCES, root);
+			const second = await scanProject(root, SOURCES);
 			expect(second.classes).toContain("recovered-class");
-			expect(codesOf(second)).not.toContain("RI-1403");
+			expect(second.codes).not.toContain("RI-1403");
 		},
 	);
 
 	test("is kept as a failure when the file is too large (RI-1405), and replayed", async () => {
 		const root = testProject({ "src/big.tsx": "x".repeat(MAX_FILE_SIZE + 1) });
-		expect(codesOf(await scanProject(SOURCES, root))).toEqual(["RI-1405"]);
-		expect(codesOf(await scanProject(SOURCES, root))).toEqual(["RI-1405"]);
+		expect((await scanProject(root, SOURCES)).codes).toEqual(["RI-1405"]);
+		expect((await scanProject(root, SOURCES)).codes).toEqual(["RI-1405"]);
 	});
 });
 
@@ -196,7 +179,7 @@ describe("the class union", () => {
 			"src/A.tsx": '<div className="flex underline">',
 			"src/B.tsx": '<div className="flex italic">',
 		});
-		const scan = async () => (await scanProject(SOURCES, root)).classes;
+		const scan = async () => (await scanProject(root, SOURCES)).classes;
 		expect(await scan()).toEqual(new Set(["flex", "underline", "italic"]));
 
 		// A alone had "underline", so dropping it there drops it everywhere.
@@ -289,7 +272,7 @@ describe("a watcher", () => {
 		});
 		const sources: SourceDirective[] = [...SOURCES, globSource("node_modules/lib/dist/**/*.js")];
 		const cache = new ScanCache();
-		const scan = async (only = sources) => (await scanProject(only, root, cache)).classes;
+		const scan = async (only = sources) => (await scanProject(root, only, { cache })).classes;
 		return { root, cache, scan, file: join(root, "src/App.tsx") };
 	}
 
@@ -444,5 +427,20 @@ describe("a watcher", () => {
 		expect(cache.refresh(file, '<div className="flex grid">')).toBe(true);
 		// The compile that follows reads the refreshed scan, not the file.
 		expect(await scan(SOURCES)).toContain("grid");
+	});
+});
+
+describe("a folder no watcher reports", () => {
+	const root = join("/", "app");
+
+	test.each([
+		["src/App.tsx", [], false],
+		["node_modules/lib/index.js", [], true],
+		["src/.cache/a.js", [], true],
+		["../other/a.js", [], true],
+		["test-results/a.js", [], false],
+		["test-results/a.js", ["test-results"], true],
+	])("%s, past %j: %s", (path, extra, ignored) => {
+		expect(inIgnoredFolder(root, join(root, path), extra)).toBe(ignored);
 	});
 });

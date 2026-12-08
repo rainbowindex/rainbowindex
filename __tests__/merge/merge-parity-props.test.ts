@@ -66,33 +66,28 @@
  * the browser chunk, which is what the generated tables exist to avoid.
  */
 
-import { describe, expect, test } from "vitest";
+import { describe, expect } from "vitest";
 import { PREFIX_LEDGER, STATIC_LEDGER } from "../../scripts/claims/ledgers.mjs";
 import { allowanceOf } from "../../scripts/lib/claims.mjs";
 import type { CompilationSnapshot } from "../../src/merge/snapshot.js";
 import { prefixKey } from "../../src/merge/claim-codec.js";
 import { OVERRIDES } from "../../src/merge/props.js";
 import { readingOf } from "../../src/merge/resolve.js";
-import { BUILTIN_STATIC_PROPS, NAMES_WITH_NO_NEGATIVE } from "../../src/merge/claim-tables.js";
-import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
+import { BUILTIN_STATIC_PROPS } from "../../src/merge/claim-tables.js";
 import { enumerateClassNames } from "../../src/utilities/enumerate.js";
 import { ARBITRARY_TYPE_HINTS } from "../../src/vocabulary/arbitrary.js";
 import { longestRoot, ROOTS } from "../../src/vocabulary/roots.js";
 import { BRAND_COLOR } from "../helpers/fixture-css.js";
 import { claimsFor, snapshotOf } from "../helpers/merge.js";
 import { type Allowed, type Hit, holdRule } from "../helpers/policy.js";
-import { resolveClass } from "../helpers/resolve.js";
-import { defaultTheme, readTheme, themeOf } from "../helpers/theme.js";
+import { rootClasses } from "../helpers/roots.js";
+import { rows } from "../helpers/rows.js";
+import { shippedDefaults, themeOf } from "../helpers/theme.js";
+import { claimedProperty, phantomClaim, readClass } from "./claim-reading.js";
+import { TAILWIND_READS, TAILWIND_WIDTH } from "../vocabulary/tailwind-values.js";
 
 /** What a class's claim may differ from its emission by (scripts/lib/claims.mjs, `allowanceOf`). */
 type Allowance = ReturnType<typeof allowanceOf>;
-
-/**
- * The CSS property a claim names: the claim itself, or what follows its
- * `~family:` namespace, which partitions the merge key and is no part of the
- * property (`namespacedClaim`, merge/claim-codec.ts).
- */
-const claimedProperty = (claim: string): string => claim.replace(/^~[^:]*:/, "");
 
 const NO_ALLOWANCE: Allowance = allowanceOf([], "");
 
@@ -116,33 +111,15 @@ const MODIFIER_VALUE_SHAPES = [
 ];
 
 /**
- * The values vocabulary/value-types.test.ts holds the engine to, recorded from
- * Tailwind 4.3.3 per family: on a width-or-colour, value-or-colour or shadow
- * family each one decides which of the family's two properties a class writes.
- * Swept here so `ri()` is held to whichever the engine writes; that file holds
- * the engine to Tailwind.
+ * Every value vocabulary/tailwind-values.ts records Tailwind 4.3.3's reading of,
+ * per family: on a width-or-colour, value-or-colour or shadow family each one
+ * decides which of the family's two properties a class writes. Swept here so
+ * `ri()` is held to whichever the engine writes; vocabulary/value-types.test.ts
+ * holds the engine to Tailwind. An inset shadow is in neither table: it is the
+ * value `inset-shadow-[…]` is written with.
  */
 const VALUE_COLUMNS = [
-	"[2]",
-	"[1.5]",
-	"[0]",
-	"[2px]",
-	"[.5px]",
-	"[1px_2px]",
-	"[2px_thin]",
-	"[thin]",
-	"[calc(1px*2)]",
-	"[min(1px,2px)]",
-	"[10deg]",
-	"[url(/a.png)]",
-	"[transparent]",
-	"[tomato]",
-	"[canvas]",
-	"[rgb(calc(255*1)_0_0)]",
-	"[light-dark(white,black)]",
-	"[1px_solid_red]",
-	"[0_0_2px_#fff]",
-	"[0_0_2px_red]",
+	...Object.keys({ ...TAILWIND_WIDTH, ...TAILWIND_READS }),
 	"[inset_0_0_2px_#fff]",
 ];
 
@@ -190,9 +167,7 @@ const ARBITRARY_SHAPES = [
 		"(--)",
 	]),
 ];
-const ARBITRARY_NAMES = ROOTS.flatMap((root) =>
-	ARBITRARY_SHAPES.map((shape) => `${root}-${shape}`),
-);
+const ARBITRARY_NAMES = rootClasses(ARBITRARY_SHAPES);
 
 /**
  * `<root>/<modifier>` — a modifier with no value in front of it — crossed with
@@ -396,10 +371,7 @@ function overClaimKey(name: string): string {
 }
 
 describe("emitted declaration properties and resolveProps() claims are the same set", () => {
-	test.each([
-		["default", defaultTheme()],
-		["custom", customTheme],
-	] as const)("%s theme", (_label, theme) => {
+	rows({ "default theme": shippedDefaults(), "custom theme": customTheme }, (_label, theme) => {
 		const snapshot = snapshotOf(theme);
 		const resolveProps = claimsFor(theme);
 		const { classes, templates } = enumerateClassNames(theme);
@@ -423,20 +395,14 @@ describe("emitted declaration properties and resolveProps() claims are the same 
 		for (const name of names) {
 			// Probe warnings are expected for over-approximated candidates; the
 			// helper collects them rather than letting them reach the console.
-			const emitted = resolveClass(name, theme).order;
-			const claims = resolveProps(name);
-			if (emitted.length === 0) {
-				// A class that compiles to nothing must claim nothing, or ri() drops
-				// the class that styles the element in favour of one that does not —
-				// unless a ledger row says why this one cannot be told apart.
-				if (claims.length > 0) {
-					phantomClaims.push({
-						where: overClaimKey(name),
-						text: `${name} emits nothing, claims [${claims.join(", ")}]`,
-					});
-				}
-				continue;
-			}
+			const read = readClass(name, theme, resolveProps);
+			const { emits: emitted, claims } = read;
+			// A class that compiles to nothing must claim nothing, or ri() drops the
+			// class that styles the element in favour of one that does not — unless
+			// a ledger row says why this one cannot be told apart.
+			const phantom = phantomClaim(name, read);
+			if (phantom !== null) phantomClaims.push({ where: overClaimKey(name), text: phantom });
+			if (emitted.length === 0) continue;
 			checked++;
 			const coverage = claimCoverage(emitted, claims, allowanceFor(name, snapshot));
 			for (const property of coverage.unclaimed) {
@@ -465,174 +431,4 @@ describe("emitted declaration properties and resolveProps() claims are the same 
 		// resolver would otherwise pass vacuously.
 		expect(checked).toBeGreaterThan(3000);
 	});
-});
-
-// ---------------------------------------------------------------------------
-// The divergences that are left, each pinned to the shape that causes it
-// ---------------------------------------------------------------------------
-
-/**
- * `ri()` claims from a theme snapshot, which carries the properties each custom
- * utility declares and not the classes it was asked about. Two shapes are
- * outside what that can answer, and both are pinned here rather than left to be
- * rediscovered: the row fails as soon as the shape stops matching, so closing
- * either one deletes its row instead of leaving a stale comment behind.
- *
- * A third was reported and does not exist: a custom functional root over one of
- * the NAMES_WITH_NO_NEGATIVE value forms (`@utility order-*` with
- * `-order-first`) was thought to emit the custom body while claiming nothing.
- * The engine's sign gate runs before any custom utility — `acceptsNegative`
- * reads the built-in table, and a root a project names `order-*` is still that
- * root — so the class emits nothing and claims nothing. The sweep below holds
- * that, and the one after it holds the shape that *was* real: a custom STATIC
- * over one of those names, whose claim used to follow the sign into a class
- * that compiles to no rule at all.
- *
- * Writing the sign into the declared name is the one way to give such a class a
- * meaning (`@utility -order-first { … }`), and then both sides read that body;
- * __tests__/utilities/custom-utility/definition.test.ts ("a @utility name can
- * carry the sign") holds it.
- */
-interface Divergence {
-	name: string;
-	css: string;
-	cls: string;
-	/** The properties the engine emits, in order. */
-	emits: string[];
-	/** The properties ri() claims. */
-	claims: string[];
-	reason: string;
-}
-
-const KNOWN_DIVERGENCES: readonly Divergence[] = [
-	{
-		name: "a modifier on a custom static the built-in also answers",
-		css: "@utility text-lg { color: red; }\n@text { lg: 1.125rem, 1.5; }",
-		cls: "text-lg/7",
-		emits: ["font-size", "line-height"],
-		claims: ["color"],
-		reason:
-			"a modifier on a custom utility is an alpha, and it applies only where the body carries a colour slot — `@utility text-lg { color: red }` has none, so the engine refuses the modifier and the class falls through to the built-in size. The claim is the custom utility's, because the snapshot carries the properties a body declares and not the values that decide whether an alpha lands. Closing it needs a per-utility 'takes an alpha' bit in the snapshot, which is a format change; the strip itself is what makes `inset-shadow-sm/50` conflict with its own size, so it stays",
-	},
-	{
-		name: "a value the built-ins decline under a nested-only functional root",
-		css: "@utility flex-* { &:hover { gap: var(--value); } }",
-		cls: "flex-zzz",
-		emits: [],
-		claims: ["flex"],
-		reason:
-			"the defer gate is per-root, not per-value: the root declares nothing at the root, so the class keeps the built-in family's claim — right for `flex-2`, which still emits `flex: 2` under the hover block, and an over-claim for `flex-zzz`, which the built-ins decline. `createThemeSnapshot` takes a theme, not a class list, so a per-value answer is not available to it; it is the same approximation `text-red-500` already gets in a theme with no `red`",
-	},
-];
-
-/**
- * The theme `css` declares, whose utilities take a built-in's name on purpose:
- * RI-1032, which says a body replaces the built-in's, is the one thing reading
- * it may report. A body with only nested rules defers instead, and says nothing.
- */
-function replacing(css: string): ResolvedTheme {
-	const { theme, codes } = readTheme(css);
-	expect(
-		codes.filter((code) => code !== "RI-1032"),
-		css,
-	).toEqual([]);
-	return theme;
-}
-
-describe("known engine ↔ ri() divergences", () => {
-	test.each(KNOWN_DIVERGENCES.map((row) => [row.name, row] as const))("%s", (_name, row) => {
-		const theme = replacing(row.css);
-		expect(resolveClass(row.cls, theme).order).toEqual(row.emits);
-		expect(claimsFor(theme)(row.cls)).toEqual(row.claims);
-		// The row exists because the two differ. When they stop differing the
-		// divergence is closed and the row has to go.
-		expect(row.claims).not.toEqual(row.emits);
-	});
-
-	test("a custom body of nothing but custom properties claims what it declares", () => {
-		// The `--*` filter on the root info is for a body that declares one BESIDE a
-		// real property: the preset's `inset-shadow-sm` writes `--ri-inset-shadow`
-		// and `box-shadow`, and only `box-shadow` is the claim. A body with nothing
-		// but custom properties has no such property, and reading it as declaring
-		// nothing registered the root as a deferring one — `bottom-4` emitted
-		// `--probe` while `ri()` claimed the built-in `inset-block-end`, which is a
-		// property claimed and not emitted, so a class beside it was dropped over a
-		// rule that never set it.
-		const theme = replacing("@utility bottom-* { --probe: var(--value); }");
-		const resolveProps = claimsFor(theme);
-		for (const cls of ["bottom-4", "bottom-zzz"]) {
-			expect(resolveClass(cls, theme).order, cls).toEqual(["--probe"]);
-			expect(resolveProps(cls), cls).toEqual(["--probe"]);
-		}
-		// A keyword of the built-in family is a whole name the functional root
-		// cannot take, so the built-in answers it on both sides.
-		for (const cls of ["bottom-auto", "bottom-full"]) {
-			expect(resolveClass(cls, theme).order, cls).toEqual(["inset-block-end"]);
-			expect(resolveProps(cls), cls).toEqual(["inset-block-end"]);
-		}
-		// One real property beside them and the real property decides alone, which
-		// is the case the filter exists for.
-		const resolveWithReal = claimsFor(
-			replacing("@utility bottom-* { --probe: var(--value); inset-block-end: var(--value); }"),
-		);
-		expect(resolveWithReal("bottom-4")).toEqual(["inset-block-end"]);
-		expect(resolveWithReal("bottom-auto")).toEqual(["inset-block-end"]);
-	});
-
-	test("a custom functional root gives no negative value form a meaning", () => {
-		// NAMES_WITH_NO_NEGATIVE, each under a custom functional root over its own
-		// family: the engine refuses the sign before the custom lookup, so both
-		// sides answer nothing and there is nothing to diverge.
-		const names = [...NAMES_WITH_NO_NEGATIVE];
-		expect(names.length).toBeGreaterThan(20);
-		const roots = [...new Set(names.map((name) => name.slice(0, name.lastIndexOf("-"))))];
-		const theme = replacing(
-			roots.map((root) => `@utility ${root}-* { gap: var(--value); }`).join("\n"),
-		);
-		const resolveProps = claimsFor(theme);
-		const wrong: string[] = [];
-		for (const name of names) {
-			const cls = `-${name}`;
-			const emits = resolveClass(cls, theme).order.length > 0;
-			const claims = resolveProps(cls);
-			if (emits || claims.length > 0) {
-				wrong.push(`${cls} emits=${emits} claims=${claims.join(",")}`);
-			}
-		}
-		expect(wrong).toEqual([]);
-	});
-
-	test.each([
-		["nested-only", "{ &:hover { color: red; } }"],
-		["root-declaring", "{ outline: 0; }"],
-		["custom-properties-only", "{ --probe: 1; }"],
-	])(
-		"a custom static over a no-negative name claims what its `-` spelling emits (%s body)",
-		(_label, body) => {
-			// The shape that was real. A nested-only body leaves the built-in rule
-			// standing under it — `inset: auto` under `inset-auto`, and nothing at all
-			// under `-inset-auto`, because `auto` has no sign. Registered as the
-			// properties resolving the utility's own name gives, the claim followed
-			// the sign into the class that emits nothing, and
-			// `ri("inset-4 -inset-auto")` returned `-inset-auto` alone.
-			const names = [...NAMES_WITH_NO_NEGATIVE];
-			expect(names.length).toBeGreaterThan(20);
-			const wrong: string[] = [];
-			for (const name of names) {
-				const theme = replacing(`@utility ${name} ${body}`);
-				const resolveProps = claimsFor(theme);
-				for (const cls of [name, `-${name}`]) {
-					const emits = resolveClass(cls, theme).order;
-					const claims = resolveProps(cls);
-					// Only the direction that loses a live class is asserted here: a class
-					// that emits nothing must claim nothing. What a class that DOES emit
-					// claims is the built-in's own claim, ledgered by the walk above.
-					if (emits.length === 0 && claims.length > 0) {
-						wrong.push(`${cls} emits nothing, claims [${claims.join(", ")}]`);
-					}
-				}
-			}
-			expect(wrong).toEqual([]);
-		},
-	);
 });

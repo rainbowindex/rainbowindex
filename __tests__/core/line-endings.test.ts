@@ -18,6 +18,7 @@
 
 import { describe, expect, it } from "vitest";
 import { GENERATORS } from "../../scripts/generators.mjs";
+import { holdKnown } from "../helpers/policy.js";
 import { readRepoFile, repoFiles } from "../helpers/repo.js";
 
 interface Rule {
@@ -58,7 +59,6 @@ describe(".gitattributes", () => {
 		// `text=auto` alone still honours `core.autocrlf=true`; `eol=lf` is what
 		// makes the checkout LF on a Windows install too.
 		const covering = readRules().filter((rule) => rule.pattern === "*");
-		expect(covering.length).toBeGreaterThan(0);
 		for (const attribute of ["text=auto", "eol=lf"]) {
 			expect(
 				covering.some((rule) => rule.attributes.includes(attribute)),
@@ -80,9 +80,13 @@ describe(".gitattributes", () => {
 	});
 
 	it("leaves no CR in the files a byte comparison reads", () => {
-		// A floor, so a fixture directory that stops being read cannot pass this
-		// by reading nothing: 39 golden files and 2 generated ones today.
-		expect(BYTE_COMPARED.length).toBeGreaterThan(30);
+		// So a list that stops being read cannot pass this by reading nothing:
+		// the API record, a generated file and a golden fixture.
+		holdKnown(BYTE_COMPARED, [
+			"public-api.txt",
+			"src/diagnostic-codes.generated.ts",
+			"__tests__/golden/fixtures/apply-and-custom/expected.css",
+		]);
 		const converted = BYTE_COMPARED.filter((path) => readRepoFile(path).includes("\r"));
 		// A converted working tree, not a bad commit — every index copy is LF.
 		// Re-clone, or `git add --renormalize .`, now that the rule is in place.

@@ -4,12 +4,9 @@
  * list an author wrote, the names the project ignores, and what the session's
  * `classProblems` and `classConflicts` say — the sentences included, here once.
  *
- * editor/class-checks.test.ts holds a session to every row;
- * editor/host-parity.test.ts runs every row through both hosts, the lint rules
- * and the editor entry, and holds each to the row; and
- * integrations/lint-rules.test.ts runs every row through ESLint's RuleTester,
- * which also checks where each report lands. A new edge is a row, and so
- * checked on every host.
+ * Both hosts that answer a class check — the editor entry's session and the
+ * lint rules — are held to every row, in editor/host-parity.test.ts. A new
+ * edge is a row, and so checked on both hosts.
  */
 
 /** What a check flags: the class as written, and what every host says about it. */

@@ -8,15 +8,13 @@
 import { chmodSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { cliContext } from "../../src/cli/context.js";
-import { parsed } from "../helpers/cli.js";
-import { captureTerminal } from "../helpers/console.js";
+import { captureCommands } from "../helpers/cli.js";
 import { installedEngine } from "../helpers/package-layout.js";
 import { readRepoFile } from "../helpers/repo.js";
 import { read, testProject } from "../helpers/test-project.js";
 import { tailwindApp } from "./cli-kit.js";
 
-const out = captureTerminal();
+const cli = captureCommands();
 
 /** A Tailwind app with the engine installed, so the migrated entry's preset resolves. */
 const TAILWIND = tailwindApp(undefined, {
@@ -33,9 +31,9 @@ describe("a source file migrate cannot read", () => {
 		const root = testProject(TAILWIND, { perTest: true });
 		chmodSync(join(root, "src/Secret.tsx"), 0o000);
 
-		await parsed(["migrate", "tailwind", "src/**/*.tsx"]).runWith(cliContext(root, { stdio: out }));
+		await cli.run(root, ["migrate", "tailwind", "src/**/*.tsx"]);
 
-		expect(out.printedCodes()).toEqual(["RI-1403"]);
+		expect(cli.printedCodes()).toEqual(["RI-1403"]);
 		expect(read(root, "migration-report.md")).toMatch(/across 1 file\b/);
 	});
 });

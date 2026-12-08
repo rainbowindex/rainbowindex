@@ -2,8 +2,8 @@
  * The PostCSS plugin's surgery on the tree it was handed: the applying imports
  * it inlines ahead of the decision, the generated stylesheet it splices in
  * after the preamble, and the directives it takes out before anything is
- * emitted. Every function here rewrites `root` in place; the decision about
- * what to compile is a separate module (decide.ts), which touches no tree.
+ * emitted. Every function here rewrites `root` in place, and none decides
+ * what to compile.
  *
  * At-rule names are read by the engine's one policy (css/at-rules.ts): a CSS
  * at-rule — `@import`, a leading statement — is ASCII case-insensitive, as CSS
@@ -14,7 +14,7 @@
 import postcss, { type AtRule, type ChildNode, type Root } from "postcss";
 import { isLeadingStatement, readImportPrelude } from "../../css/imports.js";
 import { atRules, isCSSAtRuleNamed } from "../../css/at-rules.js";
-import { keyword } from "../../css/keywords.js";
+import { asciiLowercase } from "../../chars.js";
 import { STYLESHEET } from "../../css/lexer.js";
 import { hasApplyLikeDirective } from "../../directives/activation.js";
 import { isRIImportSpecifier } from "../../directives/package-imports.js";
@@ -54,7 +54,10 @@ function readLocalImport(prelude: string): string | null {
  * browser drop, and every `svg|circle` selector in the file with it.
  */
 function isPreambleAtRule(node: ChildNode): node is AtRule {
-	return node.type === "atrule" && isLeadingStatement(keyword(node.name), node.nodes !== undefined);
+	return (
+		node.type === "atrule" &&
+		isLeadingStatement(asciiLowercase(node.name), node.nodes !== undefined)
+	);
 }
 
 /**

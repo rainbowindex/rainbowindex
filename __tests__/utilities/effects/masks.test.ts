@@ -5,7 +5,7 @@
 
 import { describe, expect, it, test } from "vitest";
 import { MASKS } from "../../../src/utilities/effects/masks.js";
-import { compileClasses, ruleText } from "../../helpers/rules.js";
+import { compileClasses, compiledRuleText } from "../../helpers/rules.js";
 import { emits, everyStatic } from "../../helpers/rows.js";
 
 type Layer = "linear" | "radial" | "conic" | "top" | "right" | "bottom" | "left";
@@ -123,6 +123,8 @@ describe("mask layers", () => {
 			"mask-linear-from-4",
 			drawn({ "--ri-mask-linear-from-position": "calc(4 * var(--spacing))" }, "linear"),
 		],
+		// Zero is `0px`, whatever multiplies a step.
+		["mask-linear-from-0", drawn({ "--ri-mask-linear-from-position": "0px" }, "linear")],
 		["mask-linear-to-80%", drawn({ "--ri-mask-linear-to-position": "80%" }, "linear")],
 		[
 			"mask-linear-from-[var(--v)]",
@@ -154,7 +156,7 @@ describe("mask layers", () => {
 		["mask-linear-from-[50%]", "mask-radial-from-[20%]", "--ri-mask-linear", "--ri-mask-radial"],
 		["mask-conic-45", "mask-x-to-[90%]", "--ri-mask-conic", "--ri-mask-right"],
 	])("%s and %s each draw their own layer into one mask-image", (a, b, slotA, slotB) => {
-		const [ruleA, ruleB] = [ruleText(a), ruleText(b)];
+		const [ruleA, ruleB] = [compiledRuleText(a), compiledRuleText(b)];
 		for (const css of [ruleA, ruleB]) {
 			expect(css).toContain(`mask-image: ${LAYERS};`);
 			expect(css).toContain("mask-composite: intersect;");

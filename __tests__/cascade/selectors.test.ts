@@ -1,18 +1,69 @@
 /**
- * Where a variant's selector places the element, read by the one selector
- * reader (vocabulary/selector-text.ts): an `&` inside a quoted string is
- * text the selector compares against, wherever the selector came from. How
- * a template is filled (cascade/selectors.ts) is vocabulary/selector-text.test.ts's,
- * beside the reading it fills by.
+ * How a variant's selector is put together (cascade/selectors.ts,
+ * cascade/wrappers.ts): a template filled with its subject, a nesting chain
+ * composed, a state put on each branch of a list — each read by the one
+ * selector reader (vocabulary/selector-text.ts), so an escaped or quoted `&`
+ * is text the selector compares against, wherever the selector came from. What
+ * that reader answers is vocabulary/selector-text.test.ts's.
  */
 
 import { describe, expect, it } from "vitest";
-import { listVariants, resolveVariant } from "../../src/cascade/variants.js";
-import { atRuleOf, wrapperSelector } from "../helpers/cascade.js";
-import { resolveWidthVariant } from "../../src/cascade/width.js";
-import { authoredSelector } from "../../src/cascade/wrappers.js";
+import {
+	composeNesting,
+	fillTemplate,
+	subjectAsUniversal,
+	withState,
+} from "../../src/cascade/selectors.js";
+import { resolveVariant } from "../../src/cascade/variants.js";
+import {
+	applyVariantWrappers,
+	authoredSelector,
+	stateWrapper,
+} from "../../src/cascade/wrappers.js";
+import { wrapperSelector } from "../helpers/cascade.js";
 import { compileClasses } from "../helpers/rules.js";
 import { themeOf } from "../helpers/theme.js";
+
+describe("a template, filled", () => {
+	it("takes the subject at each `&` that is not text", () => {
+		expect(fillTemplate("&:hover", "X")).toBe("X:hover");
+		expect(fillTemplate('[data-x="a&b"]', "X")).toBe('[data-x="a&b"]');
+		expect(fillTemplate(String.raw`.a\&b`, "X")).toBe(String.raw`.a\&b`);
+		expect(fillTemplate('&[data-x="&"]>&', "X")).toBe('X[data-x="&"]>X');
+		expect(fillTemplate('&[data-x="a&b"]:is(& *)', ".c")).toBe('.c[data-x="a&b"]:is(.c *)');
+		expect(fillTemplate(String.raw`.a\&b &`, ".c")).toBe(String.raw`.a\&b .c`);
+		// A `$` in the subject is copied as written.
+		expect(fillTemplate("& p", ".\\$x")).toBe(".\\$x p");
+		// A quote that never closes is an ordinary character, as it is to the
+		// class grammar.
+		expect(fillTemplate("[x=it's&]", "X")).toBe("[x=it'sX]");
+		expect(fillTemplate("[title=it's] &", ".c")).toBe("[title=it's] .c");
+	});
+
+	it("leaves a quoted `&` alone in the universal rewrite, which still spells the rest", () => {
+		expect(subjectAsUniversal('[data-x="a&b"]')).toBe('[data-x="a&b"]');
+		expect(subjectAsUniversal('&[data-x="a&b"]')).toBe('[data-x="a&b"]');
+		expect(subjectAsUniversal("&>div")).toBe("* > div");
+		expect(subjectAsUniversal(".a>&")).toBe(".a > *");
+		expect(subjectAsUniversal("& p")).toBe("* p");
+		expect(subjectAsUniversal("&&")).toBe("**");
+	});
+
+	it("composes a nesting chain, and puts a state on each branch", () => {
+		expect(composeNesting([".card", ".title"])).toBe(".card .title");
+		expect(composeNesting(["h1, h2", "&:hover"])).toBe("h1:hover, h2:hover");
+		expect(composeNesting([".card", ".x &"])).toBe(".x .card");
+		expect(composeNesting(['[data-x="&"]', "a"])).toBe('[data-x="&"] a');
+		expect(composeNesting([])).toBe("");
+		expect(withState(".card, .panel", ":hover")).toBe(".card:hover, .panel:hover");
+	});
+
+	it("puts a variant's state on each branch, an escaped paren's comma splitting none", () => {
+		expect(applyVariantWrappers(".a\\(b, .c", [stateWrapper(":hover")])[0].selector).toBe(
+			".a\\(b:hover, .c:hover",
+		);
+	});
+});
 
 describe("a selector whose only `&` is quoted", () => {
 	it("follows the element, as a selector with no `&` does", () => {
@@ -58,28 +109,5 @@ describe("a boolean data-/aria- attribute", () => {
 		expect(wrapperSelector(resolveVariant("aria-disabled", theme))).toBe('&[aria-disabled="true"]');
 		expect(resolveVariant("data-]=evil", theme)).toBeNull();
 		expect(resolveVariant("aria-]=evil", theme)).toBeNull();
-	});
-});
-
-describe("listVariants", () => {
-	const theme = themeOf("@breakpoint { tablet: 50rem; wide: 100vw; }");
-
-	it("lists a breakpoint and its container query as they resolve", () => {
-		const listed = new Map(listVariants(theme).map((variant) => [variant.name, variant]));
-		for (const name of ["tablet", "@tablet", "wide", "@wide"]) {
-			expect(listed.get(name)?.wraps, name).toBe(
-				atRuleOf(resolveWidthVariant(name, theme)?.wrapper ?? null),
-			);
-		}
-		expect(listed.get("tablet")).toEqual({
-			name: "tablet",
-			kind: "breakpoint",
-			wraps: "@media (min-width: 50rem)",
-		});
-		expect(listed.get("@tablet")).toEqual({
-			name: "@tablet",
-			kind: "container",
-			wraps: "@container (min-width: 50rem)",
-		});
 	});
 });

@@ -35,15 +35,27 @@ export function isAbsolutePath(path: string): boolean {
 export function normalizePath(path: string): string {
 	const text = slashes(path);
 	const root = rootOf(text);
-	const segments: string[] = [];
-	for (const segment of text.slice(root.length).split("/")) {
-		if (segment === "" || segment === ".") continue;
-		if (segment !== "..") segments.push(segment);
-		else if (segments.length > 0 && segments[segments.length - 1] !== "..") segments.pop();
-		else if (root === "") segments.push("..");
-	}
-	const joined = segments.join("/");
+	const joined = normalizeSegments(text.slice(root.length).split("/"), root).join("/");
 	return root === "" && joined === "" ? "." : root + joined;
+}
+
+/**
+ * `segments` with `.`, empty ones and each `..` that climbs back over a name
+ * resolved. A `..` with no name before it is dropped under a `root`, which no
+ * `..` climbs above, and kept, leading, for a relative path — so a relative
+ * path that climbs out of where it starts is the one whose result starts with
+ * `..`. For a reader that splits a path its own way, where `\` is not a
+ * separator.
+ */
+export function normalizeSegments(segments: Iterable<string>, root: string): string[] {
+	const kept: string[] = [];
+	for (const segment of segments) {
+		if (segment === "" || segment === ".") continue;
+		if (segment !== "..") kept.push(segment);
+		else if (kept.length > 0 && kept[kept.length - 1] !== "..") kept.pop();
+		else if (root === "") kept.push("..");
+	}
+	return kept;
 }
 
 /** `path` read from `base`: itself when it is absolute. */
@@ -57,6 +69,32 @@ export function parentPath(path: string): string {
 	const root = rootOf(text);
 	const cut = text.lastIndexOf("/");
 	return cut < root.length ? (root === "" ? "." : root) : text.slice(0, cut);
+}
+
+/**
+ * `dir`, normalised, then each folder above it, nearest first, up to its root
+ * ({@link parentPath}) — `.` for a relative one: where a lookup that climbs to
+ * the nearest file of a name looks, in turn.
+ */
+export function* ancestors(dir: string): Generator<string, void, undefined> {
+	let at = normalizePath(dir);
+	while (true) {
+		yield at;
+		const parent = parentPath(at);
+		if (parent === at) return;
+		at = parent;
+	}
+}
+
+/**
+ * The `node_modules` folders a package is looked up in from `dir`, nearest
+ * first, as Node's resolver lists them: one in `dir` and in each folder above
+ * it ({@link ancestors}), but for a folder that is itself a `node_modules`.
+ */
+export function* nodeModulesFolders(dir: string): Generator<string, void, undefined> {
+	for (const at of ancestors(dir)) {
+		if (at.slice(at.lastIndexOf("/") + 1) !== "node_modules") yield joinPath(at, "node_modules");
+	}
 }
 
 /**
@@ -81,9 +119,7 @@ export function climbsOut(path: string): boolean {
 
 /**
  * Whether `path` stays inside the folder it is read from: relative, and no `..`
- * in it climbs above where it starts — `src/../ui` stays, `..ui` is a name. The
- * one rule for a path a command writes to, whether a flag names it
- * (cli/source-edit.ts) or `rainbowindex.json` does (project/config.ts).
+ * in it climbs above where it starts — `src/../ui` stays, `..ui` is a name.
  */
 export function staysInside(path: string): boolean {
 	if (isAbsolutePath(path)) return false;

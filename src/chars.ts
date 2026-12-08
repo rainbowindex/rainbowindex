@@ -1,14 +1,13 @@
 /**
- * The whitespace tests and the character codes the hand-written scanners
- * compare against: the class grammar, the CSS lexer and its readers, the JS
- * source walker, the object-literal reader, the `@apply` rewriters and `ri()`'s
- * class resolver. A leaf at the root of `src/`: it imports nothing, so every
- * area — and every bundle, the browser's included — can hold it.
+ * The character codes the hand-written scanners compare against, the classes
+ * they test a code for, and the whitespace sets. A leaf at the root of `src/`:
+ * it imports nothing, so every area — and every bundle, the browser's
+ * included — can hold it.
  *
- * Two tables stay where they are. `vocabulary/math-operators.ts` names four of
- * its codes for the operator each one is in a math expression, not for the
- * character; and `css/escape.ts` spells the code points of the CSSOM
- * "serialize an identifier" algorithm in hex, as the specification does.
+ * A code is named here once, so a scanner cannot mistype one another spells
+ * correctly. A table that names a code for what it means rather than for the
+ * character — an operator in a math expression, a code point an algorithm
+ * spells in hex — stays with that meaning.
  */
 
 // ---------------------------------------------------------------------------
@@ -21,104 +20,32 @@
 // - The markup scanner and JSON separate tokens with ASCII `\s`
 //   (`isWhitespaceCode`): space, and tab through carriage return. A class
 //   list's classes are what HTML's ASCII whitespace separates, which is the
-//   CSS set below (`classTokens`).
+//   CSS set below.
 // - JavaScript code separates them with its own whitespace
 //   (`isUnicodeSpaceCode`), which past ASCII is everything `\s` matches — a
 //   no-break space, the byte-order mark, the other Unicode spaces and the two
-//   line separators — and which ends an identifier (`isJSIdentifierCode`).
-// - CSS separates them with CSS whitespace (`isCSSWhitespace`): space,
-//   tab, and the three line breaks. Every reader of CSS text — a stylesheet, a
+//   line separators — and which ends an identifier.
+// - CSS separates them with CSS whitespace (`isCSSWhitespace`): space, tab,
+//   and the three line breaks. Every reader of CSS text — a stylesheet, a
 //   directive's prelude and body, a declaration, a value — trims, splits and
-//   collapses by this set and nothing else. `String#trim` and `\s` also match
-//   a no-break space, the vertical tab and the other Unicode spaces, which CSS
-//   reads as part of the token beside them, so removing one changes what was
-//   written rather than how it was laid out.
+//   collapses by this set (css/whitespace.ts) and nothing else. `String#trim`
+//   and `\s` also match a no-break space, the vertical tab and the other
+//   Unicode spaces, which CSS reads as part of the token beside them, so
+//   removing one changes what was written rather than how it was laid out.
 
 /** ASCII `\s`: space, or tab through carriage return. */
 export function isWhitespaceCode(code: number): boolean {
 	return code === 32 || (code >= 9 && code <= 13);
 }
 
-/**
- * CSS whitespace — space, tab, line feed, carriage return, form feed — as a
- * regular-expression character class. A pattern that has to name it splices it
- * into a `RegExp` source, as `css/names.ts`'s `CSS_NAME_CLASS` is spliced for a
- * name. {@link isCSSWhitespace} answers for a code, and a test holds the two to
- * one set (`__tests__/css/canonical-reader-consumers.test.ts`).
- */
-export const CSS_WHITESPACE_CLASS = String.raw`[ \t\n\r\f]`;
-
-/**
- * {@link CSS_WHITESPACE_CLASS}'s characters without the brackets, to splice
- * into a character class that holds others too: `[${CSS_WHITESPACE_CHARS},]`
- * is CSS whitespace or a comma.
- */
-export const CSS_WHITESPACE_CHARS = CSS_WHITESPACE_CLASS.slice(1, -1);
-
 /** Whether a character code is a CSS line break: line feed, carriage return or form feed. */
 export function isCSSLineBreak(code: number): boolean {
 	return code === CC_NEWLINE || code === CC_RETURN || code === CC_FORM_FEED;
 }
 
-/** Whether a character code is CSS whitespace: {@link CSS_WHITESPACE_CLASS}'s set. */
+/** Whether a character code is CSS whitespace: space, tab, line feed, carriage return or form feed. */
 export function isCSSWhitespace(code: number): boolean {
 	return code === CC_SPACE || code === CC_TAB || isCSSLineBreak(code);
-}
-
-/** `text` without the CSS whitespace at either end: the trim for CSS text. */
-export function trimCSSWhitespace(text: string): string {
-	return trimCSSWhitespaceEnd(trimCSSWhitespaceStart(text));
-}
-
-/** `text` without the CSS whitespace at its start. */
-export function trimCSSWhitespaceStart(text: string): string {
-	const start = skipWhile(text, 0, isCSSWhitespace);
-	return start === 0 ? text : text.slice(start);
-}
-
-/** `text` without the CSS whitespace at its end. */
-export function trimCSSWhitespaceEnd(text: string): string {
-	const last = skipWhileBack(text, text.length - 1, isCSSWhitespace);
-	return last === text.length - 1 ? text : text.slice(0, last + 1);
-}
-
-/** Runs of CSS whitespace. */
-const CSS_WHITESPACE_RUN_RE = new RegExp(`${CSS_WHITESPACE_CLASS}+`, "g");
-
-/** `text` with each run of CSS whitespace written as one space. */
-export function collapseCSSWhitespace(text: string): string {
-	return text.replace(CSS_WHITESPACE_RUN_RE, " ");
-}
-
-/** `text` on one line: each run of CSS whitespace one space, and none at either edge. */
-export function oneLine(text: string): string {
-	return trimCSSWhitespace(collapseCSSWhitespace(text));
-}
-
-/**
- * The words of CSS text: what runs of CSS whitespace separate, none of them
- * empty. Blind to strings and brackets, so it is for text that holds neither —
- * a class list, a list of keywords. A value's words, where a call or a string
- * is one word, are css/top-level.ts' `topLevelCSSWords`.
- */
-export function cssWords(text: string): string[] {
-	return text.split(CSS_WHITESPACE_RUN_RE).filter((word) => word !== "");
-}
-
-/**
- * The classes of a class list, as a `class` attribute, `classList`, `@apply`
- * and `@source inline()` read one: what runs of ASCII whitespace separate —
- * HTML's set, which is CSS's ({@link isCSSWhitespace}) — none of them empty. A
- * no-break space, a vertical tab or another Unicode space is part of the class
- * beside it, so `"a\u00a0b"` is one class, which matches no rule the compiler
- * writes, rather than two.
- *
- * The one split of a class list: `ri()`'s inputs (`merge/inputs.ts`),
- * `compileClasses` (`engine/index.ts`), `@apply` and `@source inline()`
- * (directives/), and the scanner's class lists all read through it.
- */
-export function classTokens(text: string): string[] {
-	return cssWords(text);
 }
 
 /** The index of the first character at or after `from` whose code `skip` refuses, or `text.length`. */
@@ -148,7 +75,6 @@ export function skipWhileBack(
 // Character codes
 // ---------------------------------------------------------------------------
 
-// One list, so a scanner cannot mistype a code another one spells correctly.
 export const CC_TAB = 9;
 export const CC_NEWLINE = 10;
 const CC_FORM_FEED = 12;
@@ -156,19 +82,15 @@ export const CC_RETURN = 13;
 export const CC_SPACE = 32;
 export const CC_BANG = 33;
 export const CC_QUOTE_DOUBLE = 34;
+export const CC_HASH = 35;
 export const CC_DOLLAR = 36;
 export const CC_PERCENT = 37;
+export const CC_AMPERSAND = 38;
 export const CC_QUOTE_SINGLE = 39;
-
-/** Whether `code` opens a string: `"` or `'`, the two quotes CSS and JavaScript both read. */
-export function isQuoteCode(code: number): boolean {
-	return code === CC_QUOTE_DOUBLE || code === CC_QUOTE_SINGLE;
-}
 export const CC_PAREN_OPEN = 40;
 export const CC_PAREN_CLOSE = 41;
 export const CC_STAR = 42;
 export const CC_PLUS = 43;
-export const CC_AMPERSAND = 38;
 export const CC_COMMA = 44;
 export const CC_HYPHEN = 45;
 export const CC_DOT = 46;
@@ -237,19 +159,22 @@ export function isHexDigitCode(code: number): boolean {
 	);
 }
 
+/** Whether `code` is `"` or `'`: a quote that opens a string in CSS, and one of the three that do in JavaScript. */
+export function isQuoteCode(code: number): boolean {
+	return code === CC_QUOTE_DOUBLE || code === CC_QUOTE_SINGLE;
+}
+
 /** How far an ASCII capital's code is below its small letter's. */
 const ASCII_CASE_OFFSET = CC_LOWER_A - CC_UPPER_A;
 
 /**
  * `text` with its ASCII capitals lowered and nothing else touched: how CSS
- * compares a keyword, a function's name, a property's and a unit, ASCII
- * case-insensitively. `String#toLowerCase` folds past ASCII as well — the
- * Kelvin sign U+212A to `k`, so `bacKwards` written with one would read as
- * `backwards`, and `İ` to two code units — which CSS does not. `text` itself
- * when it holds no capital, as most CSS text does.
- *
- * The one fold for CSS text: css/keywords.ts' `keyword()` is this, and no
- * reader compares CSS text through `toLowerCase()`.
+ * compares a keyword, a function's name, a property's and a unit — ASCII
+ * case-insensitively — and how HTML compares a tag name. `String#toLowerCase`
+ * folds past ASCII as well — the Kelvin sign U+212A to `k`, so `bacKwards`
+ * written with one would read as `backwards`, and `İ` to two code units —
+ * which neither does. `text` itself when it holds no capital, as most CSS text
+ * does.
  */
 export function asciiLowercase(text: string): string {
 	let i = 0;
@@ -264,7 +189,7 @@ export function asciiLowercase(text: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// JavaScript
+// Unicode spaces
 // ---------------------------------------------------------------------------
 
 /** What `\s` matches past ASCII: JavaScript's whitespace there, and the Unicode spaces. */
@@ -278,43 +203,4 @@ export function isUnicodeSpaceCode(code: number): boolean {
 	return code > CC_ASCII_MAX
 		? JS_WHITESPACE_RE.test(String.fromCharCode(code))
 		: isWhitespaceCode(code);
-}
-
-/** U+2028 LINE SEPARATOR: a line terminator in JavaScript, and a line end to a reader that counts lines. */
-const CC_LINE_SEPARATOR = 0x2028;
-/** U+2029 PARAGRAPH SEPARATOR: as {@link CC_LINE_SEPARATOR}. */
-const CC_PARAGRAPH_SEPARATOR = 0x2029;
-
-/**
- * Whether a character code ends a line, as JavaScript reads one: what a `'` or
- * `"` literal, a regular expression and a `//` comment may not run past — a
- * line feed, a carriage return, or the Unicode line and paragraph separators.
- * The scanner's long-line guard counts lines by the same four.
- */
-export function isLineTerminatorCode(code: number): boolean {
-	return (
-		code === CC_NEWLINE ||
-		code === CC_RETURN ||
-		code === CC_LINE_SEPARATOR ||
-		code === CC_PARAGRAPH_SEPARATOR
-	);
-}
-
-/** Whether a character code is JavaScript whitespace that keeps to its line: a space, a tab, a no-break space. */
-export function isLineSpaceCode(code: number): boolean {
-	return isUnicodeSpaceCode(code) && !isLineTerminatorCode(code);
-}
-
-/**
- * Whether a character code continues a JavaScript identifier, as the scanners
- * read one: an ASCII letter, digit, `_` or `$`, or anything past ASCII but
- * whitespace. Wider than the language's own rule past ASCII, because a reader
- * here only has to find where a name ends, and as narrow at that end:
- * JavaScript whitespace ends one, a no-break space included. The one rule for
- * a keyword's edges (js/scan.ts) and an object key
- * (js/object-literal.ts).
- */
-export function isJSIdentifierCode(code: number): boolean {
-	if (code > CC_ASCII_MAX) return !JS_WHITESPACE_RE.test(String.fromCharCode(code));
-	return isLetterCode(code) || isDigitCode(code) || code === CC_UNDERSCORE || code === CC_DOLLAR;
 }

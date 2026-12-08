@@ -8,15 +8,16 @@
  * `rounded-roof-minus-*`, so the math sits beside the tokens it reads.
  */
 
-import { TAILWIND_VALUE_CALLS } from "../vocabulary/utility-value.js";
-import { trimCSSWhitespace } from "../chars.js";
+import { trimCSSWhitespace } from "../css/whitespace.js";
 import { stopsAt, VALUE_TEXT, walk } from "../css/lexer.js";
 import { diagnostic } from "../diagnostics.js";
-import type { Report } from "../report.js";
+import { DISCARD, type Report } from "../report.js";
 import type { CustomUtility } from "../theme/resolved-theme.js";
-import type { BodyEntry, ScannedEntry } from "./entries/scan.js";
+import { TAILWIND_VALUE_CALLS } from "../vocabulary/utility-value.js";
+import type { BlockEntry, BodyEntry, ScannedEntry } from "./entries/scan.js";
 import type { DirectiveVariant, ResolveContext, UtilityBlocks } from "./foundation.js";
-import { atEntry, checkName, excerpt } from "./report.js";
+import { atEntry, checkName, excerpt, type NameRule } from "./report.js";
+import { appends, CUSTOM_UTILITIES, optional, RAW_BODY } from "./rows.js";
 
 /** Maximum allowed length for @utility body content to prevent unbounded CSS output. */
 const MAX_UTILITY_BODY_LENGTH = 10_000;
@@ -52,19 +53,26 @@ function parseUtilityDirective(
 		);
 		return null;
 	}
-	const functional = modifier.endsWith("-*");
-	const name = functional ? modifier.slice(0, -2) : modifier;
+	const { name, functional } = utilityName(modifier);
 	// A name the scanner cannot read back is kept — @a/@apply and inline
 	// @source still reach it — and reported.
-	const named = checkName(report, name, {
-		subject: "@utility name",
-		classBase: true,
-		dropped: "utility",
-		also: ' A functional utility may also end in "-*".',
-	});
-	if (!named) return null;
+	if (!checkName(report, name, UTILITY_NAME)) return null;
 	warnTailwindValueFunction(modifier, text, report);
 	return { name, functional, body: text };
+}
+
+/** What a utility's name answers to. */
+const UTILITY_NAME: NameRule = {
+	subject: "@utility name",
+	classBase: true,
+	dropped: "utility",
+	also: ' A functional utility may also end in "-*".',
+};
+
+/** A utility as written — `tab-size-*` — read into its name and whether it is functional. */
+function utilityName(written: string): { readonly name: string; readonly functional: boolean } {
+	const functional = written.endsWith("-*");
+	return { name: functional ? written.slice(0, -2) : written, functional };
 }
 
 /**
@@ -92,9 +100,6 @@ function warnTailwindValueFunction(modifier: string, body: string, report: Repor
 	);
 }
 
-/** Where the walk below stops: the `-` a call's name starts with. */
-const CALL_START = { ...VALUE_TEXT, stops: stopsAt("-") };
-
 /**
  * The first `--value(…)` / `--modifier(…)` in a body, as written, or null.
  *
@@ -108,10 +113,19 @@ const CALL_START = { ...VALUE_TEXT, stops: stopsAt("-") };
 function tailwindValueCall(body: string): string | null {
 	const callAt = (i: number): string | undefined =>
 		TAILWIND_VALUE_CALLS.find((name) => body.startsWith(`${name}(`, i));
-	const at = walk(body, 0, (_code, i) => callAt(i) !== undefined, CALL_START);
+	// The walk stops at the `-` a call's name starts with.
+	const at = walk(body, 0, (_code, i) => callAt(i) !== undefined, VALUE_TEXT, {
+		stops: stopsAt("-"),
+	});
 	if (at === -1) return null;
 	const close = body.indexOf(")", at);
 	return close === -1 ? `${callAt(at)}(` : body.slice(at, close + 1);
+}
+
+/** A utility a body's colon-less block defines, and the block it was lifted from. */
+export interface LiftedUtility {
+	readonly utility: CustomUtility;
+	readonly entry: BlockEntry;
 }
 
 /** A `*` standing for itself, rather than escaped as CSS spells it. */
@@ -144,8 +158,8 @@ export function extractUtilityBlocks(
 	entries: Iterable<ScannedEntry>,
 	{ prefix, claims }: UtilityBlocks,
 	report: Report,
-): { kept: ScannedEntry[]; utilities: CustomUtility[] } {
-	const utilities: CustomUtility[] = [];
+): { kept: ScannedEntry[]; utilities: LiftedUtility[] } {
+	const utilities: LiftedUtility[] = [];
 	const kept: ScannedEntry[] = [];
 	for (const entry of entries) {
 		if (entry.kind !== "block") {
@@ -167,8 +181,8 @@ export function extractUtilityBlocks(
 			continue;
 		}
 		const name = prefix === null ? entry.name : `${prefix}-${entry.name}`;
-		const util = parseUtilityDirective(entry.block, name, about);
-		if (util) utilities.push(util);
+		const utility = parseUtilityDirective(entry.block, name, about);
+		if (utility) utilities.push({ utility, entry });
 	}
 	return { kept, utilities };
 }
@@ -181,21 +195,25 @@ export function extractUtilityBlocks(
  */
 export const NAMED_UTILITY: DirectiveVariant = {
 	about: "utility",
-	body: "raw",
+	body: RAW_BODY,
 	keys: "options",
-	resolve: ({ theme, prelude, raw, report }) => {
-		const util = parseUtilityDirective(raw?.text ?? "", prelude ?? "", report);
-		if (util === null) return [];
-		theme.customUtilities = [...theme.customUtilities, util];
-		return [util.name];
+	preludeName: {
+		kind: "utility",
+		nameOf: (prelude) => {
+			const { name } = utilityName(prelude);
+			return checkName(DISCARD, name, UTILITY_NAME) ? name : null;
+		},
 	},
+	resolve: appends(CUSTOM_UTILITIES, ({ prelude, raw, report }) =>
+		optional(parseUtilityDirective(raw?.text ?? "", prelude ?? "", report)),
+	),
 };
 
 /**
  * `@utility { card { … } text-shadow { … } }`: a group of blocks, one utility
- * each, named as written. The resolver lifts the blocks out as it lifts a
- * scale's (the row's `utilityBlocks`, with no prefix), and declares their
- * names, so what reaches here is what is not a block: each is stray text,
+ * each, named as written. The reading lifts the blocks out as it lifts a
+ * scale's (the row's `utilityBlocks`, with no prefix), and the resolver
+ * declares their names, so what reaches here is what is not a block: each is stray text,
  * reported about its entry and skipped. A group that states nothing names no
  * utility, and says so.
  *

@@ -1,30 +1,54 @@
 // ---------------------------------------------------------------------------
-// Object literals — the entries of a config object, by path
+// Object literals — the entries of an object, by path
 // ---------------------------------------------------------------------------
 // `cva()`, `tv()` and `recipe()` take a config whose shape says what each
 // value is: `variants.size.sm` is a class list and `defaultVariants.size` a
-// variant name. Reading the config as one object literal, entry by entry with
-// its path, is what lets the variant-helper collector route every value once —
-// where a regex per key drove the same text five times and could not tell a
-// `class:` inside `compoundVariants` from one at the top.
+// variant name. What an object literal is made of is read here, on the lexer
+// (cursor.ts' `CodeCursor`), in one pass: a bracket the walk stands in is an
+// {@link EntryFrame}, which knows the key of the entry it is in, and a key is
+// told by {@link entryKey}. The expression collectors (scanner/expression.ts)
+// keep the same frame per bracket and ask the same question of a word or a
+// string, so a key is a key to every reader of one.
 
 import {
 	CC_BRACE_OPEN,
 	CC_BRACKET_OPEN,
-	CC_QUOTE_DOUBLE,
-	CC_QUOTE_SINGLE,
-	isJSIdentifierCode,
-	skipWhile,
+	CC_COMMA,
+	isUnicodeSpaceCode,
+	skipWhileBack,
 } from "../chars.js";
-import type { ScriptText } from "./cursor.js";
-import {
-	closingQuote,
-	findMatchingBracket,
-	isObjectKeyAt,
-	nextCodeIndex,
-	skipTrivia,
-	splitTopLevelArgs,
-} from "./scan.js";
+import { CodeCursor, type ScriptText } from "./cursor.js";
+import { isObjectKeyAt, skipTrivia } from "./scan.js";
+
+/** A bracket a walk over an expression stands in. */
+export interface EntryFrame {
+	/** Whether it is a `{`, whose comma-separated words are entries. */
+	readonly brace: boolean;
+	/** The key of the entry the walk is in, for a `{`: the last word or string that opened one. */
+	key: string | null;
+}
+
+/**
+ * The key the word or string `cursor` stands on is, in an expression
+ * `[from, to)` — its text, without the quotes — or null when it is none: it
+ * opens an entry and a `:` follows ({@link isObjectKeyAt}). A string its line
+ * cut off is no key.
+ */
+export function entryKey(
+	cursor: CodeCursor,
+	source: string,
+	from: number,
+	to: number,
+): string | null {
+	const { kind, start, end, before } = cursor;
+	if (kind === "word") {
+		return isObjectKeyAt(source, before, end, from, to) ? source.slice(start, end) : null;
+	}
+	if (kind === "quoted" && cursor.terminated && isObjectKeyAt(source, before, end, from, to)) {
+		return source.slice(start + 1, end - 1);
+	}
+	return null;
+}
 
 /** One `key: value` entry of an object literal, at any depth. */
 export interface ObjectEntry {
@@ -41,104 +65,125 @@ export interface ObjectEntry {
 	readonly valueEnd: number;
 }
 
+/** What {@link readObjectLiteral} asks, and tells, of its caller. */
+export interface EntryVisitor {
+	/**
+	 * Whether to read what the value of the entry at `path` opens with
+	 * `opener`: the entries of an object literal (`{`), or of each object
+	 * literal among an array literal's elements (`[`), under `path`. A value
+	 * not read so is one entry, its brackets and all.
+	 */
+	readonly descend: (path: readonly string[], opener: number) => boolean;
+	/** Each entry, once its value ends: an entry inside another's value is told first. */
+	readonly entry: (entry: ObjectEntry) => void;
+}
+
+/**
+ * A bracket the walk stands in. One that opens structure — the object, an
+ * object or array value it descends into, an object element of such an array —
+ * has a path; any other bracket — a call's, a value's own object — is passed
+ * over whole.
+ */
+interface Frame extends EntryFrame {
+	/** The keys down to its entries, or to its elements with `[]` last; null for a bracket that is no structure. */
+	readonly path: readonly string[] | null;
+	/** Where the value of the entry it is in, or its element, starts — -1 while none has: before a key's `:`, or past what is no entry. */
+	start: number;
+	/** The entry's key and where it stands, for a `{`. */
+	keyStart: number;
+	keyEnd: number;
+}
+
 /**
  * Each `key: value` entry of the object literal that opens `source[from, to)`,
- * handed to `visit` with its path, in the file's offsets. Returning true from
- * `visit` descends: the entries of a value that is an object literal are visited
- * next, under this entry's path, and so are the entries of every object literal
- * in a value that is an array. Any other value is left to the visitor.
+ * in the file's offsets, read in one walk: told to `visitor.entry` with its
+ * path when its value ends, and the entries of what a value opens read too
+ * where `visitor.descend` says.
  *
  * A spread, a shorthand property, a method and a computed key are not entries
  * and are skipped; an object that never closes is read to `to`.
  */
 export function readObjectLiteral(
-	text: ScriptText,
+	{ source, jsx }: ScriptText,
 	from: number,
 	to: number,
-	visit: (entry: ObjectEntry) => boolean | undefined,
+	visitor: EntryVisitor,
 ): void {
-	readEntries(text, skipTrivia(text.source, from), to, [], visit);
-}
-
-/** The entries of the object literal opening at `open`, under `path`. */
-function readEntries(
-	text: ScriptText,
-	open: number,
-	to: number,
-	path: readonly string[],
-	visit: (entry: ObjectEntry) => boolean | undefined,
-): void {
-	const { source, jsx } = text;
+	const open = skipTrivia(source, from, to);
 	if (source.charCodeAt(open) !== CC_BRACE_OPEN) return;
-	const close = findMatchingBracket(source, open, to, jsx);
-	for (const part of splitTopLevelArgs(source, open + 1, close === -1 ? to : close, jsx)) {
-		const entry = readObjectEntry(text, part.start, part.end, path);
-		if (entry === null || !visit(entry)) continue;
-		const opener = source.charCodeAt(entry.valueStart);
-		if (opener === CC_BRACE_OPEN) {
-			readEntries(text, entry.valueStart, entry.valueEnd, entry.path, visit);
-		} else if (opener === CC_BRACKET_OPEN) {
-			readElements(text, entry.valueStart, entry.valueEnd, entry.path, visit);
+	const frames: Frame[] = [];
+	/** Tell the entry `frame` is in, its value ending before `end`, and start the next. */
+	const settle = (frame: Frame, end: number): void => {
+		const valueStart = frame.start;
+		frame.start = frame.brace ? -1 : skipTrivia(source, end + 1, to);
+		if (!frame.brace || frame.key === null || valueStart === -1) return;
+		const valueEnd = skipWhileBack(source, end - 1, isUnicodeSpaceCode, valueStart - 1) + 1;
+		const { key, keyStart, keyEnd } = frame;
+		frame.key = null;
+		if (valueEnd <= valueStart || frame.path === null) return;
+		visitor.entry({ path: [...frame.path, key], key, keyStart, keyEnd, valueStart, valueEnd });
+	};
+	const cursor = new CodeCursor(source, open, to, { jsx });
+	while (cursor.next()) {
+		const top = frames.at(-1);
+		// Whether the token stands in the innermost bracket itself, not in a template inside it.
+		const level =
+			top !== undefined && cursor.depth === frames.length + (cursor.kind === "open" ? 1 : 0);
+		switch (cursor.kind) {
+			case "open": {
+				const opener = source.charCodeAt(cursor.start);
+				frames.push({
+					brace: opener === CC_BRACE_OPEN,
+					key: null,
+					path: top === undefined ? [] : level ? structure(top, cursor.start, opener) : null,
+					start: -1,
+					keyStart: -1,
+					keyEnd: -1,
+				});
+				const opened = frames[frames.length - 1];
+				if (!opened.brace && opened.path !== null)
+					opened.start = skipTrivia(source, cursor.start + 1, to);
+				break;
+			}
+			case "close":
+				if (top === undefined) break;
+				if (top.path !== null) settle(top, cursor.start);
+				frames.pop();
+				if (frames.length === 0) return;
+				break;
+			case "code":
+				if (!level || top.path === null) break;
+				for (let i = cursor.start; i < cursor.end; i++) {
+					if (source.charCodeAt(i) === CC_COMMA) settle(top, i);
+				}
+				break;
+			case "word":
+			case "quoted": {
+				if (!level || top.path === null || !top.brace || top.start !== -1 || top.key !== null)
+					break;
+				const key = entryKey(cursor, source, open, to);
+				if (key === null) break;
+				top.key = key;
+				top.keyStart = cursor.kind === "quoted" ? cursor.start + 1 : cursor.start;
+				top.keyEnd = cursor.kind === "quoted" ? cursor.end - 1 : cursor.end;
+				// The value starts past the `:` that made the word a key.
+				top.start = skipTrivia(source, skipTrivia(source, cursor.end, to) + 1, to);
+				break;
+			}
+			default:
+			// A comment, a literal's parts, a regular expression, an element: part of a value.
 		}
 	}
-}
+	for (let i = frames.length - 1; i >= 0; i--) if (frames[i].path !== null) settle(frames[i], to);
 
-/** The entries of every object literal that is an element of the array literal opening at `open`. */
-function readElements(
-	text: ScriptText,
-	open: number,
-	to: number,
-	path: readonly string[],
-	visit: (entry: ObjectEntry) => boolean | undefined,
-): void {
-	const { source, jsx } = text;
-	const close = findMatchingBracket(source, open, to, jsx);
-	const elementPath = [...path, "[]"];
-	for (const element of splitTopLevelArgs(source, open + 1, close === -1 ? to : close, jsx)) {
-		if (source.charCodeAt(element.start) !== CC_BRACE_OPEN) continue;
-		readEntries(text, element.start, element.end, elementPath, visit);
+	/** The path of the bracket opening with `opener` at `at` in `frame`, when it opens structure there; else null. */
+	function structure(frame: Frame, at: number, opener: number): readonly string[] | null {
+		if (frame.path === null || at !== frame.start) return null;
+		if (!frame.brace) return opener === CC_BRACE_OPEN ? frame.path : null;
+		if (frame.key === null) return null;
+		const path = [...frame.path, frame.key];
+		if (opener !== CC_BRACE_OPEN && opener !== CC_BRACKET_OPEN) return null;
+		if (!visitor.descend(path, opener)) return null;
+		return opener === CC_BRACE_OPEN ? path : [...path, "[]"];
 	}
-}
-
-/** The entry `text.source[from, to)` spells, or null when it is not a `key: value`. */
-function readObjectEntry(
-	{ source }: ScriptText,
-	from: number,
-	to: number,
-	path: readonly string[],
-): ObjectEntry | null {
-	// A comment before the key is the previous entry's trailing one, or this
-	// entry's own leading one; either way it is not the key.
-	let keyStart = skipTrivia(source, from);
-	let i = keyStart;
-	let keyEnd: number;
-	const first = source.charCodeAt(keyStart);
-	if (first === CC_QUOTE_DOUBLE || first === CC_QUOTE_SINGLE) {
-		const close = closingQuote(source, keyStart, to);
-		if (close === -1) return null;
-		// The key's span is its text, between the quotes.
-		keyStart += 1;
-		keyEnd = close;
-		i = close + 1;
-	} else if (isJSIdentifierCode(first)) {
-		// A bare key: an identifier, or a number.
-		i = skipWhile(source, i, isJSIdentifierCode);
-		keyEnd = i;
-	} else {
-		return null;
-	}
-	const key = source.slice(keyStart, keyEnd);
-	// The entry opens the part, so what it spells is a key when a `:` follows,
-	// the one test every reader of a key makes (js-scan.ts).
-	if (!isObjectKeyAt(source, from - 1, i, from, to)) return null;
-	const valueStart = skipTrivia(source, nextCodeIndex(source, i, to) + 1);
-	if (valueStart >= to) return null;
-	return {
-		path: [...path, key],
-		key,
-		keyStart,
-		keyEnd,
-		valueStart,
-		valueEnd: to,
-	};
 }

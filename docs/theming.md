@@ -43,7 +43,7 @@ Later directives win over earlier ones, so a block after an import overrides it.
 
 ## What it costs
 
-- **Nothing ships until you name it.** The default theme holds 1 palette (`theme`, a neutral gray), a spacing base and the system font stacks. `bg-blue-500`, `text-lg` and `sm:` do nothing until a directive defines them. That's the point: the stylesheet is your system, not a subset of someone else's. For Tailwind CSS's names in 1 line, add `@import "rainbowindex/tailwind.css";` after the package import.
+- **Nothing ships until you name it.** The default theme holds 1 palette (`theme`, a neutral gray), a spacing base, the system font stacks and the [elevation shadows](#elevation-shadows). `bg-blue-500`, `text-lg` and `sm:` do nothing until a directive defines them. That's the point: the stylesheet is your system, not a subset of someone else's. For Tailwind CSS's names in 1 line, add `@import "rainbowindex/tailwind.css";` after the package import.
 - **A token nobody reads costs nothing.** A palette you declare and never use adds no bytes. The exceptions are in [Default theme reference](#default-theme-reference).
 - **Directives are global.** A directive inside `@media`, `@supports` or `@layer` still applies everywhere and warns with `RI-1036`. A dark value goes in a pair, not in a media query.
 - **There's no plugin API.** The ways to add to the compiler are the directives on this page.
@@ -207,7 +207,7 @@ The form is `name: <font-size>[, <line-height>];`. The line height defaults to `
 
 ## Scale directives
 
-`@breakpoint`, `@shadow`, `@ease`, `@blur`, `@z`, `@leading`, `@tracking`, `@opacity` and `@duration` share a grammar: `key: value;` entries merge onto what earlier blocks set, and `key: initial;` removes a token. They all start empty, so their entries define the whole scale. `@weight` and `@animate` do too.
+`@breakpoint`, `@shadow`, `@ease`, `@blur`, `@z`, `@leading`, `@tracking`, `@opacity` and `@duration` share a grammar: `key: value;` entries merge onto what earlier blocks set, and `key: initial;` removes a token. They all start empty but `@shadow`, which starts with the [elevation shadows](#elevation-shadows), so their entries define the whole scale. `@weight` and `@animate` start empty too.
 
 ```css
 @breakpoint { sm: 40rem; md: 48rem; lg: 64rem; tablet: 50rem; }
@@ -226,6 +226,57 @@ A `@weight` value is a font weight as `font-weight` reads one: a number from 1 t
 A weight doesn't need a name. `font-<number>` sets any weight from 1 to 1000. A named token wins over the number of the same spelling and warns with `RI-1124`. See [fonts.md](fonts.md#weight-availability).
 
 `@shadow` and `@blur` take a `DEFAULT` key for the bare class, as [`@rounded`](#named-radii) does.
+
+### Elevation shadows
+
+`@shadow` is the one named scale that doesn't start empty. It ships an elevation scale that follows light and dark by itself:
+
+| Class | What it draws |
+| --- | --- |
+| `shadow-px` | The 1px edge alone, with no lift. |
+| `shadow-1` to `shadow-7` | The edge and 1 to 7 stacked drops, which fall 1, 3, 6, 12, 24, 48 and 96px. The number is how many drops the step stacks. |
+| `shadow-1-inset`, `shadow-2-inset` | `shadow-1` and `shadow-2` with the light mode's edge inside the box, for a box whose edge has to stay within its own bounds. |
+
+Light and dark draw elevation differently. Light mode puts a hairline outside the box and stacks soft drops under it. Dark mode lights the box from inside, with a highlight along the top edge and an inner ring, over darker drops. Each step holds every layer either mode draws, and each layer's color is a `light-dark()` pair that's transparent in the mode that doesn't draw it. So a step is 1 value with no `.dark` block, and it flips when the [color tokens](#how-dark-mode-works) do.
+
+| Layer | Shadow | Light | Dark | In |
+| --- | --- | --- | --- | --- |
+| Top highlight | `inset 0 1px 0 0` | transparent | white, 8% | every step |
+| Inner ring | `inset 0 0 0 1px` | transparent | white, 6% | `px`, `1` to `7` |
+| Hairline | `0 0 0 1px` | black, 6% | transparent | `px`, `1` to `7` |
+| Inset edge | `inset 0 0 0 1px` | black, 6% | white, 6% | `1-inset`, `2-inset` |
+| Drop | `0 y y -y/2`, for y = 1, 3, 6, 12, 24, 48, 96px | black, 6% | black, 30% | step n stacks the first n |
+
+So in dark mode `shadow-1-inset` and `shadow-1` look the same: the dark edge is already inside the box.
+
+A step compiles to 1 rule. Its layers go into the `--ri-shadow` slot, and `box-shadow` joins that slot with the ring and inset-shadow slots, so `ring-2` or `inset-shadow-[…]` beside a step adds to it. 2 steps on one element don't add up: both write `--ri-shadow`, and the rule later in the stylesheet wins. Each layer reads `--ri-shadow-color` first, which is what `shadow-{color}` sets, and falls back to its pair. This is `shadow-px`, one layer to a line:
+
+```css
+.shadow-px {
+  --ri-shadow:
+    inset 0 1px 0 0 var(--ri-shadow-color, light-dark(oklch(1 0 0 / 0), oklch(1 0 0 / 0.08))),
+    inset 0 0 0 1px var(--ri-shadow-color, light-dark(oklch(1 0 0 / 0), oklch(1 0 0 / 0.06))),
+    0 0 0 1px var(--ri-shadow-color, light-dark(oklch(0 0 0 / 0.06), oklch(0 0 0 / 0)));
+  box-shadow: var(--ri-inset-shadow, 0 0 #0000), var(--ri-inset-ring-shadow, 0 0 #0000), var(--ri-ring-offset-shadow, 0 0 #0000), var(--ri-ring-shadow, 0 0 #0000), var(--ri-shadow, 0 0 #0000);
+}
+```
+
+The value is written into the rule rather than read from `--shadow-px`, as every shadow size's is, so `--shadow-px` reaches `:root` only when your own CSS reads `var(--shadow-px)`. A build that uses no step writes none of them.
+
+The cost of 1 value for 2 modes:
+
+- **A tint paints every layer.** `shadow-3 shadow-blue-500` colors the layers the current mode hides as well, so the edge, the inner ring and the highlight all show. For a colored glow, declare a shadow of your own.
+- **`/alpha` sets every layer's alpha**, the hidden ones included. A hidden layer keeps the hue of the mode that draws it, so it comes back white on a light surface or black on a dark one, where it barely shows.
+- **They follow `color-scheme`**, as `paper` and `ink` do, so `@color dark { mode: off; }` doesn't hold them to their light values.
+
+A step is a token like any other. Declare one to replace it, or remove it with `initial`. Every step but `px` begins with a digit, so a stylesheet a formatter reads writes the name escaped: `\33 ` is `3`. See [Spellings a formatter can read](stability.md#spellings-a-formatter-can-read).
+
+```css
+@shadow {
+	px: 0 0 0 1px var(--color-theme-300);  /* replaces shadow-px */
+	\37 : initial;                          /* removes shadow-7 */
+}
+```
 
 ### Read a token as a variable
 
@@ -569,9 +620,9 @@ The 2 are different kinds of thing, and the difference is the point. `gray-100` 
 | States | `refused`, `pressable`, `field-held`, `field-focused`, `host-field`, `host-held`, `host-focused`, `host-invalid`, `host-refused`, `chosen`: the states a control answers, as variants ([below](#states)). |
 | Skin utilities | `field-control`, `field-host`, `field-quiet-ink`, `field-affix`, `field-inset-control`, `field-size`, `field-ghost`, `field-inline`, `trigger-control`, `primary-control`, `tertiary-control`, `transparent-control`, `button-shape`, `control-sm`, `control-size`, `control-md`, `control-lg`, `control-square`, `control-label`, `control-icon`, `icon-edge`, `paint-transition`, `press-give`, `focus-ring-outer`, `focus-ring-inset`, `focus-ring-inside`, `disclosure-mark`, `popup-surface`, `modal-surface`, `modal-veil`, `option-row`, `option-indicator`, `option-caption`, `choice-label`, `choice-label-checked`, `popup-row`, `popup-row-marked`, `choice-group`, `choice-row`, `choice-chip`, `choice-chip-disabled`, `segmented-track`, `segment-button`, `check-box`, `check-box-on`, `check-box-disabled`, `check-box-on-disabled`, `check-box-off`, `drawn-mark`, `drawn-mark-shown`, `forced-chosen`, `forced-chosen-disabled`, `forced-fill`, `data-surface`, `data-band`, `data-row`, `data-row-press`, `data-row-tint`, `chip-box`, `loader-mark`: controls with their states bound, for the registry's skins ([below](#skin-utilities)). |
 
-`neutral.css` is the only theme that ships today. The controls, the skin utilities and the states aren't the theme's own: they're in `controls.css`, a file beside the themes that every shipped theme imports as its first line and that's no entry point of its own. The 2 rules a theme applies to the page by itself are in `page.css` beside it, which every shipped theme imports next. Each of them reads a role's variable or applies a role's class and holds no value, so 1 copy serves every theme, and a theme that draws a control its own way redeclares that `@utility` after the import. A test holds any theme added to `rainbowindex/themes/` to this set, reading the utilities and the states from `controls.css`'s `@utility` and `@custom` blocks, so a component styled against one theme is styled against all of them.
+`neutral.css` is the only theme that ships today. The controls, the skin utilities and the states aren't the theme's own: they're in `controls.css`, a file beside the themes that every shipped theme imports as its first line and that's no entry point of its own. What a theme applies to the page by itself is in `page.css` beside it, which every shipped theme imports next. Each of them reads a role's variable or applies a role's class and holds no value, so 1 copy serves every theme, and a theme that draws a control its own way redeclares that `@utility` after the import. A test holds any theme added to `rainbowindex/themes/` to this set, reading the utilities and the states from `controls.css`'s `@utility` and `@custom` blocks, so a component styled against one theme is styled against all of them.
 
-Under a coarse pointer `page.css` sets `--control-height: 40px` on `:root`, the touch height. `action-control` reads it, with 32px where it's unset, and a skin with sizes of its own refines it.
+`page.css` sets the control heights on `:root`: `--control-height-sm`, `--control-height-md`, `--control-height-lg` and `--control-height-xl` (24px, 28px, 32px and 40px), and `--touch-height` (40px). `field-size`, `control-sm`, `control-md`, `control-lg`, `control-size`, `action-control`, `popup-row` and `choice-row` read them, so retuning a step or the touch height is 1 declaration on `:root` after the theme. Under a coarse pointer it also sets `--control-height: var(--touch-height)`. `action-control` reads that, with the `lg` height where it's unset, and a skin with sizes of its own refines it.
 
 ### Contrast in the neutral theme
 
@@ -616,7 +667,7 @@ Light and dark are declared as pairs, so the tokens flip with no second theme an
 
 No fonts and no element styles. `@font` points at files only your project has, and a preset that restyled `body` would make decisions on your behalf that are hard to see and harder to undo. Themes are tokens (colors, type, radii, shadows, motion) and the utilities controls share: the focus ring, a field in each of its states, a disabled control. Nothing in a theme knows what a component is. A utility styles only what names it. The size of a component, its padding and its corners belong to its skin.
 
-In every shipped theme, 2 things apply themselves, from `page.css`: the `--control-height` above and the reduced-motion rules below.
+In every shipped theme, 2 things apply themselves, from `page.css`: the control heights above and the reduced-motion rules below.
 
 ### Shared control geometry and motion preferences
 
@@ -642,14 +693,14 @@ The registry's skins draw their controls from a second set of utilities that car
 | `field-host` | A box that holds its field beside marks or buttons of its own (an affix, a combobox, a sensitive input), and takes its states from the field inside it. |
 | `field-quiet-ink` | The ink of what a field says quietly beside its value: a unit, a sign, the placeholder. |
 | `field-affix` | A unit, sign or currency in a field's box: the quiet ink, its own width as written and out of the pointer's way. |
-| `field-size` | The 4 field heights, read from `data-size` on the box or on the `input`/`textarea` it holds: `sm` 24px, `md` 28px, `lg` 32px with no attribute, `xl` 40px. Sets `--field-height`, and the corner and mark of a control inside the box. |
+| `field-size` | The 4 field heights, read from `data-size` on the box or on the `input`/`textarea` it holds: the control heights `sm` 24px, `md` 28px, `lg` 32px with no attribute, `xl` 40px. Sets `--field-height`, and the corner and mark of a control inside the box. |
 | `field-inset-control` | A button inside a field's box: 8px less than the box, on a corner 4px tighter, both from `field-size`. |
 | `field-ghost`, `field-inline` | A field with no box at rest, applied after `field-control`. `field-inline` also fills under the pointer and while focused. Invalid rings in critical. |
 | `trigger-control` | The secondary button as the trigger of a panel or a disclosure. Refused on `:disabled`, `data-disabled` or `aria-disabled="true"`. Its forced-colors edge is `forced-button-edge`, in `GrayText` while it refuses. |
 | `primary-control`, `tertiary-control`, `transparent-control` | The button looks, for a control another item draws: at rest, under the pointer, pressed and refused. The 2 that draw a box, a fill, keep `forced-button-edge` under forced colors. The transparent one has no box to keep. |
 | `button-shape` | A button's words and mark side by side in its middle, in a control's words. A look and a size complete it. |
-| `control-sm`, `control-md`, `control-lg` | The button sizes, for a control another item draws: 24px, 28px and 32px. Under a coarse pointer, `md` and `lg` are 40px. Each also sets `--control-size` to its height. |
-| `control-size` | What `control-md` and `control-lg` share: the height `--control-size` states, its mark at the control's icon size and the 40px touch height under a coarse pointer. A size of your own states `--control-size` and its corner. |
+| `control-sm`, `control-md`, `control-lg` | The button sizes, for a control another item draws: the `sm`, `md` and `lg` control heights, 24px, 28px and 32px. Under a coarse pointer, `md` and `lg` take the touch height, 40px. Each also sets `--control-size` to its height. |
+| `control-size` | What `control-md` and `control-lg` share: the height `--control-size` states, its mark at the control's icon size and the touch height under a coarse pointer. A size of your own states `--control-size` and its corner. |
 | `control-square` | A control that holds only its mark: as wide as `--control-size`, with no inset, and its own width in a row that shrinks. Apply it with a size. |
 | `control-label` | The words of a control: the medium weight of the small body. |
 | `control-icon` | A 16px icon in a control, which keeps its size however its row shrinks. |
@@ -826,7 +877,7 @@ A `@custom` variant name is narrower: ASCII letters, digits, hyphens and undersc
 | Spacing | `base: 0.25rem`. |
 | Breakpoints | No tokens. Responsive and container variants come from `@breakpoint`. |
 | Rounded | No tokens. A radius is a spacing multiple: `rounded-4`. Plus `none` and `full`. Named radii, and the `DEFAULT` that bare `rounded` reads, come from `@rounded`. |
-| Shadows | No tokens. `shadow-none`, `shadow-{color}` and `shadow-[v]` still work. Named sizes come from `@shadow`. |
+| Shadows | The [elevation shadows](#elevation-shadows): `px`, `1` to `7`, `1-inset` and `2-inset`. `shadow-none`, `shadow-{color}` and `shadow-[v]` still work. Other names, and the `DEFAULT` that bare `shadow` reads, come from `@shadow`. |
 | Weights | No tokens. `font-500` and `font-[850]` still work. Names come from `@weight`. |
 | Easing | No tokens. `ease-linear` and `ease-[v]` still work. Names come from `@ease`. |
 | Blur | No tokens. `blur-none` and `blur-[v]` still work. Names come from `@blur`. |

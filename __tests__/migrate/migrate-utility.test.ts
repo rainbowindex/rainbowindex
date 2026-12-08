@@ -7,7 +7,7 @@
 
 import { describe, expect, test } from "vitest";
 import { withCode } from "../helpers/diagnostics.js";
-import { compiled, expectMigrated, migrate, expectStep, expectActionable } from "./helpers.js";
+import { compiled, expectActionable, expectMigrated, expectSteps, migrate } from "./helpers.js";
 
 describe("@utility", () => {
 	test("@utility is carried through untouched", () => {
@@ -29,15 +29,14 @@ describe("@utility bodies", () => {
 		const result = migrate(`@import "tailwindcss";
 @utility tabsz-* { tab-size: --value(integer); }`);
 		expect(result.css).toContain("@utility tabsz-* { tab-size: var(--value); }");
-		expect(result.manual).toEqual([]);
-		expectMigrated(result.css);
-		expect(compiled(result.css, ["tabsz-4"]).css).toContain("tab-size: 4");
+		expectSteps(result, []);
+		expect(compiled(expectMigrated(result.css), ["tabsz-4"]).css).toContain("tab-size: 4");
 	});
 
 	test("a list of data types translates the same way", () => {
 		const result = migrate("@utility lh-* { line-height: --value(number, percentage); }");
 		expect(result.css).toContain("line-height: var(--value);");
-		expect(result.manual).toEqual([]);
+		expectSteps(result, []);
 	});
 
 	test("`--spacing(--value(…))` becomes the multiplication it stands for", () => {
@@ -47,7 +46,7 @@ describe("@utility bodies", () => {
 			"@utility scroll-pad-* { scroll-padding: --spacing(--value(integer)); }",
 		);
 		expect(result.css).toContain("scroll-padding: calc(var(--value) * var(--spacing));");
-		expect(compiled(result.css, ["scroll-pad-2"]).css).toContain(
+		expect(compiled(expectMigrated(result.css), ["scroll-pad-2"]).css).toContain(
 			"scroll-padding: calc(2 * var(--spacing))",
 		);
 	});
@@ -57,10 +56,13 @@ describe("@utility bodies", () => {
 @utility tab-* { tab-size: --value(--tab-size-*, integer); }`);
 		// Left as written: substituting the suffix would emit the token's name.
 		expect(result.css).toContain("tab-size: --value(--tab-size-*, integer);");
-		expectStep(result, "--value(--tab-size-*, integer) in @utility tab-*", {
-			kind: "utility/lookup",
-		});
-		expect(result.manual[0].reason).toContain("--tab-size-github");
+		expectSteps(result, [
+			{
+				found: "--value(--tab-size-*, integer) in @utility tab-*",
+				kind: "utility/lookup",
+				reason: "--tab-size-github",
+			},
+		]);
 	});
 
 	// The `-*` is what makes a key a namespace, in `@theme` and in `--value()`
@@ -69,24 +71,27 @@ describe("@utility bodies", () => {
 	test("an argument without `-*` is no namespace lookup", () => {
 		const result = migrate(`@theme { --tab-size-github: 8; }
 @utility tab-* { tab-size: --value(--tab-size); }`);
-		expectStep(result, "--value(--tab-size) in @utility tab-*", { kind: "utility/unknown-type" });
+		expectSteps(result, [
+			{ found: "--value(--tab-size) in @utility tab-*", kind: "utility/unknown-type" },
+		]);
 	});
 
 	test("a bracketed type, a literal list and `--modifier()` are each reported", () => {
 		const result = migrate(`@utility lh-* { line-height: --value([length]); }
 @utility fl-* { flex-direction: --value('row', 'column'); }
 @utility op-* { opacity: --modifier(percentage); }`);
-		expect(result.manual.map((step) => step.found)).toEqual([
-			"--value([length]) in @utility lh-*",
-			"--value('row', 'column') in @utility fl-*",
-			"--modifier(percentage) in @utility op-*",
+		expectSteps(result, [
+			{ found: "--value([length]) in @utility lh-*", kind: "utility/bracketed-type" },
+			{ found: "--value('row', 'column') in @utility fl-*", kind: "utility/literals" },
+			{ found: "--modifier(percentage) in @utility op-*", kind: "utility/modifier" },
 		]);
 		expectActionable(result);
 	});
 
 	test("what it cannot translate the compiler warns about, so a skipped step is not lost", () => {
 		const result = migrate("@utility tab-* { tab-size: --value(--tab-size-*); }");
-		const { analysis } = expectMigrated(result.css, { clean: false });
+		// And RI-1032, since `tab-*` takes over the built-in `tab-<value>` family.
+		const { analysis } = expectMigrated(result.css, { codes: ["RI-1051", "RI-1032"] });
 		expect(withCode(analysis, "RI-1051")).toEqual([expect.stringContaining("tab-*")]);
 	});
 
@@ -101,18 +106,24 @@ describe("@utility bodies", () => {
 		// arguments split where CSS splits them.
 		const result = migrate(`@utility fl-* { flex: --value('row, wrap', integer); }
 @utility w-* { width: --value(min(1px, 2px), length); }`);
-		expect(result.manual.map((step) => step.found)).toEqual([
-			"--value('row, wrap', integer) in @utility fl-*",
-			"--value(min(1px, 2px), length) in @utility w-*",
+		expectSteps(result, [
+			{
+				found: "--value('row, wrap', integer) in @utility fl-*",
+				kind: "utility/literals",
+				action: "`@utility fl-row, wrap`",
+			},
+			{
+				found: "--value(min(1px, 2px), length) in @utility w-*",
+				kind: "utility/unknown-type",
+				reason: "`min(1px, 2px), length` isn't a CSS data type",
+			},
 		]);
-		expect(result.manual[0].action).toContain("`@utility fl-row, wrap`");
-		expect(result.manual[1].reason).toContain("`min(1px, 2px), length` isn't a CSS data type");
 	});
 
 	test("a call inside a comment is a comment", () => {
 		const body = "@utility tab-* { /* --value(--tab-size-*) */ tab-size: --value(integer); }";
 		const result = migrate(body);
 		expect(result.css).toContain("/* --value(--tab-size-*) */ tab-size: var(--value);");
-		expect(result.manual).toEqual([]);
+		expectSteps(result, []);
 	});
 });

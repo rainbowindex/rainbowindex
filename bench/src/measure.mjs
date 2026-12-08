@@ -12,32 +12,32 @@
  *     [--warmup-ms=250] [--bench-ms=1000]
  *
  * `--engine` and `--size` must be given. `--phase` is `cold` when it is not, or
- * one of the timed phases `protocol.mjs` defines. Emits one record on stdout.
- *
- * The `watched` phase is separate from `warm` because it needs the tree on
- * disk rather than in memory: it measures each engine's real watch path, and
- * some engines reach that path only through the filesystem.
+ * a tier, which times that tier's scenarios (`protocol.mjs`). Emits one record
+ * on stdout.
  */
 
 import { transform } from "lightningcss";
 import { hasRuleFor } from "../../scripts/lib/class-rule.mjs";
 import { isMain } from "../../scripts/lib/repo.mjs";
-import { choiceOption, numberOption, positiveOption, readOptions } from "./cli.mjs";
-import { ENGINE_IDS } from "./engines/index.mjs";
+import { choice, number, positive, readArgs } from "./cli.mjs";
+import { ENGINE_IDS, engineSubject } from "./engines/index.mjs";
 import { ensureFixtures } from "./fixtures.mjs";
 import { loadEngine, openSession } from "./harness.mjs";
-import { phaseTasks, SCENARIOS, TIMED_PHASES, writeResult } from "./protocol.mjs";
+import { SCENARIOS, TIMED_TIERS, writeResult } from "./protocol.mjs";
 import { collectTasks, timedBench } from "./tasks.mjs";
 import { fixtureClasses, SIZE_IDS, sourceBytes } from "./tree.mjs";
 
 /** @typedef {import("./harness.mjs").LoadedEngine} LoadedEngine */
-/** @typedef {import("./harness.mjs").Session} Session */
+/** @typedef {import("./harness.mjs").Tier} Tier */
 /** @typedef {import("./protocol.mjs").ColdResult} ColdResult */
 /** @typedef {import("./protocol.mjs").Phase} Phase */
+/** @typedef {import("./protocol.mjs").Scenario} Scenario */
 /** @typedef {import("./protocol.mjs").Subject} Subject */
-/** @typedef {import("./protocol.mjs").TaskName} TaskName */
-/** @typedef {import("./protocol.mjs").TimedPhase} TimedPhase */
 /** @typedef {import("./protocol.mjs").TimedResult} TimedResult */
+/**
+ * @template {Tier} [T=Tier]
+ * @typedef {import("./harness.mjs").Session<T>} Session
+ */
 
 /**
  * What one measurement is of, and how long its timed phase runs for.
@@ -107,108 +107,73 @@ export async function measureCold({ engine, dir, subject }) {
 }
 
 /**
- * A timed phase's setup, up to the first timed iteration: the session its
- * scenarios run over, opened and proven on the tier the phase measures, and
- * what each of its scenarios runs, by task.
+ * What each scenario times, by its task, over a session on the scenario's tier:
+ * `fn` is the timed window, and `beforeEach` stages the iteration outside it.
  *
- * @typedef {(context: Pick<Context, "engine" | "dir">) => Promise<{
- *   session: Session;
- *   runs: Partial<Record<TaskName, Run>>;
- * }>} Stage
+ * Both rebuilds after an edit stage the edit outside the window. Writing a file
+ * is the editor's cost, not the compiler's, and it is a constant of a few
+ * milliseconds: inside the window it would be a bigger share of the fast
+ * engines' figures than of the slow ones'. The edits are the same on both tiers.
+ *
+ * @type {{ [S in Scenario as S["task"]]: (session: Session<S["tier"]>) => Run }}
  */
-
-/** @type {Record<TimedPhase, Stage>} */
-const STAGES = {
-	async watched({ engine, dir }) {
-		// Measured against the filesystem. Every engine here runs the code path
-		// its own watch mode runs, is told which file changed, and is free to use
-		// whatever incremental machinery it ships; the harness only guarantees
-		// they are all told the same thing about the same edit.
-		const session = await openSession(engine, dir, "watched");
-		return {
-			session,
-			runs: {
-				"rebuild-watched": {
-					fn: () => session.build(),
-					// The edit is staged outside the timed window. Writing a file is the
-					// editor's cost, not the compiler's, and it is a constant of a few
-					// milliseconds — inside the window it would be a bigger share of the
-					// fast engines' figures than of the slow ones'.
-					options: { beforeEach: () => session.edit() },
-				},
-			},
-		};
-	},
-	async warm({ engine, dir }) {
-		// Warm the engine the way a dev server is warm when you save a file. The
-		// session edits its own copy of the tree between builds; one file's
-		// classes change on every iteration, so no iteration but the first can be
-		// served from a cache keyed on what it has already compiled. The same file,
-		// and the same edits, as the watched phase.
-		const session = await openSession(engine, dir, "library");
-		return {
-			session,
-			runs: {
-				"rebuild-unchanged": { fn: () => session.build() },
-				"rebuild-incremental": {
-					fn: () => session.build(),
-					options: { beforeEach: () => session.edit() },
-				},
-				scan: { fn: () => session.scan() },
-			},
-		};
-	},
+const RUNS = {
+	"rebuild-watched": (session) => ({ fn: session.build, options: { beforeEach: session.edit } }),
+	"rebuild-unchanged": (session) => ({ fn: session.build }),
+	"rebuild-incremental": (session) => ({
+		fn: session.build,
+		options: { beforeEach: session.edit },
+	}),
+	scan: (session) => ({ fn: session.scan }),
 };
 
 /**
- * A timed phase's scenarios, each the latency of its task.
+ * A tier's scenarios, each the latency of its task.
  *
  * @param {Context} context
- * @param {TimedPhase} timedPhase
+ * @param {Tier} tier
  * @returns {Promise<TimedResult>}
  */
-export async function measureTimed(context, timedPhase) {
+export async function measureTimed(context, tier) {
+	const session = await openSession(context.engine, context.dir, tier);
 	const bench = timedBench(context);
-	const { session, runs } = await STAGES[timedPhase](context);
 	try {
 		// In the order the scenarios are listed, which is the order tinybench runs
-		// them in. A scenario the stage has no run for, or a run for another
-		// phase's scenario, fails `phaseTasks` below.
-		for (const { task } of SCENARIOS) {
-			const run = runs[task];
-			if (run !== undefined) bench.add(task, run.fn, run.options);
+		// them in. A scenario of this tier has a run over this tier's session.
+		for (const { task } of SCENARIOS.filter((scenario) => scenario.tier === tier)) {
+			const run = /** @type {(session: Session) => Run} */ (RUNS[task])(session);
+			bench.add(task, run.fn, run.options);
 		}
 		await bench.run();
 	} finally {
 		await session.close();
 	}
-	return {
-		...context.subject,
-		phase: timedPhase,
-		tasks: phaseTasks(timedPhase, collectTasks(bench)),
-	};
+	return { ...context.subject, phase: tier, tasks: collectTasks(bench) };
 }
 
 async function main() {
-	const { values } = readOptions({
-		engine: { type: "string", required: true },
-		size: { type: "string", required: true },
-		phase: { type: "string", default: "cold" },
-		"warmup-ms": { type: "string", default: "250" },
-		"bench-ms": { type: "string", default: "1000" },
+	const options = readArgs({
+		engine: choice(ENGINE_IDS),
+		size: choice(SIZE_IDS),
+		phase: choice(/** @type {Phase[]} */ (["cold", ...TIMED_TIERS]), "cold"),
+		"warmup-ms": number(250),
+		"bench-ms": positive(1000),
 	});
-	/** @type {Phase} */
-	const phase = choiceOption(values.phase, "phase", ["cold", ...TIMED_PHASES]);
-	const warmupMs = numberOption(values["warmup-ms"], "warmup-ms");
-	const benchMs = positiveOption(values["bench-ms"], "bench-ms");
-	const size = choiceOption(values.size, "size", SIZE_IDS);
-
-	const engine = await loadEngine(choiceOption(values.engine, "engine", ENGINE_IDS));
-	const { dir } = await ensureFixtures(size);
-	const subject = { engine: engine.id, label: engine.label, version: engine.version, size };
+	const engine = await loadEngine(options.engine);
+	const { dir } = await ensureFixtures(options.size);
 	/** @type {Context} */
-	const context = { engine, dir, subject, warmupMs, benchMs };
-	writeResult(phase === "cold" ? await measureCold(context) : await measureTimed(context, phase));
+	const context = {
+		engine,
+		dir,
+		subject: engineSubject(options.engine, options.size),
+		warmupMs: options["warmup-ms"],
+		benchMs: options["bench-ms"],
+	};
+	writeResult(
+		options.phase === "cold"
+			? await measureCold(context)
+			: await measureTimed(context, options.phase),
+	);
 }
 
 if (isMain(import.meta.url)) await main();

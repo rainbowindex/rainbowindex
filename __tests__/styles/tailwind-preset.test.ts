@@ -16,9 +16,9 @@
  *    `text-shadow-*`, and `drop-shadow-*` as `@utility` blocks because those
  *    families read no theme namespace. The generator writes each body as the
  *    engine emits the arbitrary-value spelling of the same value
- *    (`src/migrate/shadows.ts`), and `__tests__/generated.test.ts` fails when
- *    the file falls behind the engine, so what is left to check here is that
- *    every size is a block, and that `/alpha` reaches a block's body as it
+ *    (`src/migrate/shadows.ts`), and `__tests__/core/generated.test.ts` fails
+ *    when the file falls behind the engine, so what is left to check here is
+ *    that every size is a block, and that `/alpha` reaches a block's body as it
  *    reaches the arbitrary form.
  *
  * The preset is read from `src/styles/tailwind.css`, not from `dist`, so this
@@ -26,25 +26,21 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { analyzeProjectCSS } from "../../src/compile/analyze.js";
-import { scanAtRules } from "../../src/css/at-rules.js";
-import { withoutComments } from "../../src/css/comments.js";
-import { STYLESHEET } from "../../src/css/lexer.js";
-import { parseDeclaration, parseRuleBody } from "../../src/css/rule-body.js";
 import { balancedCalls } from "../../src/css/calls.js";
+import { parseDeclaration, parseRuleBody } from "../../src/css/rule-body.js";
 import { createClassInspector } from "../../src/engine/inspector.js";
-import { shadowKey } from "../../src/migrate/shadows.js";
 import type { ShadowFamily } from "../../src/migrate/model.js";
-import { messagesOf } from "../helpers/diagnostics.js";
+import { shadowKey } from "../../src/migrate/shadows.js";
 import { type Allowed, holdRule } from "../helpers/policy.js";
-import { readRepoFile } from "../helpers/repo.js";
+import { PRESET } from "../helpers/shipped-styles.js";
 import { entry } from "../helpers/test-project.js";
+import { occurrences } from "../helpers/text.js";
+import { readTheme, shippedDefaults } from "../helpers/theme.js";
 
-const PRESET = readRepoFile("src/styles/tailwind.css");
-
-const analysis = analyzeProjectCSS(entry(PRESET));
-const withPreset = createClassInspector(analysis.theme);
-const bare = createClassInspector(analyzeProjectCSS(entry()).theme);
+/** The preset read as an entry that imports it reads it, with what reading it reported. */
+const preset = readTheme(entry(PRESET));
+const withPreset = createClassInspector(preset.theme);
+const bare = createClassInspector(shippedDefaults());
 
 /**
  * Classes a real Tailwind v4 codebase writes, which the preset must make work.
@@ -212,7 +208,7 @@ const TAILWIND_UNSUPPORTED: readonly Allowed[] = Object.freeze([]);
 
 describe("rainbowindex/tailwind.css", () => {
 	it("parses with no warnings", () => {
-		expect(messagesOf(analysis)).toEqual([]);
+		expect(preset.warnings).toEqual([]);
 	});
 
 	it("covers at least 200 classes in the compatibility table", () => {
@@ -266,24 +262,20 @@ describe("rainbowindex/tailwind.css", () => {
  * `container` block is a different animal — nested media queries, no composed
  * chain — and has no arbitrary-value twin to compare against.
  *
- * Read with the compiler's own readers: its at-rule scan, its rule-body reader
- * and its declaration reader, which normalises a value the way the engine
- * does, so a formatter that wraps a long chain across lines changes nothing.
+ * Read off the theme the preset declares, as the compiler holds each block,
+ * and each body with its rule-body and declaration readers, which normalise a
+ * value the way the engine does, so a formatter that wraps a long chain across
+ * lines changes nothing.
  */
 function presetUtilities(): Array<[string, Array<[string, string]>]> {
-	return scanAtRules(PRESET)
-		.filter(
-			(rule) =>
-				rule.name === "utility" && rule.body !== null && shadowKey(`--${rule.prelude}`) !== null,
-		)
-		.map((rule) => [
-			rule.prelude,
-			parseRuleBody(withoutComments(rule.body ?? "", STYLESHEET)).statements.flatMap(
-				(statement) => {
-					const declaration = parseDeclaration(statement);
-					return declaration ? [[declaration.property, declaration.value] as [string, string]] : [];
-				},
-			),
+	return preset.theme.customUtilities
+		.filter(({ name }) => shadowKey(`--${name}`) !== null)
+		.map(({ name, body }) => [
+			name,
+			parseRuleBody(body).statements.flatMap((statement) => {
+				const declaration = parseDeclaration(statement);
+				return declaration ? [[declaration.property, declaration.value] as [string, string]] : [];
+			}),
 		]);
 }
 
@@ -357,9 +349,9 @@ describe("the preset's shadow-family @utility blocks", () => {
 			// the alpha — each one, not just the first, since a size can be several
 			// layers — and the family's alpha slot is declared once beside them.
 			for (const [property, value] of declarations) {
-				const slots = value.match(/var\(--ri-[a-z-]*-color,/g)?.length ?? 0;
+				const slots = occurrences(value, /var\(--ri-[a-z-]*-color,/);
 				const after = tinted?.declarations.find((d) => d.property === property)?.value ?? "";
-				const tintedSlots = after.match(/var\(--ri-[a-z-]*-color, oklab\(from /g)?.length ?? 0;
+				const tintedSlots = occurrences(after, /var\(--ri-[a-z-]*-color, oklab\(from /);
 				expect(tintedSlots, `${property} in ${name}/50`).toBe(slots);
 			}
 			const alphaSlots = (tinted?.declarations ?? []).filter((d) => d.property.endsWith("-alpha"));

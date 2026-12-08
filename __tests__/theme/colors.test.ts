@@ -1,6 +1,6 @@
 /**
- * Which `--color-*` variables an entry has (theme/colors.ts): one answer,
- * `colorVariableShape`, that the emitter (theme/emit.test.ts), the colour
+ * Which `--color-*` variables an entry has (theme/color/colors.ts): one answer,
+ * `colorVariableShape`, that the emitter (theme/color/declarations.ts), the colour
  * utilities, `--theme()` and its suggestions all read; and what a token's
  * variable holds, `colorToken`, which the emitter and the readers of a token
  * follow alike.
@@ -8,12 +8,14 @@
 
 import { describe, expect, it } from "vitest";
 import {
+	BUILTIN_COLORS,
 	colorToken,
 	colorVariableShape,
 	colorVariables,
 	POLES,
 	resolveAliasTarget,
-} from "../../src/theme/colors.js";
+} from "../../src/theme/color/colors.js";
+import { SPECIAL_COLOR_NAMES } from "../../src/vocabulary/colors.js";
 import { compileFunctions } from "../helpers/functions.js";
 import { rows } from "../helpers/rows.js";
 import { compileClasses } from "../helpers/rules.js";
@@ -103,6 +105,14 @@ describe("colorToken", () => {
 		for (const token of ["brand", "clear", "loop", "dangling", "surface-500", "constructor"]) {
 			expect(colorToken(colors, token), token).toBeNull();
 		}
+	});
+});
+
+describe("the builtin colours and the poles", () => {
+	it("are the vocabulary's special names", () => {
+		expect(new Set([...Object.keys(BUILTIN_COLORS), ...Object.keys(POLES)])).toEqual(
+			SPECIAL_COLOR_NAMES,
+		);
 	});
 });
 

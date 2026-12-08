@@ -1,14 +1,15 @@
 // ---------------------------------------------------------------------------
 // Script regions — JavaScript, the JSX elements in it, and every dialect's tags
 // ---------------------------------------------------------------------------
-// A script's code, literals and comments, read on the one JavaScript walk
-// (js-cursor.ts's `CodeCursor`), so a file's regions end a literal, a comment and
-// a regular expression where an expression's walk ends them; and in JSX, an
-// element's tags, attribute values and text, read here as the cursor's JSX
-// reader. A `<` that does not turn out to open an element is a comparison,
-// read on as code. A tag is read here in every dialect, JSX's and markup's,
-// each by its grammar ({@link TagGrammar}): its expressions are script, and a
-// JSX tag's value may be an element.
+// A script's code, literals and comments, read on js/cursor.ts's
+// `CodeCursor`, so a file's regions end a literal, a comment and a regular
+// expression where an expression's walk ends them; and in JSX, an element's
+// tags, attribute values and text, read here as the cursor's JSX reader. A `<`
+// that does not turn out to open an element — a comparison, a TypeScript type
+// parameter list ({@link typeParametersAt}) — is read on as code. A tag is
+// read here in every dialect, JSX's and markup's, each by its grammar
+// ({@link TagGrammar}): its expressions are script, and a JSX tag's value may
+// be an element.
 
 import {
 	CC_BRACE_OPEN,
@@ -16,14 +17,13 @@ import {
 	CC_GREATER_THAN,
 	CC_LESS_THAN,
 	CC_PAREN_OPEN,
-	CC_QUOTE_DOUBLE,
-	CC_QUOTE_SINGLE,
 	CC_SLASH,
 	isDigitCode,
-	isJSIdentifierCode,
+	isQuoteCode,
 	isUnicodeSpaceCode,
 	skipWhile,
 } from "../chars.js";
+import { isJSIdentifierCode } from "../js/chars.js";
 import { CodeCursor } from "../js/cursor.js";
 import {
 	closingMarkupQuote,
@@ -52,8 +52,9 @@ export function lexScript(out: RegionReader, from: number, to: number, jsx: bool
 
 /**
  * Read the expression that opens at `open`, its delimiter `opener` characters
- * long: code, to the `}` that closes it, or to `to` when none does. What follows
- * it is `next`, from the index returned, just past it.
+ * long: code, to the `}` that closes it, or to `to` when none does, which the
+ * reading records ({@link RegionReader.container}). What follows it is `next`,
+ * from the index returned, just past it.
  */
 export function lexExpression(
 	out: RegionReader,
@@ -63,22 +64,24 @@ export function lexExpression(
 ): number {
 	out.mark(open, CODE);
 	const from = open + opener;
-	const end = out.nested(
+	const closed = out.nested(
 		() => readCode(out, from, to, jsx, true),
 		() => readCode(out, from, to, false, true),
 	);
+	out.container(open, closed === -1 ? -1 : closed - 1);
+	const end = closed === -1 ? to : closed;
 	out.mark(end, next);
 	return end;
 }
 
 /**
  * Read `source[from, to)` as JavaScript — with JSX elements when `jsx` — into
- * `out`, on the one JavaScript walk (js-cursor.ts), so a file's regions end a
+ * `out`, on the JavaScript lexer (js/cursor.ts), so a file's regions end a
  * literal, a comment and a regular expression where an expression's walk ends
  * them. Its recovery is the regions' own ("braces-only"): a `}` closes an
  * expression past a `(` that never closed. When `closesAtBrace`, the code is
  * an expression container, and the `}` that closes it ends the read: the index
- * just past it is returned, or `to` when it never closes. The read starts where
+ * just past it is returned, or -1 when it never closes. The read starts where
  * an operand is expected, as an expression does.
  */
 function readCode(
@@ -132,7 +135,7 @@ function readCode(
 			// Code, and its braces: already marked.
 		}
 	}
-	return to;
+	return -1;
 }
 
 /** Whether the character at `at` may follow a `<` that opens a JSX element: a tag name's first character, or the `>` of a fragment. */
@@ -163,13 +166,12 @@ export interface TagGrammar {
 	readonly jsx: boolean;
 	/**
 	 * Whether the tag is a guess at what its `<` opens, as a JSX tag is, whose
-	 * `<` may be a comparison or a type parameter list (`<T,>`, `<T extends
-	 * U>`): text no tag holds — no name but a fragment's, a `/` not before the
-	 * `>`, an attribute with no name, `extends` as the first one — makes it
-	 * none, and a value neither quoted nor `{…}` is an element (`icon=<Icon />`)
-	 * or makes it none. A markup tag passes over what it does not know, as an
-	 * HTML parser recovers, and such a value is bare text to the next space or
-	 * `>`.
+	 * `<` may be a comparison or a type parameter list (`<T,>`): text no tag
+	 * holds — no name but a fragment's, a `/` not before the `>`, an attribute
+	 * with no name — makes it none, and a value neither quoted nor `{…}` is an
+	 * element (`icon=<Icon />`) or makes it none. A markup tag passes over what
+	 * it does not know, as an HTML parser recovers, and such a value is bare
+	 * text to the next space or `>`.
 	 */
 	readonly strict: boolean;
 }
@@ -178,7 +180,7 @@ export interface TagGrammar {
 const JSX_NAME_RE = /(?:[\w$.:-]|(?!\s)[\u0080-\uffff])+/y;
 
 /** How JSX writes a tag: a guess, its names identifiers, each `{…}` an expression with elements in it. */
-export const JSX_TAG: TagGrammar = {
+const JSX_TAG: TagGrammar = {
 	isSpace: isUnicodeSpaceCode,
 	name: JSX_NAME_RE,
 	braces: "values",
@@ -186,8 +188,8 @@ export const JSX_TAG: TagGrammar = {
 	strict: true,
 };
 
-/** Index just past the name `name` (a sticky pattern) reads at `at` in `s`, short of `to`, or `at` when none starts there. */
-function nameEnd(name: RegExp, s: string, at: number, to: number): number {
+/** Index just past the match of the sticky pattern `name` at `at` in `s`, short of `to`, or `at` when none starts there. */
+function stickyEnd(name: RegExp, s: string, at: number, to: number): number {
 	name.lastIndex = at;
 	return at < to && name.test(s) ? Math.min(name.lastIndex, to) : at;
 }
@@ -217,7 +219,7 @@ export function lexTag(
 ): Tag | Failed {
 	const s = out.source;
 	out.mark(lt, TAG);
-	const tagNameEnd = nameEnd(grammar.name, s, lt + 1, to);
+	const tagNameEnd = stickyEnd(grammar.name, s, lt + 1, to);
 	const name = s.slice(lt + 1, tagNameEnd);
 	let i = tagNameEnd;
 	// The one strict tag with no name is a fragment, `<>`.
@@ -245,23 +247,14 @@ export function lexTag(
 			continue;
 		}
 		// A markup name is empty only before a `=`, whose value it reads.
-		const attributeEnd = nameEnd(grammar.name, s, i, to);
+		const attributeEnd = stickyEnd(grammar.name, s, i, to);
 		if (grammar.strict && attributeEnd === i) return failed(i);
-		// `<T extends U>` declares a type parameter; no element has an attribute of that name.
-		if (
-			grammar.strict &&
-			attributes === 0 &&
-			attributeEnd === i + 7 &&
-			s.startsWith("extends", i)
-		) {
-			return failed(attributeEnd);
-		}
 		attributes++;
 		i = skipWhile(s, attributeEnd, grammar.isSpace);
 		if (s.charCodeAt(i) !== CC_EQUALS) continue;
 		i = skipWhile(s, i + 1, grammar.isSpace);
 		const value = s.charCodeAt(i);
-		if (value === CC_QUOTE_DOUBLE || value === CC_QUOTE_SINGLE) {
+		if (isQuoteCode(value)) {
 			const close = closingMarkupQuote(s, i, to);
 			const end = close === -1 ? to : close;
 			out.mark(i + 1, LITERAL);
@@ -303,6 +296,35 @@ function lexQuotedBraces(out: RegionReader, from: number, to: number, jsx: boole
 }
 
 /**
+ * Where the `<` at `lt` turns out to open a TypeScript type parameter list
+ * rather than a JSX element, or -1 when nothing says it does. Before its start
+ * tag is read (`tag` null): a first attribute named `extends`, `<T extends
+ * U>`, which no element writes. After (`tag` read): a bare start tag whose
+ * text opens with `(`, `<T>(x: T) => x`. An element written that way is
+ * possible, and is read as code: what is lost is that one element's text.
+ */
+function typeParametersAt(s: string, lt: number, to: number, tag: Tag | null): number {
+	if (tag === null) {
+		const name = stickyEnd(JSX_NAME_RE, s, lt + 1, to);
+		const at = skipWhile(s, name, isUnicodeSpaceCode);
+		const end = stickyEnd(JSX_NAME_RE, s, at, to);
+		return name > lt + 1 && end === at + 7 && s.startsWith("extends", at) ? end : -1;
+	}
+	return tag.attributes === 0 &&
+		tag.name !== "" &&
+		!/[-.:]/.test(tag.name) &&
+		s.charCodeAt(skipWhile(s, tag.end, isUnicodeSpaceCode)) === CC_PAREN_OPEN
+		? tag.end
+		: -1;
+}
+
+/** Read the JSX start or end tag whose `<` is at `lt` ({@link lexTag}), or none where it opens a type parameter list. */
+export function lexJSXTag(out: RegionReader, lt: number, to: number): Tag | Failed {
+	const typeParameters = typeParametersAt(out.source, lt, to, null);
+	return typeParameters === -1 ? lexTag(out, lt, to, JSX_TAG) : failed(typeParameters);
+}
+
+/**
  * Read the JSX element whose `<` is at `lt`, children included: their text a
  * text region, each `{…}` code, each nested element read in turn. An end tag
  * closes the innermost open element of its name, and one that names none is
@@ -313,20 +335,11 @@ function lexQuotedBraces(out: RegionReader, from: number, to: number, jsx: boole
  */
 function readJSXElement(out: RegionReader, lt: number, to: number): number | Failed {
 	const s = out.source;
-	const open = lexTag(out, lt, to, JSX_TAG);
+	const open = lexJSXTag(out, lt, to);
 	if (isFailed(open)) return open;
 	if (open.selfClosing) return open.end;
-	// `<T>(x: T) => x` is a type parameter list in a type. An element whose
-	// text opens with `(` right after a bare start tag is possible, and is read
-	// as code: what is lost is that one element's text.
-	if (
-		open.attributes === 0 &&
-		open.name !== "" &&
-		!/[-.:]/.test(open.name) &&
-		s.charCodeAt(skipWhile(s, open.end, isUnicodeSpaceCode)) === CC_PAREN_OPEN
-	) {
-		return failed(open.end);
-	}
+	const typeParameters = typeParametersAt(s, lt, to, open);
+	if (typeParameters !== -1) return failed(typeParameters);
 	const names = [open.name];
 	let i = open.end;
 	out.mark(i, TEXT);
@@ -353,7 +366,7 @@ function readJSXElement(out: RegionReader, lt: number, to: number): number | Fai
 			if (names.length === 0) return i;
 			continue;
 		}
-		const child = opensJSX(s, i + 1) ? out.tryRead(() => lexTag(out, i, to, JSX_TAG)) : null;
+		const child = opensJSX(s, i + 1) ? out.tryRead(() => lexJSXTag(out, i, to)) : null;
 		if (child === null || isFailed(child)) {
 			// A `<` that opens no tag is text.
 			i++;

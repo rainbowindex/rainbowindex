@@ -20,6 +20,7 @@ import {
 	SCROLL_MARGIN_MAP,
 	SCROLL_PADDING_MAP,
 } from "./sides.js";
+import { fluidProperty } from "../theme/fluid.js";
 import { DECIMAL_RE } from "../vocabulary/value-types.js";
 import {
 	type Endpoint,
@@ -35,7 +36,7 @@ import type { UtilityContext, UtilityResolver } from "./context.js";
 import { slashValue } from "../vocabulary/rule-text.js";
 import { multi, onEach, type UtilityResult } from "./result.js";
 import { type Ladder, ladder, type ValueSteps } from "./ladder.js";
-import { type Family, ladderReading, type RootRow } from "./roots/types.js";
+import type { Family, RootRow } from "./roots/types.js";
 import { negated, normalizeDecimalToken } from "./values.js";
 
 // ---------------------------------------------------------------------------
@@ -57,19 +58,8 @@ const LENGTH_PERCENTAGE_AUTO: ValueSteps = { keywords: { auto: "auto" }, ...LENG
  *  — the one spacing family a fraction is legal on. */
 const INSET: ValueSteps = { ...LENGTH_PERCENTAGE_AUTO, fraction: true };
 
-/** One spacing family's rows: a row per root, and one per `<root>-fluid` form. */
-interface SpacingFamily {
-	/** Each root, read by its own ladder: the family's steps, written into the
-	 *  root's sides, and RI-1018 where the family's `full` is almost never meant. */
-	readonly rows: readonly RootRow[];
-	/** The family's `<root>-fluid` roots, which negate as it does, each bound to
-	 *  the sides it writes. */
-	readonly fluid: readonly RootRow[];
-}
-
-/** The logical inset aliases have no fluid form: `inset-s-fluid-4` has never
- *  been a class, and registering it would make it one. */
-const NO_FLUID_FORM: ReadonlySet<string> = new Set(["inset-s", "inset-e", "inset-bs", "inset-be"]);
+/** `steps` on a family whose roots a leading `-` negates (`-m-4`). */
+const withSign = (steps: ValueSteps): ValueSteps => ({ ...steps, negate: "calc" });
 
 /**
  * RI-1018 for `full` where it is almost never meant: a percentage padding,
@@ -78,7 +68,7 @@ const NO_FLUID_FORM: ReadonlySet<string> = new Set(["inset-s", "inset-e", "inset
  * Tailwind class.
  */
 function warnFull(ctx: UtilityContext): void {
-	const cls = `${ctx.negative ? "-" : ""}${ctx.full}`;
+	const cls = `${ctx.negative ? "-" : ""}${ctx.name}`;
 	ctx.report.report(
 		diagnostic(
 			"RI-1018",
@@ -87,73 +77,93 @@ function warnFull(ctx: UtilityContext): void {
 	);
 }
 
-/**
- * A row reading `steps` on `root`, after the readings `before` lists. A family
- * whose `full` is suspect reads its ladder through a reader that raises
- * RI-1018 ({@link warnFull}), so its row states the steps as its value space;
- * any other reads the ladder itself.
- */
-function spacingRow(
-	root: string,
-	steps: Ladder,
-	fullIsSuspect: boolean,
-	extra: Pick<RootRow, "whole"> & { readonly before?: RootRow["resolvers"] } = {},
-): RootRow {
-	const { before = [], whole } = extra;
-	if (!fullIsSuspect) return { roots: [root], resolvers: [...before, ladderReading(steps)], whole };
+/** The ladder `steps` as a resolver that raises RI-1018 on the `full` it resolves ({@link warnFull}). */
+function warnedOnFull(steps: Ladder): UtilityResolver {
 	const read = ladder(steps);
-	const warned: UtilityResolver = (ctx) => {
+	return (ctx) => {
 		const result = read(ctx);
 		if (result !== null && ctx.value === "full") warnFull(ctx);
 		return result;
 	};
-	return { roots: [root], resolvers: [...before, warned], space: steps, whole };
 }
 
 /**
- * A family: each of its roots reads `steps` into the sides `map` names for it.
- * `fullIsSuspect` is whether its `full` raises RI-1018 ({@link warnFull});
- * `fluid` whether it has `<root>-fluid` forms.
+ * A row reading `steps` on `root`, after the readings `before` lists, through a
+ * reader that raises RI-1018 where `warnsOnFull` says the family's `full` is
+ * suspect. The row states the steps as its value space.
  */
-function family(
-	map: Readonly<Record<string, readonly string[]>>,
-	steps: ValueSteps,
-	{ negates, fullIsSuspect, fluid }: { negates: boolean; fullIsSuspect: boolean; fluid: boolean },
-): SpacingFamily {
-	const rows: RootRow[] = [];
-	const fluidRows: RootRow[] = [];
-	for (const [root, sides] of Object.entries(map)) {
-		const own: Ladder = {
-			...steps,
-			...(negates ? { negate: "calc" } : {}),
-			property: (value: string) => onEach(sides, value),
-		};
-		rows.push(spacingRow(root, own, fullIsSuspect));
-		if (fluid && !NO_FLUID_FORM.has(root)) {
-			fluidRows.push({
-				roots: [`${root}-fluid`],
-				resolvers: [fluidSpacingOn(sides)],
-				kinds: ["spacing"],
-				negates,
-			});
-		}
-	}
-	return { rows, fluid: fluidRows };
+function spacingRow(
+	root: string,
+	steps: Ladder,
+	warnsOnFull: boolean,
+	extra: Pick<RootRow, "whole"> & { readonly before?: RootRow["resolvers"] } = {},
+): RootRow {
+	const { before = [], whole } = extra;
+	const read = warnsOnFull ? warnedOnFull(steps) : ladder(steps);
+	return { roots: [root], resolvers: [...before, read], space: steps, whole };
 }
+
+/** One spacing family: its roots, what they read, and which have a fluid form. */
+interface SpacingFamily {
+	/** Each root, and the sides it writes (utilities/sides.ts). */
+	readonly sides: Readonly<Record<string, readonly string[]>>;
+	/** What every root reads, its sign included. */
+	readonly steps: ValueSteps;
+	/** Whether its `full` raises RI-1018 ({@link warnFull}). */
+	readonly warnsOnFull: boolean;
+	/** The roots with a `<root>-fluid` form, which writes the root's sides and
+	 *  negates as the root does. */
+	readonly fluid: readonly string[];
+}
+
+/**
+ * The logical inset aliases have no fluid form: `inset-s-fluid-4` has never
+ * been a class, and registering it would make it one.
+ */
+const INSET_FLUID: readonly string[] = Object.keys(INSET_MAP).filter(
+	(root) => !["inset-s", "inset-e", "inset-bs", "inset-be"].includes(root),
+);
 
 /** Every spacing family but the two space-between axes, in registration order. */
 const SPACING_FAMILIES: readonly SpacingFamily[] = [
-	family(PADDING_MAP, LENGTH_PERCENTAGE, { negates: false, fullIsSuspect: true, fluid: true }),
-	family(MARGIN_MAP, LENGTH_PERCENTAGE_AUTO, { negates: true, fullIsSuspect: true, fluid: true }),
-	family(GAP_MAP, LENGTH_PERCENTAGE, { negates: false, fullIsSuspect: true, fluid: true }),
-	family(INSET_MAP, INSET, { negates: true, fullIsSuspect: false, fluid: true }),
-	family(SCROLL_MARGIN_MAP, LENGTH, { negates: true, fullIsSuspect: false, fluid: false }),
-	family(SCROLL_PADDING_MAP, LENGTH_PERCENTAGE, {
-		negates: false,
-		fullIsSuspect: true,
-		fluid: false,
-	}),
+	{
+		sides: PADDING_MAP,
+		steps: LENGTH_PERCENTAGE,
+		warnsOnFull: true,
+		fluid: Object.keys(PADDING_MAP),
+	},
+	{
+		sides: MARGIN_MAP,
+		steps: withSign(LENGTH_PERCENTAGE_AUTO),
+		warnsOnFull: true,
+		fluid: Object.keys(MARGIN_MAP),
+	},
+	{ sides: GAP_MAP, steps: LENGTH_PERCENTAGE, warnsOnFull: true, fluid: Object.keys(GAP_MAP) },
+	{ sides: INSET_MAP, steps: withSign(INSET), warnsOnFull: false, fluid: INSET_FLUID },
+	{ sides: SCROLL_MARGIN_MAP, steps: withSign(LENGTH), warnsOnFull: false, fluid: [] },
+	{ sides: SCROLL_PADDING_MAP, steps: LENGTH_PERCENTAGE, warnsOnFull: true, fluid: [] },
 ];
+
+/** A family's rows: each root read by the family's steps, written into its sides. */
+function familyRows({ sides, steps, warnsOnFull }: SpacingFamily): RootRow[] {
+	return Object.entries(sides).map(([root, properties]) =>
+		spacingRow(
+			root,
+			{ ...steps, property: (value: string) => onEach(properties, value) },
+			warnsOnFull,
+		),
+	);
+}
+
+/** A family's `<root>-fluid` rows, each bound to its root's sides. */
+function fluidRows({ sides, steps, fluid }: SpacingFamily): RootRow[] {
+	return fluid.map((root) => ({
+		roots: [`${root}-fluid`],
+		resolvers: [fluidSpacingOn(sides[root])],
+		kinds: ["spacing"],
+		negates: steps.negate !== undefined,
+	}));
+}
 
 /**
  * `space-x-*` / `space-y-*`, each axis bound to the margins it puts between
@@ -166,8 +176,7 @@ const SPACING_FAMILIES: readonly SpacingFamily[] = [
  */
 function spaceBetween(axis: BetweenAxis, [start]: readonly string[], [end]: readonly string[]) {
 	const steps: Ladder = {
-		...LENGTH_PERCENTAGE,
-		negate: "calc",
+		...withSign(LENGTH_PERCENTAGE),
 		property: (amount: string) => betweenChildren("space", axis, [start, end], amount),
 	};
 	return spacingRow(`space-${axis}`, steps, true, {
@@ -270,8 +279,8 @@ function resolveFluidScope({ value: name, theme, report }: UtilityContext): Util
 		return null;
 	}
 	return multi(
-		["--fluid-scope-min", `var(--fluid-${name}-min)`],
-		["--fluid-scope-max", `var(--fluid-${name}-max)`],
+		[fluidProperty("scope", "min"), `var(${fluidProperty(name, "min")})`],
+		[fluidProperty("scope", "max"), `var(${fluidProperty(name, "max")})`],
 	);
 }
 
@@ -299,11 +308,11 @@ function fluidSpacingOn(sides: readonly string[]): UtilityResolver {
  */
 export const SPACING: Family = {
 	rows: [
-		...SPACING_FAMILIES.flatMap(({ rows }) => rows),
+		...SPACING_FAMILIES.flatMap(familyRows),
 		spaceBetween("x", MARGIN_MAP.ms, MARGIN_MAP.me),
 		spaceBetween("y", MARGIN_MAP.mbs, MARGIN_MAP.mbe),
 		// Fluid range scope classes — fluid-<name> from @fluid named ranges.
 		{ roots: ["fluid"], resolvers: [resolveFluidScope], kinds: ["fluid-range"] },
-		...SPACING_FAMILIES.flatMap(({ fluid }) => fluid),
+		...SPACING_FAMILIES.flatMap(fluidRows),
 	],
 };

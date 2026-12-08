@@ -1,9 +1,8 @@
 /**
  * What a custom `@utility` body emits: its declarations where they stand, each
- * `@apply` expanded in place through the same class resolution, cascade order,
- * variant wrappers and placement a class in markup goes through. The class's
- * suffix and `/modifier` are the utility layer's to write into the result
- * (utilities/custom.ts).
+ * `@apply` expanded in place through the same class resolution, cascade order
+ * and placement plan a stylesheet's `@apply` goes through. The class's suffix
+ * and `/modifier` are the utility layer's to write into the result.
  *
  * The cascade layer's half of the custom utility: the index and the body tree
  * are the utility layer's (utilities/custom-index.ts), and the resolver that
@@ -19,9 +18,8 @@ import type { CustomUtilityBodyNode } from "../utilities/result.js";
 import type { CSSDeclaration, DeclarationTree, UtilityNestedBlock } from "../utilities/result.js";
 import type { ParsedUtility } from "../utilities/result.js";
 import type { Report } from "../report.js";
-import { type AppliedUtilities, bucketAppliedClasses, resolveAppliedClasses } from "./apply.js";
-import { applyVariantWrappers } from "./wrappers.js";
-import { IN_PLACE, placeUnderBranch } from "./wrappers.js";
+import { type AppliedUtilities, resolveAppliedClasses } from "./apply.js";
+import { type ApplyRule, type Nesting, type PlacedBlock, planApply } from "./apply-plan.js";
 
 /** What expanding one utility's `@apply` statements reads, fixed for the whole body. */
 export interface ApplyExpansion {
@@ -36,16 +34,38 @@ export interface ApplyExpansion {
 	readonly report: Report;
 }
 
+/** A body level's nesting: its own rule, `&`, with no group root around it. */
+const BODY_NESTING: Nesting = Object.freeze({ chain: Object.freeze(["&"]), root: -1 });
+
+/**
+ * The rule an `@apply` in a body stands in, as the plan reads it: `&`, the
+ * utility's own rule, wherever a class lands. Nothing encloses it here, so no
+ * `group-*` variant re-anchors and nothing goes to a document root: every rule
+ * the plan places beside it is a block nested at this level.
+ */
+const BODY_RULE: ApplyRule = Object.freeze({
+	selector: "&",
+	nesting: () => BODY_NESTING,
+	atRoot: false,
+});
+
+/** A rule the plan places beside the body's own, as the nested block it is at this level. */
+function nestedAtLevel({ block }: PlacedBlock): DeclarationTree {
+	if (block.kind === "content") return block.content;
+	return {
+		declarations: [],
+		nested: [{ selector: block.selector, declarations: [...block.declarations], nested: [] }],
+	};
+}
+
 /**
  * Resolve one `@apply` statement into `outDecls`/`outNested`.
  *
  * The classes go through the steps a stylesheet `@apply` takes, with this
  * body's own resolver: checked, resolved, reported in this body's name and put
- * in cascade order (`resolveAppliedClasses`, cascade/apply.ts), then sorted
- * into the rules they share (`bucketAppliedClasses`). Each rule is placed under
- * each branch of its variants (`placeUnderBranch`, cascade/wrappers.ts)
- * relative to the utility's own rule, `&`, as the engine places a class in
- * markup under its selector.
+ * in cascade order (`resolveAppliedClasses`, cascade/apply.ts), then placed by
+ * the same plan (`planApply`, cascade/apply-plan.ts) in the utility's own rule,
+ * `&`, as the engine places a class in markup under its selector.
  *
  * The classes with no variant add their declarations to the level that applied
  * them, and their nested blocks under that level. The classes of a variant
@@ -66,19 +86,10 @@ function expandApplyClasses(
 ): void {
 	const { theme, utilities, utility, report } = expansion;
 	const { applied } = resolveAppliedClasses(classes, theme, utilities, utility, report);
-	const { base, nested, variants } = bucketAppliedClasses(applied);
-	const place = (content: DeclarationTree): void => {
+	const plan = planApply(applied, BODY_RULE);
+	for (const content of [plan.inPlace, ...plan.beside.map(nestedAtLevel)]) {
 		outDecls.push(...content.declarations);
 		outNested.push(...content.nested);
-	};
-	place(base);
-	for (const [nestedSelector, declarations] of nested) {
-		place(placeUnderBranch({ declarations, nested: [], nestedSelector }, IN_PLACE));
-	}
-	for (const bucket of variants.values()) {
-		for (const branch of applyVariantWrappers("&", bucket.wrappers)) {
-			place(placeUnderBranch(bucket, branch));
-		}
 	}
 }
 

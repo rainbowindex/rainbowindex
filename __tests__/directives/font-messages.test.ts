@@ -9,6 +9,7 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { withCode } from "../helpers/diagnostics.js";
 import { compileStylesheet } from "../helpers/stylesheet.js";
 import { entry } from "../helpers/test-project.js";
 import { readTheme } from "../helpers/theme.js";
@@ -51,7 +52,7 @@ describe("an @font diagnostic", () => {
 		).flatMap((result) => result.warnings);
 		// Without the emitter's own message the prose check below reads nothing
 		// from `src/fonts/`.
-		expect(messages.filter((m) => m.startsWith("[RI-1203]"))).toHaveLength(3);
+		expect(withCode(messages, "RI-1203")).toHaveLength(3);
 
 		// The removed forms as prose names them — docs/fonts.md's own "Removed
 		// forms" table, plus the removed bare path.

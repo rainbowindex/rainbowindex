@@ -8,26 +8,25 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { type CascadeKey, compareCascadeKeys } from "../../src/cascade/ordering.js";
-import { FIXED_VARIANTS } from "../../src/cascade/variants/fixed.js";
-import { hasRuleFor } from "../../scripts/lib/class-rule.mjs";
-import { cascadeKeyOf, expectAscending } from "../helpers/cascade.js";
+import { compareCascadeKeys, compareVariantOrders } from "../../src/cascade/ordering.js";
+import { cascadeKeyOf, emittedPositions, variantOrderOf, weightOf } from "../helpers/cascade.js";
+import { expectAscending } from "../helpers/order.js";
 import { type Allowed, type Hit, holdRule } from "../helpers/policy.js";
-import { compileClasses } from "../helpers/rules.js";
+import { rows } from "../helpers/rows.js";
 import { withFixtures } from "../helpers/theme.js";
 
 /** The fixture scales, whose breakpoints the stacks name, under the media dark strategy. */
 const theme = withFixtures(["scales"]);
 
-/** A fixed variant's weight: its tier times 100, plus its rank inside the tier. */
-const weightOf = (name: string): number => FIXED_VARIANTS[name].weight;
-
 /**
- * The cascade key of a rule under `variant` alone, so two of them compare as
- * the two variants' places in the variant order do. The widths and the
- * `group-`/`peer-`/`not-` spellings have no weight to read instead.
+ * Two variants, compared by their places in the variant order. The widths and
+ * the `group-`/`peer-`/`not-` spellings have no weight to read instead.
  */
-const keyUnder = (variant: string): CascadeKey => cascadeKeyOf(["padding"], [variant], theme);
+const byPlace = (a: string, b: string): number =>
+	compareVariantOrders(variantOrderOf(a, theme), variantOrderOf(b, theme));
+
+/** A stack's variants: `sm:dark:hover:` is `["sm", "dark", "hover"]`. */
+const variantsOf = (stack: string): string[] => stack.split(":").filter(Boolean);
 
 // ---------------------------------------------------------------------------
 // Recorded from Tailwind 4.3.3
@@ -240,62 +239,50 @@ const THIRD_VARIANT_ORDER: ReadonlyArray<readonly [string, string]> = [
 ];
 
 describe("Tailwind parity for the variant tiers and ranks", () => {
-	it.each(TAILWIND_TIERS)("%s is in Tailwind 4.3.3's tier %i", (name, tier) => {
-		expect(Math.floor(weightOf(name) / 100)).toBe(tier);
+	describe("each fixed variant is in Tailwind 4.3.3's tier", () => {
+		rows(TAILWIND_TIERS, (name, tier) => {
+			expect(Math.floor(weightOf(name) / 100)).toBe(tier);
+		});
 	});
 
-	it.each(TAILWIND_RANKS.map((band) => [band.join(" < "), band] as const))(
-		"ranks a tier as Tailwind does: %s",
-		(_band, band) => {
-			expectAscending(band, (a, b) => weightOf(a) - weightOf(b));
-		},
-	);
+	describe("ranks a tier as Tailwind does", () => {
+		rows(
+			TAILWIND_RANKS.map((band) => [band.join(" < "), band] as const),
+			(_band, band) => {
+				expectAscending(band, (a, b) => weightOf(a) - weightOf(b));
+			},
+		);
+	});
 
-	it("a compound spelling ranks by the variant it compounds, in Tailwind's block order", () => {
+	it("a compound spelling ranks by the variant it compounds, in Tailwind's block order, all of it inside tier 1", () => {
 		// A single prefix constant per block — which is what every name outside a
 		// weighted ten had — put `group-disabled:` one rank BELOW `group-hover:`,
-		// so the hover colour won on an element that was both.
-		expectAscending(TAILWIND_TIER_1_ORDER, (a, b) => compareCascadeKeys(keyUnder(a), keyUnder(b)));
-	});
-
-	it("the whole of tier 1 stays inside tier 1, whatever it compounds", () => {
-		// The block a name lands in is the claim: `not-print` compounds a tier-7
-		// variant and `not-sm` a width, and both still sort below `::first-letter`,
-		// the first of tier 2.
-		const first = keyUnder("*");
-		const tier2 = keyUnder("first-letter");
-		for (const name of TAILWIND_TIER_1_ORDER) {
-			expect(compareCascadeKeys(keyUnder(name), first), name).toBeGreaterThanOrEqual(0);
-			expect(compareCascadeKeys(keyUnder(name), tier2), name).toBeLessThan(0);
-		}
+		// so the hover colour won on an element that was both. And the block a
+		// name lands in is the claim: `not-print` compounds a tier-7 variant and
+		// `not-sm` a width, and both still sort below `::first-letter`, the first
+		// of tier 2.
+		expectAscending([...TAILWIND_TIER_1_ORDER, "first-letter"], byPlace);
 	});
 });
 
 describe("Tailwind parity for variant stack order", () => {
-	const stacks = TAILWIND_STACK_ORDER;
-	const classNames = stacks.map((stack, i) => `${stack}p-${i + 1}`);
-	/** Each class's position in the emitted sheet, by its first rule. */
-	const positions = (() => {
-		const { rules } = compileClasses(classNames, theme);
-		const at = new Map<string, number>();
-		classNames.forEach((cls, i) => {
-			// `*:` and the relational variants rewrite `&`, so the class can sit
-			// anywhere in the selector: match it wherever it is, but only whole.
-			const found = rules.findIndex((r) => hasRuleFor(r.selector, cls));
-			expect(found, `${classNames[i]} emitted`).not.toBe(-1);
-			at.set(stacks[i], found);
-		});
-		return at;
-	})();
-
 	it("orders every stack as Tailwind 4.3.3 does, but for the ledgered width pairs", () => {
+		const stacks = TAILWIND_STACK_ORDER;
+		const classNames = stacks.map((stack, i) => `${stack}p-${i + 1}`);
+		// Each class's position in the emitted sheet, by its first rule. `*:` and
+		// the relational variants rewrite `&`, so the class can sit anywhere in the
+		// selector: it is matched wherever it is, but only whole.
+		const positions = emittedPositions(classNames, theme).map(([, at]) => at);
+		expect(
+			classNames.filter((_, i) => positions[i] < 0),
+			"not emitted",
+		).toEqual([]);
 		// Every pair the two engines order differently: Tailwind has the first
 		// before the second, and RI emits it after.
 		const divergent: Hit[] = [];
 		for (let i = 0; i < stacks.length; i++) {
 			for (let j = i + 1; j < stacks.length; j++) {
-				const ri = (positions.get(stacks[i]) ?? 0) - (positions.get(stacks[j]) ?? 0);
-				if (ri > 0) divergent.push({ where: `${stacks[i]} < ${stacks[j]}` });
+				if (positions[i] > positions[j]) divergent.push({ where: `${stacks[i]} < ${stacks[j]}` });
 			}
 		}
 		holdRule(
@@ -306,17 +293,14 @@ describe("Tailwind parity for variant stack order", () => {
 	});
 
 	it("every pair only a third variant separates orders as Tailwind orders it", () => {
-		const variants = (stack: string) => stack.split(":").filter(Boolean);
-		for (const [a, b] of THIRD_VARIANT_ORDER) {
-			expect(variants(a).length, a).toBe(3);
-			expect(variants(b).length, b).toBe(3);
-			expect(
+		for (const pair of THIRD_VARIANT_ORDER) {
+			for (const stack of pair) expect(variantsOf(stack).length, stack).toBe(3);
+			expectAscending(pair, (a, b) =>
 				compareCascadeKeys(
-					cascadeKeyOf(["color"], variants(a), theme),
-					cascadeKeyOf(["color"], variants(b), theme),
+					cascadeKeyOf(["color"], variantsOf(a), theme),
+					cascadeKeyOf(["color"], variantsOf(b), theme),
 				),
-				`${a} does not emit before ${b}`,
-			).toBeLessThan(0);
+			);
 		}
 	});
 });

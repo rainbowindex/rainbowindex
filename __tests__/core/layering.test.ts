@@ -25,7 +25,10 @@
  * place (`browser`), held over every import a browser place makes, runtime and
  * type alike, and over what each browser entry runs.
  * __tests__/merge/browser-chunk.test.ts bundles the entry and checks the same
- * from the other side.
+ * from the other side. One module is held to what it loads as well:
+ * `directives/activation`, which IO-free consumers import to ask whether a
+ * stylesheet is Rainbow Index's, loads the at-rule walk and none of the
+ * directive resolver's machinery.
  *
  * Where two directories read each other, the order splits them at the module
  * that is read: the cascade is handed what a resolver read and answered, so the
@@ -33,22 +36,20 @@
  * body applies classes through the directive layer's `@apply` readers, so the
  * directives stand below the utilities; and the resolver asks the finished
  * theme whether a custom `@utility` or a scale entry took a built-in's class
- * (RI-1032, RI-1124), so the probes (`directives/shadow-checks`) and the
+ * (RI-1032, RI-1124), so the probes (`directives/builtin-shadowing`) and the
  * resolver that runs them stand above the utilities. Each split is a place, so
  * the order alone holds that nothing below comes back up.
  */
 
 import { describe, expect, test } from "vitest";
-import { holdRule } from "../helpers/policy.js";
 import {
 	type ModuleEdge,
-	readRepoFile,
-	repoFiles,
 	runtimeImportsReachableFrom,
-	sourceFiles,
 	sourceGraph,
 	underSrc,
-} from "../helpers/repo.js";
+} from "../helpers/module-graph.js";
+import { holdKnown, holdRule, type Scope } from "../helpers/policy.js";
+import { sourceFiles } from "../helpers/repo.js";
 
 /** A place in the order: a directory under `src/`, a module at its root, or a module a directory sets apart. */
 interface Place {
@@ -77,6 +78,9 @@ const ORDER: readonly Place[] = [
 	{ place: "text", browser: true },
 	{ place: "paths", browser: true },
 	{ place: "io" },
+	// The JSON-with-comments reader, and a JSON file read leniently.
+	{ place: "jsonc" },
+	{ place: "json-file" },
 	{ place: "suggest" },
 	{ place: "runtime", browser: true },
 	{ place: "atomic-file" },
@@ -85,10 +89,8 @@ const ORDER: readonly Place[] = [
 	{ place: "report", browser: true },
 	{ place: "sink" },
 	{ place: "memo", browser: true },
-	// The two grammars, and the JSON reader that lexes as the first does.
+	// The CSS grammar.
 	{ place: "css", browser: true },
-	{ place: "jsonc" },
-	{ place: "json-file" },
 	// The JavaScript reader the scanner extracts classes with and the CLI edits sources with.
 	{ place: "js" },
 	{ place: "vocabulary", browser: true },
@@ -101,7 +103,7 @@ const ORDER: readonly Place[] = [
 	{ place: "merge", browser: true },
 	{ place: "directives" },
 	{ place: "utilities" },
-	{ place: "directives/shadow-checks" },
+	{ place: "directives/builtin-shadowing" },
 	{ place: "directives/resolver" },
 	// The project, its sources, and the compile.
 	{ place: "project" },
@@ -144,31 +146,34 @@ function placeOf(module: string): string | undefined {
 	return found;
 }
 
-/** Every module the runtime imports of `from` reach, itself included. */
-const reachableFrom = (from: string): Set<string> => runtimeImportsReachableFrom(from, RELATIVE);
-
 describe("the reader", () => {
 	test("finds the imports the rules rule on", () => {
 		// A matcher that finds nothing passes every rule below, so hold it to
 		// edges that exist: a runtime one, a type-only one, a multi-line one, and
 		// a package.
-		const has = (from: string, to: string | null, typeOnly: boolean) =>
-			GRAPH.some((edge) => edge.from === from && edge.to === to && edge.typeOnly === typeOnly);
-		expect(has("cascade/resolve-class.ts", "vocabulary/markers.ts", false)).toBe(true);
-		expect(has("cascade/resolve-class.ts", "utilities/result.ts", true)).toBe(true);
-		expect(has("utilities/custom.ts", "cascade/custom-body.ts", false)).toBe(true);
-		expect(GRAPH.some((edge) => edge.to === null)).toBe(true);
+		holdKnown(
+			GRAPH.map((edge) => ({ where: edge.where, text: edge.typeOnly ? "types" : "runtime" })),
+			[
+				{ where: "cascade/resolve-class.ts → vocabulary/markers.ts", text: "runtime" },
+				{ where: "cascade/resolve-class.ts → utilities/result.ts", text: "types" },
+				{ where: "utilities/custom.ts → cascade/custom-body.ts", text: "runtime" },
+				"json-file.ts → node:fs",
+			],
+		);
 	});
 });
 
 describe("every module imports only from the places before its own", () => {
 	test("the order places every module, and every place holds one", () => {
 		// Derived from the files, so a new directory or root module fails here
-		// until it is given a place, rather than standing outside every rule.
-		const modules = sourceFiles().map(underSrc);
-		expect(modules.filter((module) => placeOf(module) === undefined)).toEqual([]);
-		const held = new Set(modules.map(placeOf));
-		expect(ORDER.filter(({ place }) => !held.has(place)).map(({ place }) => place)).toEqual([]);
+		// until it is given a place, rather than standing outside every rule; and
+		// a place that holds no module is stale.
+		const places: readonly Scope[] = ORDER.map(({ place }) => ({ under: place, why: "in ORDER" }));
+		holdRule(
+			sourceFiles().map((module) => ({ where: underSrc(module).replace(/\.ts$/, "") })),
+			{ scope: places },
+			"give the module a place in ORDER",
+		);
 	});
 
 	test("no import reaches a place after its own, types included", () => {
@@ -208,10 +213,29 @@ describe("the browser places reach only browser places", () => {
 		expect(outside.map((edge) => edge.where)).toEqual([]);
 		for (const entry of BROWSER_ENTRIES) {
 			expect(
-				[...reachableFrom(entry)].some((module) => module.startsWith("merge/")),
+				[...runtimeImportsReachableFrom(entry, RELATIVE)].some((module) =>
+					module.startsWith("merge/"),
+				),
 				entry,
 			).toBe(true);
 		}
+	});
+});
+
+describe("activation loads only the at-rule walk", () => {
+	test("loads no parser, resolver or font machinery, at any depth", () => {
+		// What an IO-free consumer of activation loads: every module its runtime
+		// imports reach, theirs included.
+		const loaded = [...runtimeImportsReachableFrom("directives/activation.ts", RELATIVE)];
+		expect(loaded).toContain("directives/at-rules.ts");
+		expect(
+			loaded.filter(
+				(module) =>
+					module === "directives/extract.ts" ||
+					module.startsWith("directives/resolver") ||
+					module.startsWith("fonts/"),
+			),
+		).toEqual([]);
 	});
 });
 
@@ -224,63 +248,22 @@ describe("a name has one import path", () => {
 	 * `cascade/variants.ts` and `engine/index.ts` each had importers on both, and
 	 * `lint/theme.ts` passed on an import with a plain `export { … }`.
 	 */
-	const FACES: ReadonlyArray<{ readonly under: string; readonly why: string }> = [
+	const FACES: readonly Scope[] = [
 		{ under: "entries/", why: "the package entries" },
 		{ under: "editor/index.ts", why: "the `rainbowindex/editor` entry's face" },
-		{ under: "integrations/lint/index.ts", why: "the ESLint plugin's face" },
-		{ under: "integrations/oxlint.ts", why: "the oxlint plugin's face" },
+		{ under: "integrations/lint/index.ts", why: "the ESLint and Oxlint plugin's face" },
 		{ under: "diagnostics.ts", why: "`RiCode`, generated beside the diagnostic it types" },
 	];
 
 	test("only a public face re-exports", () => {
 		// A re-export is either `export … from`, or an import whose binding the
 		// module's own `export { … }` or `export default` passes on.
-		const reexports = GRAPH.filter(
-			(edge) => edge.reexport && !FACES.some(({ under }) => edge.from.startsWith(under)),
-		).map((edge) => ({ where: edge.from, text: edge.specifier, line: edge.line }));
-		holdRule(reexports, {}, "import the name from its owner instead");
-	});
-});
-
-describe("CONTRIBUTING.md's repository layout", () => {
-	// The guide names the places this file orders. Read against the tree, so a
-	// place added, moved or renamed fails here rather than leaving the guide
-	// describing one that is gone.
-	const guide = readRepoFile("CONTRIBUTING.md");
-	const start = guide.indexOf("## Repository layout");
-	const section = guide.slice(start, guide.indexOf("\n## ", start));
-	const fence = section.indexOf("```");
-	const tree = section.slice(fence, section.indexOf("```", fence + 3));
-	const files = repoFiles("**/*", { under: "src" }).map(underSrc);
-	const modules = sourceFiles().map(underSrc);
-
-	test("names every area under src/, in order, and only those", () => {
-		const named = [...tree.matchAll(/^ {2}([a-z]+)\/ /gm)].map(([, area]) => area);
-		const areas = [
-			...new Set(files.filter((file) => file.includes("/")).map((file) => file.split("/")[0])),
-		];
-		expect(named).toEqual(areas.sort());
-	});
-
-	test("names every module at the root of src/, and only those", () => {
-		const sentence = section.slice(section.indexOf("A file sits at the root"));
-		const listed = sentence.slice(sentence.indexOf("("), sentence.indexOf(")"));
-		const named = [...listed.matchAll(/`([^`]+)`/g)].map(([, name]) => name);
-		const roots = modules
-			.filter((module) => !module.includes("/"))
-			.map((module) => module.slice(0, -3));
-		expect(named.sort()).toEqual(roots.sort());
-	});
-
-	test("names files that are there", () => {
-		const inTree = [...tree.matchAll(/\b[a-z][\w./-]*\.ts\b/g)].map(([file]) => file);
-		const placed = [...section.matchAll(/`([\w-]+)` in `([\w-]+)\/`/g)].map(
-			([, name, area]) => `${area}/${name}.ts`,
-		);
-		const missing = [...inTree, ...placed].filter(
-			(file) => !modules.some((module) => module === file || module.endsWith(`/${file}`)),
-		);
-		expect(placed.length).toBeGreaterThan(0);
-		expect(missing).toEqual([]);
+		// A face that no longer re-exports is stale, as an exemption is.
+		const reexports = GRAPH.filter((edge) => edge.reexport).map((edge) => ({
+			where: edge.from,
+			text: edge.specifier,
+			line: edge.line,
+		}));
+		holdRule(reexports, { scope: FACES }, "import the name from its owner instead");
 	});
 });

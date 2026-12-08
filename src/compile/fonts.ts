@@ -1,15 +1,35 @@
 /**
- * An entry compile's fonts: the theme's font slots turned into the ones the
- * build emits, resolved while the classes are collected, and the theme that
- * holds them. The pipeline (compile/pipeline.ts), which states the resolver's
- * contract (`FontResolver`, `ResolvedFonts`), starts them and finishes the
- * compile with what they came to.
+ * An entry compile's fonts: the resolver's contract, the theme's font slots
+ * turned into the ones the build emits while the classes are collected, and the
+ * theme that holds them. The effective theme is identity-stable per (theme,
+ * fonts), so the theme-keyed caches survive a rebuild.
  */
 
+import type { Diagnostic } from "../diagnostics.js";
 import { weakMemo } from "../memo.js";
-import { collect } from "../report.js";
+import { collect, type Report } from "../report.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
-import type { FontResolver, ResolvedFonts } from "./pipeline.js";
+
+/**
+ * Turns the theme's font slots into the ones the build emits. A diagnostic
+ * reported to `report` joins the build's own, so `ri-disable` and every
+ * surface's reporting reach it: the public `resolveFonts` callback, and the
+ * Google resolver, which is one.
+ */
+export type FontResolver = (
+	fonts: ResolvedTheme["fonts"],
+	report: Report,
+) => Promise<ResolvedTheme["fonts"]> | ResolvedTheme["fonts"];
+
+/**
+ * A theme's fonts as the build emits them, and what resolving them reported —
+ * heard while the compile collected its classes, and said by its finish, before
+ * the render's.
+ */
+export interface ResolvedFonts {
+	readonly fonts: ResolvedTheme["fonts"];
+	readonly diagnostics: readonly Diagnostic[];
+}
 
 /**
  * Start resolving `theme`'s fonts with `resolve`.
@@ -38,7 +58,7 @@ async function resolvingFonts(
  * The analysis's theme with `fonts` resolved, identity-stable per (theme,
  * fonts): same pre-scan theme and same resolved-fonts identity give the same
  * effective theme object across rebuilds, so the theme-keyed caches (see
- * `analyzeProjectCSSMemo`) survive even when Google metadata narrowed the font
+ * `keptThemeAnalysis`, compile/analyze.ts) survive even when Google metadata narrowed the font
  * defaults. The Google font resolver memoizes its narrowed output per input
  * array once its metadata is loaded, so identity is the content.
  */

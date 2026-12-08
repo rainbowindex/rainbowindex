@@ -1,11 +1,9 @@
 // @ts-check
 
 /**
- * Every generator in the repository and what it reads and writes: the one
- * statement of each. A generator's command (`pnpm gen <name>`), the header its
- * files carry (lib/generated.mjs, `moduleDoc`), the check that what it returns
- * is what it declares, and `__tests__/generated.test.ts` all read the row here;
- * `biome.json` leaves every `*.generated.ts` to its generator by name.
+ * Every generator in the repository and what it reads and writes: one row
+ * each, which the generator's command (`pnpm gen <name>`), the header its files
+ * carry and the check that it returns what it declares are all derived from.
  *
  * A generator is a module that exports a pure `generate()` (lib/generated.mjs)
  * and is named for its script: `scripts/generate-roots.mjs` is `roots`. Every
@@ -16,15 +14,14 @@
  * Node the repository supports.
  *
  * Several generators read what others write: the claim tables probe the theme
- * the preset generator writes and the root names the roots generator writes.
- * So each row says what it reads and what it writes, the list is written
- * producers first (`__tests__/generated.test.ts` holds it to that), and a run
- * goes down it, each in a process of its own — an engine module another
- * generator rewrites is cached by the first process that loads it, so no order
- * inside one process could serve its new copy. A run is then a fixed point: a
- * second pass changes nothing, and `pnpm gen` makes that second pass, under
- * `--check`, and fails when it would, which is an input some `reads` leaves
- * out.
+ * the preset generator writes, and every generator that loads the engine loads
+ * the root names the roots generator writes. So the list is written producers
+ * first, and a run goes down it, each in a process of its own — an engine
+ * module another generator rewrites is cached by the first process that loads
+ * it, so no order inside one process could serve its new copy. A run is then a
+ * fixed point: a second pass changes nothing, and `pnpm gen` makes that second
+ * pass, under `--check`, and fails when it would, which is an input the order
+ * misses.
  *
  * `public-api.txt` is not on the list: it is a record, not an output. A
  * generated file must be exactly what its script writes, and the record is
@@ -38,14 +35,14 @@
  */
 
 import { spawn } from "node:child_process";
-import { basename, join } from "node:path";
+import { basename, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { isMain, ROOT } from "./lib/repo.mjs";
 
 /**
  * A path from the repository root, as `reads` and `writes` name one: a file
- * (`src/styles/tailwind.css`), a folder and everything under it, with its
- * trailing slash (`node_modules/@capsizecss/metrics/`), or the files of one
- * folder that a `*` matches (`src/styles/*.css`).
+ * (`src/styles/tailwind.css`), or a folder and everything under it, with its
+ * trailing slash (`node_modules/@capsizecss/metrics/`).
  *
  * @typedef {string} RepoPath
  */
@@ -55,14 +52,10 @@ import { isMain, ROOT } from "./lib/repo.mjs";
  *
  * @typedef {object} GeneratorRow
  * @property {string} script The module, from the repository root.
- * @property {readonly RepoPath[]} reads What its output is derived from. The
- *   engine's hand-written sources are read by every generator that loads the
- *   engine and are not listed; a generated module it loads is, and so is
- *   every file outside the generator's own code that it reads off disk.
+ * @property {readonly RepoPath[]} reads Every file outside the generator's own
+ *   code that it reads off disk. The modules it loads are not listed: those
+ *   are the module graph's to say.
  * @property {readonly RepoPath[]} writes Every file its `generate()` returns.
- *   `biome.json` leaves the TypeScript ones to it by their `.generated.ts`.
- * @property {readonly RepoPath[]} [patches] Those of `writes` it writes only
- *   part of. A person edits the rest, so the formatter still holds them.
  */
 
 /**
@@ -104,39 +97,21 @@ const ROWS = [
 	// offline: that install is the preset's pin.
 	{
 		script: "scripts/generate-preset.mjs",
-		reads: [
-			"bench/node_modules/tailwindcss/",
-			"src/fonts/metrics-data.generated.ts",
-			"src/vocabulary/root-names.generated.ts",
-			"src/vocabulary/whole-names.generated.ts",
-		],
+		reads: ["bench/node_modules/tailwindcss/"],
 		writes: ["src/styles/tailwind.css", "src/migrate/preset-scales.generated.ts"],
 	},
 	// The slot variables the families write and the properties that read them,
 	// under the preset: the cascade groups a slot with its readers.
 	{
 		script: "scripts/generate-slot-readers.mjs",
-		reads: [
-			"src/styles/tailwind.css",
-			"src/diagnostic-codes.generated.ts",
-			"src/fonts/metrics-data.generated.ts",
-			"src/vocabulary/root-names.generated.ts",
-			"src/vocabulary/whole-names.generated.ts",
-		],
+		reads: ["src/styles/tailwind.css"],
 		writes: ["src/cascade/slot-readers.generated.ts"],
 	},
 	// Resolves every static utility, and every root's probes per reading under
 	// the preset, through the engine: both claim tables `ri()` ships.
 	{
 		script: "scripts/generate-claims.mjs",
-		reads: [
-			"src/styles/tailwind.css",
-			"src/diagnostic-codes.generated.ts",
-			"src/fonts/metrics-data.generated.ts",
-			"src/vocabulary/root-names.generated.ts",
-			"src/vocabulary/whole-names.generated.ts",
-			"src/cascade/slot-readers.generated.ts",
-		],
+		reads: ["src/styles/tailwind.css"],
 		writes: ["src/merge/static-props.generated.ts", "src/merge/prefix-props.generated.ts"],
 	},
 ];
@@ -160,6 +135,14 @@ export function generatorOf(script) {
 	if (found === undefined) throw new Error(`${script} is not in scripts/generators.mjs`);
 	return found;
 }
+
+/**
+ * The generator whose module's `import.meta.url` is `url`.
+ *
+ * @param {string} url
+ * @returns {Generator}
+ */
+export const generatorAt = (url) => generatorOf(relative(ROOT, fileURLToPath(url)));
 
 /**
  * Runs one generator in a process of its own, with the engine's hook
@@ -191,7 +174,7 @@ function run({ script }, { check, quiet }) {
  * Under `--check` it writes nothing and fails when a file would change; the
  * checks write nothing, so they run at once. A full run without it writes, then
  * makes a second pass under `--check`: a generator whose output that pass would
- * still change read a file a later one wrote, and its `reads` does not say so.
+ * still change read a file a later one wrote, and the list's order misses it.
  */
 async function generateAll() {
 	const check = process.argv.includes("--check");
@@ -234,7 +217,7 @@ async function generateAll() {
 		process.exitCode = 1;
 		process.stderr.write(stderr);
 		console.error(
-			`${generator.script} would still change a file on a second pass: it reads something a generator after it writes, which its \`reads\` in scripts/generators.mjs does not name`,
+			`${generator.script} would still change a file on a second pass: it reads something a generator after it writes, which the order of scripts/generators.mjs misses`,
 		);
 	}
 }

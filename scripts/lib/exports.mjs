@@ -1,17 +1,14 @@
 // @ts-check
 
 /**
- * What a module exports, read with the compiler's own parser
- * (`./ts-module.mjs`). The public API record (`scripts/public-api.mjs`) and the
- * policy tests ask it of the engine: each reader here is a
- * selection over one classifier, `exportBindings` (`./ts-module.mjs`, which the
- * reader of imports shares), so what `default`, `export *` and an unknown form
- * mean is decided there. A selection keeps the name a consumer imports,
- * `exported`.
+ * What a module publishes to a consumer, `export *` followed, read with the
+ * compiler's own parser: a selection over one classifier, `exportBindings`
+ * (`./ts-module.mjs`), so what `default`, `export *` and an unknown form mean is
+ * decided there. A selection keeps the name a consumer imports, `exported`.
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { sourceOfSpecifier } from "./repo.mjs";
 import { exportBindings, parseModule } from "./ts-module.mjs";
 
 /**
@@ -49,35 +46,18 @@ function select(records, forms) {
 }
 
 /**
- * The names a module publishes of its own, values apart from types: its
- * exported declarations, its `export { … }` lists with no `from` (an imported
- * binding passed on included), and `default`. What it re-exports `from`
- * another module is that module's, and left to it.
- *
- * @param {string} text
- * @param {string} [source] The module's path; its extension picks TS or TSX.
- * @returns {Exports}
- */
-export function localExports(text, source = "module.ts") {
-	return select(recordsOf(text, source), ["declared", "list", "default"]);
-}
-
-/**
- * The source file a relative specifier of `from` names: the file itself, or
- * for a `.js` specifier the `.ts` or `.tsx` TypeScript writes it from. One that
- * names no file throws, rather than leaving its names out.
+ * The source file a relative specifier of `from` names (`sourceOfSpecifier`).
+ * One that names no file throws, rather than leaving its names out.
  *
  * @param {string} specifier
  * @param {string} from The importing module's path.
  * @returns {string}
  */
 function sourceOf(specifier, from) {
-	const path = resolve(dirname(from), specifier);
-	const candidates = path.endsWith(".js")
-		? [`${path.slice(0, -".js".length)}.ts`, `${path.slice(0, -".js".length)}.tsx`]
-		: [path];
-	const found = candidates.find((candidate) => existsSync(candidate));
-	if (found === undefined) throw new Error(`${from}: \`${specifier}\` names no module`);
+	const found = sourceOfSpecifier(from, specifier);
+	if (found === null || !existsSync(found)) {
+		throw new Error(`${from}: \`${specifier}\` names no module`);
+	}
 	return found;
 }
 

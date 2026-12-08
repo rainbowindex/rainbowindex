@@ -16,7 +16,7 @@ pnpm add rainbowindex
 }
 ```
 
-The second import gives you Tailwind v4's class names, and `@color` generates the ramp behind `bg-brand-500`. Drop the second import and only what you declare exists.
+The second import gives you Tailwind v4's class names, and `@color` generates the ramp behind `bg-brand-500`. Drop the second import and only what you declare exists, besides the [elevation shadows](theming.md#elevation-shadows) Rainbow Index ships.
 
 ## Which plugin your stack takes
 

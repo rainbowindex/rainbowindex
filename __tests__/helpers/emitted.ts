@@ -2,11 +2,9 @@
  * What the utility families write, spelled once for the suites that expect it.
  *
  * A family's output has shapes several suites assert: the box-shadow chain
- * every layer composes, the filter chains, the colour mix an alpha writes, the
- * fluid ramp, the selector a between-children rule nests under. Each suite
- * declared its own copy under a comment explaining the mechanism again, two of
- * them with different signatures for one mix, so a change to one shape was an
- * edit to every copy and a missed one a confusing diff in an unrelated suite.
+ * every layer composes, the filter chains, a colour's variable and the mix an
+ * alpha writes, the gradient stops, the spacing steps, the fluid ramp, the
+ * selector a between-children rule nests under. Each is spelled here once, so a change to one shape is one edit.
  *
  * These are expected values written by hand, not imports from `src/`: a
  * golden spelling the families are held to, not the families' own answer.
@@ -31,6 +29,9 @@ export const FILTER_CHAIN =
 export const BACKDROP_CHAIN =
 	"var(--ri-backdrop-blur,) var(--ri-backdrop-brightness,) var(--ri-backdrop-contrast,) var(--ri-backdrop-grayscale,) var(--ri-backdrop-hue-rotate,) var(--ri-backdrop-invert,) var(--ri-backdrop-saturate,) var(--ri-backdrop-sepia,) var(--ri-backdrop-opacity,)";
 
+/** A colour a value names, by its stop or its name, as the value writes it: the colour's variable. */
+export const colorVar = (name: string): string => `var(--color-${name})`;
+
 /** `color` at `alpha`, as an alpha modifier writes it: mixed with transparent in OKLab. */
 export const colorMix = (color: string, alpha: string): string =>
 	`color-mix(in oklab, ${color} ${alpha}, transparent)`;
@@ -42,8 +43,30 @@ export const colorMix = (color: string, alpha: string): string =>
 export const shadowColor = (color: string, slot = "--ri-shadow-alpha"): string =>
 	colorMix(color, `var(${slot}, 100%)`);
 
+/**
+ * What a shadow size's `/alpha` bakes into its layer's colour: the colour
+ * slot, falling back to `color` at `alpha` as a relative colour.
+ */
+export const bakedAlpha = (color: string, alpha: string, slot = "--ri-shadow-color"): string =>
+	`var(${slot}, oklab(from ${color} l a b / ${alpha}))`;
+
+/** The stops a `from-*` or `to-*` colour writes: two stops, each at its position slot. */
+export const TWO_STOPS =
+	"var(--ri-gradient-position), var(--ri-gradient-from, transparent) var(--ri-gradient-from-position), var(--ri-gradient-to, transparent) var(--ri-gradient-to-position)";
+
+/** The stops a `via-*` colour writes: the via stop between the two. */
+export const THREE_STOPS =
+	"var(--ri-gradient-position), var(--ri-gradient-from, transparent) var(--ri-gradient-from-position), var(--ri-gradient-via) var(--ri-gradient-via-position), var(--ri-gradient-to, transparent) var(--ri-gradient-to-position)";
+
+/** The image a `bg-linear-*`, `bg-conic-*` or `bg-radial-*` class writes: its gradient over the stops. */
+export const gradient = (kind: "linear" | "conic" | "radial"): string =>
+	`${kind}-gradient(var(--ri-gradient-stops))`;
+
 /** `n` spacing steps. */
 export const spacing = (n: string): string => `calc(${n} * var(--spacing))`;
+
+/** `n` spacing steps, negated, as a `-` class writes them. */
+export const negativeSpacing = (n: string): string => `calc(${n} * var(--spacing) * -1)`;
 
 /** A radius of `n` spacing steps, scaled by the corner shape's slot. */
 export const radius = (n: string): string =>

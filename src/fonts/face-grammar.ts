@@ -1,23 +1,28 @@
 /**
  * The grammar of a `@font` face's descriptors: how the text `@font` holds for a
- * face's `weight`, `style`, `unicode-range` and source is read. The types each
- * is read into are fonts/model.ts'. The slot body (directives/font-slot-body.ts)
- * reads its entries with these readers, and the slot's builder
- * (directives/font-slot-build.ts) asks the source check and the range key here,
- * so each rule of the face grammar is stated once.
+ * face's `weight`, `style`, `unicode-range` and source, and for a slot's
+ * `metrics`, is read into the types of fonts/model.ts. Every reader of that
+ * text reads it here, so each rule of the face grammar is stated once.
  *
  * Pure, and silent: each reader answers what the text names, or null when it
  * names nothing, and the directive that asked says why.
  */
 
-import { asciiLowercase, trimCSSWhitespace } from "../chars.js";
+import { asciiLowercase, isQuoteCode } from "../chars.js";
+import { trimCSSWhitespace } from "../css/whitespace.js";
 import { wholeCall } from "../css/calls.js";
-import { unquote } from "../css/escape.js";
+import { unescapeString, unquote } from "../css/escape.js";
 import { readURL } from "../css/imports.js";
 import { VALUE_TEXT } from "../css/lexer.js";
-import { readFontWeight } from "../css/numbers.js";
+import { readFontWeight, readNumber } from "../css/numbers.js";
 import { splitTopLevel, topLevelCSSWords } from "../css/top-level.js";
-import type { FaceStyle, FaceWeight, StyleKeyword, WeightSpan } from "./model.js";
+import type {
+	FaceStyle,
+	FaceWeight,
+	FontMetricsConfig,
+	StyleKeyword,
+	WeightSpan,
+} from "./model.js";
 
 // ---------------------------------------------------------------------------
 // Calls
@@ -128,6 +133,48 @@ export function unicodeRangeKey(unicodeRange: string | undefined): string {
 			),
 		);
 	return parts.sort().join(",");
+}
+
+// ---------------------------------------------------------------------------
+// metrics: none | "<local font>" | ["<local font>"] N N N N
+// ---------------------------------------------------------------------------
+
+/** A word of a fallback's name: a string's contents with its escapes resolved, any other word without its quotes. */
+function nameWord(word: string): string {
+	if (!isQuoteCode(word.charCodeAt(0))) return unquote(word);
+	const closed = word.length > 1 && word.charCodeAt(word.length - 1) === word.charCodeAt(0);
+	return unescapeString(word.slice(1, closed ? -1 : undefined));
+}
+
+/**
+ * A slot's `metrics` as one arm of the config, or null when it is not one:
+ * `none`, or an optional local font's name followed by no number (`auto`) or
+ * by four (`manual`). A string is one word, quotes included, with whatever
+ * touches it (css/top-level.ts).
+ */
+export function readMetrics(text: string): FontMetricsConfig | null {
+	if (asciiLowercase(text) === "none") return { kind: "none" };
+	const familyParts: string[] = [];
+	const nums: number[] = [];
+	for (const word of topLevelCSSWords(text)) {
+		const n = readNumber(word);
+		if (n === null) {
+			if (nums.length > 0) return null;
+			familyParts.push(nameWord(word));
+		} else {
+			nums.push(n);
+		}
+	}
+	const fallbackName = trimCSSWhitespace(familyParts.join(" "));
+	if ((nums.length !== 0 && nums.length !== 4) || (familyParts.length > 0 && fallbackName === "")) {
+		return null;
+	}
+	const fallback = fallbackName ? { fallback: fallbackName } : {};
+	if (nums.length === 4) {
+		const [sizeAdjust, ascent, descent, lineGap] = nums;
+		return { kind: "manual", ...fallback, sizeAdjust, ascent, descent, lineGap };
+	}
+	return { kind: "auto", ...fallback };
 }
 
 // ---------------------------------------------------------------------------

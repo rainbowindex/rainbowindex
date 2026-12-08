@@ -43,7 +43,7 @@ interface FlatScale {
 	/** What each value is, in the design tokens `generate-tokens` writes. */
 	readonly tokenType: DesignTokenType;
 	/**
-	 * The set of a token usage (theme/token-refs.ts) that records the scale's
+	 * The set of a token usage (theme/tokens/token-refs.ts) that records the scale's
 	 * names a stylesheet reads, which are the variables `:root` writes.
 	 */
 	readonly usage: string;

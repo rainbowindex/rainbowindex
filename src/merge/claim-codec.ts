@@ -43,3 +43,11 @@ export function readPrefixKey(key: string): { root: string; reading: string } {
 export function namespacedClaim(family: string, property: string): string {
 	return `~${family}:${property}`;
 }
+
+/** The family and property a claim names: a {@link namespacedClaim}'s two parts, or the claim alone as the property. */
+export function readNamespacedClaim(claim: string): { family: string | null; property: string } {
+	const at = /^~([^:]*):/.exec(claim);
+	return at === null
+		? { family: null, property: claim }
+		: { family: at[1], property: claim.slice(at[0].length) };
+}

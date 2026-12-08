@@ -6,14 +6,24 @@
  * production compile and assembly with two steps removed, so anything a
  * project does that touches neither font resolution nor `@apply` must come
  * out byte-identical to `compileProject`. That is what makes a playground an
- * honest preview rather than an approximation.
+ * honest preview rather than an approximation, so parity is asked of the
+ * session's own `render()`, wired as an editor wires it, and the rest of the
+ * renderer of `renderStylesheet` itself.
  */
 
 import { describe, expect, test } from "vitest";
 import { renderStylesheet } from "../../src/compile/render.js";
-import { stripRIDirectives } from "../../src/directives/strip.js";
+import { createEditorSession } from "../../src/editor/session.js";
+import {
+	atRules,
+	declarationsOf,
+	readRules,
+	rootVariables,
+	rulesFor,
+} from "../helpers/compiled-css.js";
 import { codesOf, withCode } from "../helpers/diagnostics.js";
 import { BRAND_COLOR } from "../helpers/fixture-css.js";
+import { expectInOrder } from "../helpers/order.js";
 import { compileStylesheet } from "../helpers/stylesheet.js";
 import { themeOf } from "../helpers/theme.js";
 
@@ -26,31 +36,27 @@ const THEME_CSS = `
 describe("renderStylesheet", () => {
 	test("matches compileProject byte for byte", async () => {
 		const classNames = ["flex", "bg-brand-500", "text-lg", "rounded-card", "hover:text-ink"];
-		const rendered = renderStylesheet(themeOf(THEME_CSS), classNames, {
-			userCSS: stripRIDirectives(THEME_CSS),
-		});
+		const rendered = createEditorSession({ css: THEME_CSS }).render(classNames);
 		expect(rendered.css).toBe((await compileStylesheet(THEME_CSS, classNames)).css);
 	});
 
 	test("matches compileProject when the project has CSS of its own", async () => {
 		const css = `${THEME_CSS}\n.hero { color: var(--color-ink); padding: --spacing(4); }`;
 		const classNames = ["flex"];
-		const rendered = renderStylesheet(themeOf(css), classNames, {
-			userCSS: stripRIDirectives(css),
-		});
+		const rendered = createEditorSession({ css }).render(classNames);
 		expect(rendered.css).toBe((await compileStylesheet(css, classNames)).css);
 		// The two things the userCSS pass is for: the `--spacing()` call was
 		// compiled, and the token the rule names survived pruning.
-		expect(rendered.userCSS).toContain("padding: calc(4 * var(--spacing))");
-		expect(rendered.css).toContain("--color-ink:");
+		expect(declarationsOf(rendered.userCSS, ".hero").padding).toBe("calc(4 * var(--spacing))");
+		expect(rootVariables(rendered.css)).toHaveProperty("--color-ink");
 	});
 
 	test("generated sections come first, the project's own CSS last", () => {
 		const theme = themeOf(THEME_CSS);
 		const rendered = renderStylesheet(theme, ["flex"], { userCSS: ".hero { color: red; }" });
-		expect(rendered.css.endsWith(".hero { color: red; }")).toBe(true);
-		expect(rendered.css.indexOf(".flex")).toBeLessThan(rendered.css.indexOf(".hero"));
-		expect(rendered.sections.join("\n")).not.toContain(".hero");
+		expect(readRules(rendered.css).at(-1)?.selector).toBe(".hero");
+		expectInOrder(rendered.css, [".flex {", ".hero {"]);
+		expect(rulesFor(rendered.sections.join("\n"), "hero")).toEqual([]);
 	});
 
 	test("reports compile warnings with their codes", () => {
@@ -82,8 +88,10 @@ describe("renderStylesheet", () => {
 		// Font *resolution* is the IO this renderer skips; emission is not.
 		const theme = themeOf(`@font { sans: "Inter" from google; weight: 400 700; }`);
 		const rendered = renderStylesheet(theme, ["font-sans"]);
-		expect(rendered.css).toContain("fonts.googleapis.com");
-		expect(rendered.css).toContain("--font-sans:");
+		expect(atRules(rendered.css, "import").map(({ params }) => params)).toEqual([
+			expect.stringContaining("fonts.googleapis.com"),
+		]);
+		expect(rootVariables(rendered.css)).toHaveProperty("--font-sans");
 	});
 
 	test("an @apply in the user's CSS passes through untouched", () => {
@@ -91,6 +99,6 @@ describe("renderStylesheet", () => {
 		// silently dropping the rule.
 		const theme = themeOf(THEME_CSS);
 		const rendered = renderStylesheet(theme, ["flex"], { userCSS: ".btn { @apply flex; }" });
-		expect(rendered.css).toContain("@apply flex;");
+		expect(atRules(rendered.css, "apply").map(({ params }) => params)).toEqual(["flex"]);
 	});
 });

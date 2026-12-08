@@ -21,12 +21,15 @@
  * sink (`DiagnosticSink`, sink.ts) asks it about every diagnostic it is given.
  */
 
-import { CSS_WHITESPACE_CHARS, CSS_WHITESPACE_CLASS, trimCSSWhitespace } from "../chars.js";
+import {
+	CSS_WHITESPACE_CHARS,
+	CSS_WHITESPACE_CLASS,
+	trimCSSWhitespace,
+} from "../css/whitespace.js";
 import { commentsIn } from "../css/comments.js";
 import { DIRECTIVE_TEXT } from "../css/lexer.js";
-import type { Span } from "../css/top-level.js";
-import { DEV_ONLY_CODES, type RiCode } from "../diagnostic-codes.generated.js";
-import { type Diagnostic, diagnostic, severityForCode } from "../diagnostics.js";
+import { UNSILENCEABLE_CODES } from "../diagnostic-codes.generated.js";
+import { type Diagnostic, diagnostic, type Span, severityForCode } from "../diagnostics.js";
 import { collect, type Report } from "../report.js";
 import { walkDirectives } from "./at-rules.js";
 import { nextEntryStart } from "./entries/scan.js";
@@ -103,35 +106,11 @@ export function isSuppressible(code: string): boolean {
 export type SuppressionScope = "line" | "file";
 
 /**
- * Codes that never enter the warning stream a comment filters, though they are
- * warnings (docs/diagnostics.md, "Comments don't reach these either"): the 16xx
- * codes that throw, the dev-only console messages, what the entry lookup finds
- * about the project, and what a command or a plugin says outside the compile.
+ * Codes that never enter the warning stream a comment filters, though some are
+ * warnings: the list docs/diagnostics.md gives under "Comments don't reach
+ * these either".
  */
-const OUTSIDE_THE_STREAM: ReadonlySet<string> = new Set<RiCode>([
-	// Thrown.
-	"RI-1605",
-	"RI-1606",
-	"RI-1611",
-	"RI-1613",
-	"RI-1621",
-	"RI-1622",
-	"RI-1623",
-	"RI-1624",
-	"RI-1625",
-	"RI-1626",
-	"RI-1627",
-	// Dev-only, to the console.
-	...DEV_ONLY_CODES,
-	// The entry lookup's, about the project.
-	"RI-1619",
-	"RI-1620",
-	// Said by a command or a plugin, outside the compile.
-	"RI-1009",
-	"RI-1602",
-	"RI-1603",
-	"RI-1604",
-]);
+const OUTSIDE_THE_STREAM: ReadonlySet<string> = new Set(UNSILENCEABLE_CODES);
 
 /**
  * Where an `ri-disable` comment can silence `code`: none for one it cannot

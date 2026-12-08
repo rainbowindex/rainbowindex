@@ -11,13 +11,11 @@
 
 import { CSS_NAME_CHARS } from "../css/names.js";
 import { isWhitespaceCode, skipWhile, skipWhileBack } from "../chars.js";
-import type { ScriptText } from "../js/cursor.js";
-import { expressionEnd, trimmedRange } from "../js/scan.js";
+import { trimmedRange } from "../js/scan.js";
 import { blank } from "../text.js";
 import { readAssignedValue, valueStartAfter } from "./assigned-value.js";
 import { collectClassishExpression, collectExpression, type ValueVisitor } from "./expression.js";
-import type { Regions } from "./regions.js";
-import { type SiteKind, siteAt, startsValue } from "./sites.js";
+import { type SiteKind, type SiteReading, siteAt, startsValue } from "./sites.js";
 import { type CandidateSink, openSite } from "./sinks.js";
 import { scanClassList } from "./token-scan.js";
 
@@ -52,24 +50,33 @@ const ASTRO_CLASS_LIST_RE = /\bclass:list\s*=/g;
 /** Reads nothing: for a value that holds no class list unless it is quoted. */
 const NOOP_VISITOR: ValueVisitor = () => undefined;
 
-/** A value an assignment site was read to: where it stands, trimmed, and whether it is a class list as written. */
-interface AssignedSite {
-	/** Where the next site of its kind may start: past the value. */
-	readonly next: number;
-	/** The value, for the caller to read, or null when the site is only spelled and its value was read as prose. */
-	readonly value: {
-		readonly from: number;
-		readonly to: number;
-		readonly isClassList: boolean;
-	} | null;
-}
+/**
+ * What an assignment site was read to: no value ("none"); a value a comment or
+ * prose only spells, read already as its sentence's words ("prose"); or a
+ * value for the caller to read through `sink`, trimmed, and whether it is a
+ * class list as written ("value"). Each but "none" says where the next site
+ * of its kind may start: past the value.
+ */
+type AssignedSite =
+	| { readonly kind: "none" }
+	| { readonly kind: "prose"; readonly next: number }
+	| {
+			readonly kind: "value";
+			readonly next: number;
+			readonly from: number;
+			readonly to: number;
+			readonly isClassList: boolean;
+			readonly sink: CandidateSink;
+	  };
+
+const NO_SITE: AssignedSite = { kind: "none" };
 
 /**
  * The name a directive site captures — Svelte's `class:p-0.5={on}` names the
  * class `p-0.5` — as an attribute context and a class list; in a comment or
  * prose, as a sentence's words ({@link collectAssignedValue}).
  */
-function collectDirectiveName(sink: CandidateSink, regions: Regions, match: RegExpExecArray): void {
+function collectDirectiveName({ sink, regions }: SiteReading, match: RegExpExecArray): void {
 	const name = match[1];
 	if (!name) return;
 	// The capture holds no whitespace, so it ends where the match does.
@@ -113,11 +120,11 @@ function textBetween(stretch: string, after: boolean, before: boolean): string {
  */
 function scanQuotedValue(
 	sink: CandidateSink,
-	regions: Regions,
-	text: ScriptText,
+	reading: SiteReading,
 	value: string,
 	base: number,
 ): void {
+	const { regions } = reading;
 	const expressions: Array<readonly [start: number, end: number]> = [];
 	let blanked = "";
 	let from = 0;
@@ -127,8 +134,9 @@ function scanQuotedValue(
 			open = value.indexOf("{", open + 1);
 			continue;
 		}
-		// It ends where the regions' own JavaScript walk ends it, or with the value.
-		const close = expressionEnd(value, open);
+		// It ends where the file's regions closed it, or with the value.
+		const closed = regions.containerEnd(base + open);
+		const close = closed === -1 || closed - base >= value.length ? -1 : closed - base;
 		const end = close === -1 ? value.length : close + 1;
 		blanked +=
 			textBetween(value.slice(from, open), expressions.length > 0, true) +
@@ -143,7 +151,7 @@ function scanQuotedValue(
 	}
 	scanClassList(sink, blanked + textBetween(value.slice(from), true, false), base);
 	for (const [start, end] of expressions) {
-		collectExpression(text, base + start, base + end, { values: sink, keys: null });
+		collectExpression(reading, base + start, base + end, { values: sink, keys: null });
 	}
 }
 
@@ -165,29 +173,30 @@ function scanQuotedValue(
  * it — over `MAX_LINE_LENGTH` that scan drops the line, so on such a line this
  * reading is the only one.
  */
-function readAssignedSite(
-	sink: CandidateSink,
-	text: ScriptText,
-	regions: Regions,
-	match: RegExpExecArray,
-): AssignedSite | undefined {
-	const { source } = text;
+function readAssignedSite(reading: SiteReading, match: RegExpExecArray): AssignedSite {
+	const { source, regions } = reading;
 	const site = siteAt(regions, match.index);
 	const after = match.index + match[0].length;
-	if (site.written && !startsValue(regions, valueStartAfter(source, after, site))) return;
-	const parsed = readAssignedValue(text, after, site);
-	if (!parsed) return;
+	if (site.written && !startsValue(regions, valueStartAfter(source, after, site))) return NO_SITE;
+	const parsed = readAssignedValue(reading, after, site);
+	if (!parsed) return NO_SITE;
 	const valueStart = parsed.valueStart;
 	const end = valueStart + parsed.value.length;
 	const trimmed = trimmedRange(source, valueStart, end);
-	if (!trimmed) return;
-	const reader = openSite(sink, site.written, valueStart, end, "attribute", null);
+	if (!trimmed) return NO_SITE;
+	const sink = openSite(reading.sink, site.written, valueStart, end, "attribute", null);
 	const next = parsed.end + 1;
-	if (site.written) {
-		return { next, value: { from: trimmed[0], to: trimmed[1], isClassList: parsed.isClassList } };
+	if (!site.written) {
+		scanClassList(sink, source.slice(trimmed[0], trimmed[1]), trimmed[0]);
+		return { kind: "prose", next };
 	}
-	scanClassList(reader, source.slice(trimmed[0], trimmed[1]), trimmed[0]);
-	return { next, value: null };
+	const [from, to] = trimmed;
+	return { kind: "value", next, from, to, isClassList: parsed.isClassList, sink };
+}
+
+/** Where the next site of a kind may start after `site`: past its value, or anywhere past the match when it had none. */
+function nextAfter(site: AssignedSite): number | undefined {
+	return site.kind === "none" ? undefined : site.next;
 }
 
 /**
@@ -198,26 +207,23 @@ function readAssignedSite(
  * `visitor` reads.
  */
 function collectAssignedValue(
-	sink: CandidateSink,
-	text: ScriptText,
-	regions: Regions,
+	reading: SiteReading,
 	match: RegExpExecArray,
 	visitor: ValueVisitor,
 ): number | undefined {
-	const read = readAssignedSite(sink, text, regions, match);
-	const value = read?.value;
-	if (value) {
+	const site = readAssignedSite(reading, match);
+	if (site.kind === "value") {
 		// A class list is tokenized here, and only here: the whole-file scan drops
 		// lines past MAX_LINE_LENGTH (a `className` sharing a line with inline SVG
 		// path data), and a token only that scan found is never eligible for an
 		// attribute or helper origin (CandidateCollector.add). The visitor reads
 		// code, so it never sees a class list — as code, the `hover:` of
 		// `hover:bg-red-500` is an object key.
-		const { from, to } = value;
-		if (value.isClassList) scanQuotedValue(sink, regions, text, text.source.slice(from, to), from);
-		else visitor(sink, text, from, to);
+		const { sink, from, to } = site;
+		if (site.isClassList) scanQuotedValue(sink, reading, reading.source.slice(from, to), from);
+		else visitor(sink, reading, from, to);
 	}
-	return read?.next;
+	return nextAfter(site);
 }
 
 /**
@@ -230,23 +236,17 @@ function collectAssignedValue(
  * in `active ? 'underline' : 'flex'` an attribute origin. Only the expression's
  * string literals and object keys are classes.
  */
-function collectBoundExpression(
-	sink: CandidateSink,
-	text: ScriptText,
-	regions: Regions,
-	match: RegExpExecArray,
-): number | undefined {
-	const read = readAssignedSite(sink, text, regions, match);
-	if (read?.value) collectClassishExpression(sink, text, read.value.from, read.value.to);
-	return read?.next;
+function collectBoundExpression(reading: SiteReading, match: RegExpExecArray): number | undefined {
+	const site = readAssignedSite(reading, match);
+	if (site.kind === "value") collectClassishExpression(site.sink, reading, site.from, site.to);
+	return nextAfter(site);
 }
 
 /** Class attributes whose value is assigned at `re`, the value read by `visitor` when it is not quoted. */
 function assigned(re: RegExp, visitor: ValueVisitor = NOOP_VISITOR): SiteKind {
 	return {
 		re,
-		read: (reading, match) =>
-			collectAssignedValue(reading.sink, reading, reading.regions, match, visitor),
+		read: (reading, match) => collectAssignedValue(reading, match, visitor),
 	};
 }
 
@@ -256,14 +256,14 @@ function assigned(re: RegExp, visitor: ValueVisitor = NOOP_VISITOR): SiteKind {
  */
 const CLASS_BINDING: SiteKind = {
 	re: CLASS_BINDING_RE,
-	read: (reading, match) => collectBoundExpression(reading.sink, reading, reading.regions, match),
+	read: collectBoundExpression,
 };
 
 /** Svelte's `class:` directive, which names its class. */
 const SVELTE_DIRECTIVE: SiteKind = {
 	re: SVELTE_CLASS_DIRECTIVE_RE,
-	read: ({ sink, regions }, match) => {
-		collectDirectiveName(sink, regions, match);
+	read: (reading, match) => {
+		collectDirectiveName(reading, match);
 		return undefined;
 	},
 };
@@ -272,15 +272,9 @@ const SVELTE_DIRECTIVE: SiteKind = {
 export const OBJECT_KEY: SiteKind = {
 	re: OBJECT_KEY_RE,
 	read: (reading, match) =>
-		match.index < reading.callReach
+		reading.inCall(match.index)
 			? undefined
-			: collectAssignedValue(
-					reading.sink,
-					reading,
-					reading.regions,
-					match,
-					collectClassishExpression,
-				),
+			: collectAssignedValue(reading, match, collectClassishExpression),
 };
 
 /** `className=`, `class=`, `tw=` and `classList=`, in script, and in Markdown's raw markup. */

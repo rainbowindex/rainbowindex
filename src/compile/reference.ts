@@ -1,8 +1,6 @@
 /**
  * Compiling a stylesheet that consumes the theme without declaring it: the
- * `@reference` feature. Its theme is compile/reference-theme.ts's (RI-1615,
- * RI-1616), its tokens compile/reference-tokens.ts's (RI-1618), and a `@reference`
- * in an entry is compile/inert-reference.ts's (RI-1617).
+ * `@reference` feature.
  *
  * A CSS module — `Button.module.css`, imported from a component — is handed to
  * PostCSS on its own by every bundler. It is not the project's entry: it imports
@@ -16,13 +14,13 @@
  * So it expands against the project's theme and emits its own rules alone, with
  * the token declarations those rules read. Every stylesheet of the project but
  * the entry is compiled this way: a component that `@import`s the entry, and the
- * `./tokens.css` the entry itself `@import`s. Which stylesheets those are is the
- * question project/entry-kind.ts answers. There is no scan of the project's
+ * `./tokens.css` the entry itself `@import`s. There is no scan of the project's
  * sources here, because nothing this emits depends on which classes the app uses.
  */
 
 import { parseFileDisables } from "../directives/suppress.js";
 import type { Project } from "../project/project.js";
+import type { ImportResolver } from "../project/resolver.js";
 import type { Stylesheet } from "../project/stylesheet.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
 import { DiagnosticSink } from "../sink.js";
@@ -66,14 +64,16 @@ export interface ReferencingCompilation extends StylesheetCompilation {
 
 /**
  * Compile `sheet` — a stylesheet of `project` that is not its entry (its
- * `isEntry` is the question) — against the theme it names or the project's.
- * Synchronous: every read it makes is, and the project already holds the entry.
+ * `isEntry` is the question) — against the theme it names, read through
+ * `imports`, the resolver of the pass it is compiled in. Synchronous: every
+ * read it makes is, and the project already holds the entry.
  */
 export function compileReferencingStylesheet(
 	sheet: Stylesheet,
 	project: Project,
+	imports: ImportResolver,
 ): ReferencingCompilation {
-	const { theme, files, problems, themeRead, entry } = referencedTheme(sheet, project);
+	const { theme, files, problems, themeRead, entry } = referencedTheme(sheet, project, imports);
 	// The file's own `ri-disable` comments are the whole suppression surface here:
 	// a `ri-disable-next-line` guards a directive, and this stylesheet declares
 	// none. What reading them raises is said first, under the suppression it read,

@@ -20,7 +20,7 @@ export type { CompilationSnapshot, SerializedSnapshot } from "../merge/snapshot.
 export { hydrateSnapshot, SNAPSHOT_FORMAT, serializeSnapshot } from "../merge/snapshot.js";
 export { createRi, ri } from "../merge/index.js";
 export { safelist } from "../safelist.js";
-export type { ColorDefinition } from "../theme/colors.js";
+export type { ColorDefinition } from "../theme/color/colors.js";
 export type { FluidConfig } from "../theme/fluid.js";
 export type { TextSize } from "../theme/resolved-theme.js";
 

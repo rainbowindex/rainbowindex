@@ -1,9 +1,11 @@
+/** `rainbowindex [build]`'s compile: the project's entry against the scanned sources. */
+
+import { readProjectEntry } from "../compile/client-theme.js";
 import { compileScannedProject } from "../compile/scan.js";
 import { diagnostic } from "../diagnostics.js";
 import { hasApplyLikeDirective } from "../directives/activation.js";
 import type { CliContext } from "./context.js";
-import { readThemeEntry } from "./theme-read.js";
-import { restsOn } from "../project/project.js";
+import { readingOf, sayRead } from "./theme-read.js";
 
 /** `rainbowindex [build]`'s options. */
 export interface BuildOptions {
@@ -29,7 +31,7 @@ export interface BuildResult {
 	 * place a tsconfig was looked for: remapping an alias moves the output as
 	 * surely as a token edit.
 	 */
-	restsOn: string[];
+	restsOn: readonly string[];
 }
 
 /**
@@ -47,8 +49,8 @@ export async function buildCSS(
 	context: CliContext,
 ): Promise<BuildResult> {
 	const { cwd, out: report } = context;
-	const entry = readThemeEntry(opts, context);
-	const { project, entryPath: cssFile, sheet } = entry;
+	const entry = readProjectEntry(readingOf(opts, cwd));
+	const { entryPath: cssFile, sheet } = entry;
 	const { inlined } = sheet;
 	const cssSource = inlined.css;
 
@@ -59,12 +61,9 @@ export async function buildCSS(
 		sheet,
 		cwd,
 		surfacePatterns: opts.globs,
-		onInvalidPattern: (err) => {
-			report.report(diagnostic("RI-1404", `CLI glob pattern rejected: ${err}`));
-			return undefined;
-		},
+		patternLabel: "CLI glob",
 	});
-	entry.say(compiled.sink);
+	sayRead(report, entry, compiled.sink);
 
 	// @apply is expanded only by the PostCSS plugin; the CLI runs no PostCSS, so
 	// flag it rather than silently dropping the intent.
@@ -98,6 +97,6 @@ export async function buildCSS(
 		css: compiled.css,
 		cssFile,
 		imports: inlined.files,
-		restsOn: restsOn(project, cssFile === null ? inlined.files : [cssFile, ...inlined.files]),
+		restsOn: entry.files,
 	};
 }

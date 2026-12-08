@@ -10,8 +10,11 @@
  * has no selector engine to compile one with.
  */
 
-import { PSEUDO_ELEMENT_VARIANT_NAMES } from "../vocabulary/pseudo-elements.js";
-import { readArbitraryVariant, stylesSubject } from "../vocabulary/selector-text.js";
+import {
+	PSEUDO_ELEMENT_VARIANT_NAMES,
+	RETARGETING_VARIANT_NAMES,
+} from "../vocabulary/pseudo-elements.js";
+import { keepsElement, readArbitraryVariant } from "../vocabulary/selector-text.js";
 import { isBracketed } from "../vocabulary/grammar.js";
 
 /**
@@ -19,45 +22,33 @@ import { isBracketed } from "../vocabulary/grammar.js";
  * move the rule onto children, and a pseudo-element onto a part of the
  * element: `*:hover:` styles a hovered child, `hover:*:` a child of a hovered
  * element. Every other named variant is a media condition or a test on the
- * same element, and those commute. The pseudo-element names are the
- * vocabulary's, which the engine builds its rows from as well, and
- * `__tests__/merge/variants.test.ts` holds every fixed variant the cascade
- * resolves off the element to this set, so the two cannot drift.
+ * same element, and those commute. Both lists are the vocabulary's, which the
+ * engine keys its rows by as well.
  */
 const ORDER_SENSITIVE_VARIANTS: ReadonlySet<string> = new Set([
-	"*",
-	"**",
+	...RETARGETING_VARIANT_NAMES,
 	...PSEUDO_ELEMENT_VARIANT_NAMES,
 ]);
 
 /**
- * Whether an arbitrary `[…]` variant leaves the rule on the element the class
- * is written on — read off the answer the cascade resolves it to, from the
- * same reader (vocabulary/selector-text.ts, `readArbitraryVariant`): the text
- * decoded and judged as selector text, then
- *
- *   `[@media(…)]`  an at-rule, which wraps the rule and never moves it;
- *   `[&:hover]`    the author's own `&`, which stays on the element when every
- *                  branch's last compound holds it, with no pseudo-element
- *                  after it — `[.dark_&]` does, `[&_p]` and `[&::before]` do not;
- *   `[>div]`       a leading combinator, `& >div`: a different element;
- *   `[.active]`    anything else, `&:is(.active)`: the element itself.
- *
- * Text the cascade refuses resolves to no rule at all, and keeps its place.
+ * Whether a variant keeps its place in a stack: a fixed name that moves the
+ * rule, a theme's `@custom` one that does (`moving`), or an arbitrary `[…]`
+ * whose rule leaves the element. The bracket is read as the cascade reads it
+ * (vocabulary/selector-text.ts, `readArbitraryVariant`), and answered as the
+ * cascade answers its wrapper (`keepsElement`): `[@media(…)]` wraps the rule
+ * and never moves it; `[.dark_&]` and `[.active]` keep the element; `[&_p]`,
+ * `[>div]` and `[&::before]` style another one.
  *
  * Not every `[…]` is order-sensitive: `hover:[.active]:p-4` and
  * `[.active]:hover:p-2` style the same element at the same specificity, so they
  * have to collide, or the class written first decides.
  */
-function arbitraryVariantStaysOnElement(variant: string): boolean {
-	const read = isBracketed(variant) ? readArbitraryVariant(variant) : null;
-	if (read === null) return false;
-	return "atRule" in read || stylesSubject(read.selector);
-}
-
 function isOrderSensitiveVariant(variant: string, moving: ReadonlySet<string>): boolean {
-	if (variant.startsWith("[")) return !arbitraryVariantStaysOnElement(variant);
-	return ORDER_SENSITIVE_VARIANTS.has(variant) || moving.has(variant);
+	if (!variant.startsWith("[")) return ORDER_SENSITIVE_VARIANTS.has(variant) || moving.has(variant);
+	// A bracket the cascade cannot read — not one whole `[…]`, or text it
+	// refuses — resolves to no rule at all, and keeps its place.
+	const read = isBracketed(variant) ? readArbitraryVariant(variant) : null;
+	return read === null || !keepsElement(read);
 }
 
 /**

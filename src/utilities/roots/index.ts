@@ -1,7 +1,7 @@
 /**
  * Every registration row, family by family: each family module states its own
- * rows and statics (`Family`, roots/types.ts), and the contested roots, which
- * two families read, are stated once (roots/contested.ts).
+ * rows and statics ({@link Family}), and the contested roots, which two
+ * families read, are stated once ({@link CONTESTED}).
  *
  * A root has exactly one row, so the order of the families here decides
  * nothing about which resolver wins a name — each row states that for its own
@@ -25,6 +25,7 @@ import { SPACING } from "../spacing.js";
 import { SVG } from "../svg.js";
 import { TYPOGRAPHY } from "../typography.js";
 import { CONTESTED } from "./contested.js";
+import { joinRoot } from "../build.js";
 import { type Family, type RootGroup, settleRow } from "./types.js";
 
 /** Every family, in the order the enumeration walks their roots. */
@@ -47,22 +48,22 @@ export const FAMILIES: readonly Family[] = [
 	SVG,
 ];
 
-/** Every row, each of its keywords placed (roots/types.ts, `settleRow`). */
+/** Every row, settled ({@link settleRow}). */
 export const ROOT_GROUPS: readonly RootGroup[] = FAMILIES.flatMap(({ rows }) => rows).map(
 	settleRow,
 );
 
 /**
- * The rows' whole names of one kind, each joined onto its root (`""` is the
- * bare root): `whole` for the names a resolver answers and the merge gives a
- * claim row of its own, `wholeByRoot` for the keywords the root claims, a
- * ladder's above all. The parser keeps both kinds whole (utilities/statics.ts).
+ * The rows' whole names of one kind, each joined onto its root: `whole` for the
+ * names a resolver answers and the merge gives a claim row of its own,
+ * `wholeByRoot` for the keywords the root claims, a ladder's above all. The
+ * parser keeps both kinds whole.
  */
 export function wholeNamesOf(field: "whole" | "wholeByRoot"): readonly string[] {
 	const names: string[] = [];
 	for (const row of ROOT_GROUPS) {
 		for (const root of row.roots) {
-			for (const value of row[field]) names.push(value === "" ? root : `${root}-${value}`);
+			for (const value of row[field]) names.push(joinRoot(root, value));
 		}
 	}
 	return Object.freeze(names);

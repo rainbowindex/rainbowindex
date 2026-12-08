@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { DOCS_ORIGIN } from "../../src/diagnostics.js";
-import { captureConsole, consoleFromHere, printedMessages } from "./console.js";
-import { printedOf } from "./dist.js";
+import { diagnosticUrl } from "../../src/diagnostics.js";
+import {
+	captureConsole,
+	consoleFromHere,
+	printedMessages,
+	printedMessagesOf,
+	printedReadsOf,
+} from "./console.js";
 
 describe("captureConsole", () => {
 	const out = captureConsole();
@@ -35,7 +40,7 @@ describe("what a command printed", () => {
 		console.log("Wrote a.css");
 		console.log("Wrote b.css");
 		console.error("[RI-1604] src/x.ts was kept as src/x.ts.bak.");
-		console.error(`  ${DOCS_ORIGIN}/d/RI-1604`);
+		console.error(`  ${diagnosticUrl("RI-1604")}`);
 		console.error("  [RI-1404] Skipped a line.");
 		expect(out.said()).toBe("Wrote a.css\nWrote b.css");
 		expect(out.printed()).toEqual([
@@ -46,8 +51,25 @@ describe("what a command printed", () => {
 	});
 
 	it("reads the built CLI's stderr as it reads the console's lines", () => {
-		const stderr = `[RI-1604] x\n  ${DOCS_ORIGIN}/d/RI-1604\n`;
-		expect(printedOf(stderr)).toEqual(printedMessages(stderr.trimEnd().split("\n")));
-		expect(printedOf(stderr)).toEqual(["[RI-1604] x"]);
+		const stderr = `[RI-1604] x\n  ${diagnosticUrl("RI-1604")}\n`;
+		expect(printedMessagesOf(stderr)).toEqual(printedMessages(stderr.trimEnd().split("\n")));
+		expect(printedMessagesOf(stderr)).toEqual(["[RI-1604] x"]);
+	});
+
+	it("reads a message of two lines as one, as a capture holds it", () => {
+		const message = "[RI-1624] No entry found.\nPoint at it with --css <file>.";
+		const stderr = `  ${message}\n    ${diagnosticUrl("RI-1624")}\n[rainbowindex] Done.\n`;
+		expect(printedMessagesOf(stderr)).toEqual(
+			printedMessages([`  ${message}`, "[rainbowindex] Done."]),
+		);
+		expect(printedMessagesOf(stderr)).toEqual([message, "[rainbowindex] Done."]);
+		expect(printedMessagesOf("")).toEqual([]);
+	});
+
+	it("reads a process's stdout and stderr as a capture's", () => {
+		const run = printedReadsOf("a\nb\n", "[RI-1604] x\nand y\n[RI-1404] z\n");
+		expect(run.said()).toBe("a\nb");
+		expect(run.printed()).toEqual(["[RI-1604] x\nand y", "[RI-1404] z"]);
+		expect(run.printedCodes()).toEqual(["RI-1604", "RI-1404"]);
 	});
 });

@@ -1,29 +1,30 @@
 /**
- * Custom @utility resolution: the class a custom utility answers, and its body
- * expanded.
+ * Custom @utility resolution: the class a custom utility answers, its body
+ * expanded, and where the `@apply` graph between bodies is cut.
  *
- * The seam between the two halves of the custom utility. The index and the
- * parsed body tree are the utility layer's (custom-index.ts); expanding a
- * body's `@apply` statements is the cascade layer's (cascade/custom-body.ts),
- * which sits below this one and is handed everything it reads: the tree with
- * its classes parsed, and the resolver. The class's suffix and `/alpha` are
- * written into the expanded body after (custom-suffix.ts). That resolver is index.ts's own
- * `resolveUtility`, injected at the single resolveCustomUtility call site, so
- * the mutual recursion (custom bodies may @apply built-ins; resolveUtility
- * falls back to custom utilities) never becomes a module cycle.
+ * The index and the parsed body tree are custom-index.ts'; expanding a body's
+ * `@apply` statements is the cascade's, which sits below this layer and is
+ * handed everything it reads — the tree with its classes parsed, and a resolver
+ * for them. That resolver is the dispatch's own, passed in by its caller
+ * ({@link ResolveAt}), so the mutual recursion (a body applies built-ins, and
+ * the dispatch asks custom utilities first) never becomes a module cycle.
+ *
+ * A body's applied classes are resolved at a point of the `@apply` graph, an
+ * {@link ApplyPath}, and answer an {@link Outcome}: a result, nothing, or
+ * {@link EMPTIED}. Both stay inside the recursion. A public entry asks from
+ * {@link APPLY_ROOT} and {@link settle}s what comes back, so no caller holds a
+ * path and no layer has to keep a result's identity.
  */
 
 import { type ApplyExpansion, expandLevel } from "../cascade/custom-body.js";
 import { diagnostic } from "../diagnostics.js";
-import type { ResolvedTheme } from "../theme/resolved-theme.js";
+import type { CustomUtility, ResolvedTheme } from "../theme/resolved-theme.js";
 import type { Report } from "../report.js";
 import { matchCustomUtility, parsedBody } from "./custom-index.js";
-import type { UtilityResult } from "./result.js";
+import type { ParsedUtility, UtilityRequest, UtilityResult } from "./result.js";
 import { withAlpha, withValue } from "./custom-suffix.js";
-import type { resolveUtility } from "./index.js";
 import { alphaModifierText } from "./modifier.js";
 import { appliedUtilities } from "./applied.js";
-import type { UtilityRequest } from "./parser.js";
 
 /**
  * How deep one custom utility's `@apply` may reach through others. A chain past
@@ -32,89 +33,127 @@ import type { UtilityRequest } from "./parser.js";
 export const MAX_CUSTOM_APPLY_DEPTH = 5;
 
 /**
+ * Where a class stands in the `@apply` graph: the custom utilities whose bodies
+ * are being expanded around it, outermost first. Made only here, by
+ * {@link APPLY_ROOT} and {@link enterApply}, so every reader of the graph cuts
+ * it by the one policy.
+ *
+ * A utility is held by what it is, not by its name: `@utility glow` and
+ * `@utility glow-*` share the name `glow` and are two utilities, so one applying
+ * the other is no cycle.
+ */
+export interface ApplyPath {
+	readonly expanding: readonly CustomUtility[];
+}
+
+/** The path of a class nothing applies. */
+export const APPLY_ROOT: ApplyPath = Object.freeze({ expanding: Object.freeze([]) });
+
+/**
+ * What entering a custom utility's body from a path finds: the path its applied
+ * classes resolve at, or why the graph is cut there (RI-1005) — a cycle back to
+ * a utility already being expanded, or a chain past
+ * {@link MAX_CUSTOM_APPLY_DEPTH}. A cut body keeps its own declarations and
+ * applies nothing.
+ */
+export type ApplyStep =
+	| { readonly kind: "entered"; readonly path: ApplyPath }
+	| { readonly kind: "cycle" }
+	| { readonly kind: "tooDeep" };
+
+const CYCLE: ApplyStep = Object.freeze({ kind: "cycle" });
+const TOO_DEEP: ApplyStep = Object.freeze({ kind: "tooDeep" });
+
+/** The one cut policy of the `@apply` graph: {@link ApplyStep}. */
+export function enterApply(path: ApplyPath, cu: CustomUtility): ApplyStep {
+	if (path.expanding.includes(cu)) return CYCLE;
+	if (path.expanding.length >= MAX_CUSTOM_APPLY_DEPTH) return TOO_DEEP;
+	return { kind: "entered", path: { expanding: [...path.expanding, cu] } };
+}
+
+/** What RI-1005 says where the graph is cut at `name`. */
+function cutMessage(name: string, kind: "cycle" | "tooDeep"): string {
+	return kind === "cycle"
+		? `Circular @apply in @utility "${name}". Break the cycle. The inner @apply was skipped.`
+		: `@apply recursion depth limit reached in @utility "${name}". Shorten the chain. The inner @apply was skipped.`;
+}
+
+/**
  * The answer of a custom body a cut in the `@apply` graph emptied: the one it
  * cut, and each one applying it that had nothing else. Such a class is defined
  * and declares nothing, so nothing reports it as unknown — what emptied it was
- * said where the graph was cut — and no surface emits a rule for it
- * (cascade/resolve-class.ts, `empty`).
- *
- * One result, read by what it is: the bodies that apply it and the built-in
- * reading under it ask `=== EMPTIED_BY_A_CUT`, so no result carries a flag only
- * this answer sets. Shared like every cached result, so nothing writes into it.
- * Every layer between a body and the classes it applies passes a result it
- * does not change back as it is — `resolveUtility` and {@link overBuiltIn} say
- * so — and a cache or transform added there has to too.
+ * said where the graph was cut — and no surface emits a rule for it.
  */
-const EMPTIED_BY_A_CUT: UtilityResult = Object.freeze({ declarations: [], nested: [] });
+export const EMPTIED: unique symbol = Symbol("emptied by a cut");
+
+/**
+ * What resolving a class inside the `@apply` graph answers: its result, null
+ * when nothing answers it, or {@link EMPTIED}.
+ */
+export type Outcome = UtilityResult | null | typeof EMPTIED;
+
+/** An {@link Outcome} as a public entry answers it: an emptied body is a result that declares nothing. */
+export function settle(outcome: Outcome): UtilityResult | null {
+	return outcome === EMPTIED ? { declarations: [], nested: [] } : outcome;
+}
+
+/** The dispatch's resolver, asked for a class a body applies at `path`. */
+export type ResolveAt = (
+	request: ParsedUtility,
+	theme: ResolvedTheme,
+	report: Report,
+	path: ApplyPath,
+) => Outcome;
 
 /** What resolving a custom utility reads beside the request. */
 export interface CustomResolve {
 	readonly theme: ResolvedTheme;
-	/**
-	 * The custom utilities whose bodies are being expanded around this one,
-	 * outermost first.
-	 */
-	readonly applying: readonly string[];
-	/** The resolver a body's applied classes are resolved through: index.ts's own. */
-	readonly resolve: typeof resolveUtility;
+	/** Where the class stands in the `@apply` graph. */
+	readonly path: ApplyPath;
+	readonly resolve: ResolveAt;
 	readonly report: Report;
-}
-
-/**
- * Why a body's `@apply` is cut where it stands (RI-1005): a cycle back to the
- * utility itself, or a chain past {@link MAX_CUSTOM_APPLY_DEPTH}. Null where
- * the body is expanded.
- */
-function applyCut(name: string, applying: readonly string[]): string | null {
-	if (applying.includes(name)) {
-		return `Circular @apply in @utility "${name}". Break the cycle. The inner @apply was skipped.`;
-	}
-	if (applying.length >= MAX_CUSTOM_APPLY_DEPTH) {
-		return `@apply recursion depth limit reached in @utility "${name}". Shorten the chain. The inner @apply was skipped.`;
-	}
-	return null;
 }
 
 /**
  * The custom `@utility` that answers a request, its body expanded: null when
  * the theme declares none for the class, or when the body leaves nothing to
- * emit. A body a cut in the `@apply` graph left with nothing is not that: it
- * answers {@link EMPTIED_BY_A_CUT}, with no declarations, so nothing calls it
- * unknown.
+ * emit, and {@link EMPTIED} when what left it nothing was a cut in the `@apply`
+ * graph.
  *
- * A body that applies classes resolves them through `resolve` with itself
- * added to `applying` — a new array, so the path a caller holds is never
- * changed under it. A cycle or an over-depth chain cuts the expansion — the
- * body's own declarations still resolve — and is said here, where it is cut,
- * on every surface that expands the body.
+ * A body that applies classes enters the graph from `path` ({@link enterApply})
+ * and resolves them at the path that returns. Where the graph is cut, the
+ * body's own declarations still resolve, and the cut is said here, on every
+ * surface that expands the body.
  */
 export function resolveCustomUtility(
 	request: UtilityRequest,
-	{ theme, applying, resolve, report }: CustomResolve,
-): UtilityResult | null {
+	{ theme, path, resolve, report }: CustomResolve,
+): UtilityResult | typeof EMPTIED | null {
 	const match = matchCustomUtility(request, theme);
 	if (!match) return null;
 	const { cu, substitution, modifier } = match;
 
 	const tree = parsedBody(cu);
-	const cut = tree.applies ? applyCut(cu.name, applying) : null;
-	if (cut !== null) report.report(diagnostic("RI-1005", cut));
+	const step = tree.applies ? enterApply(path, cu) : null;
+	if (step !== null && step.kind !== "entered") {
+		report.report(diagnostic("RI-1005", cutMessage(cu.name, step.kind)));
+	}
+	const inner = step?.kind === "entered" ? step.path : null;
 	// Whether a class the body applies came back emptied by a cut below it.
 	let emptied = false;
 	// The body's classes and the resolver they call back into report to `report`
 	// as they are found, so everything the body raises keeps the order it was
 	// raised in.
-	const policy = { applying: [...applying, cu.name] };
 	const expansion: ApplyExpansion | null =
-		!tree.applies || cut !== null
+		inner === null
 			? null
 			: {
 					utility: cu.name,
 					theme,
 					utilities: appliedUtilities((parsed) => {
-						const result = resolve(parsed, theme, report, policy);
-						if (result === EMPTIED_BY_A_CUT) emptied = true;
-						return result;
+						const outcome = resolve(parsed, theme, report, inner);
+						if (outcome === EMPTIED) emptied = true;
+						return settle(outcome);
 					}),
 					report,
 				};
@@ -130,7 +169,7 @@ export function resolveCustomUtility(
 
 	const { declarations, nested } = level;
 	if (declarations.length === 0 && nested.length === 0) {
-		return cut !== null || emptied ? EMPTIED_BY_A_CUT : null;
+		return (step !== null && inner === null) || emptied ? EMPTIED : null;
 	}
 	return { declarations, nested };
 }
@@ -144,19 +183,17 @@ export function resolveCustomUtility(
  * all, silently. Unlike Tailwind, which emits the custom rule *beside* the
  * built-in one.
  *
- * `builtIn` is asked only for a body with no root declarations. A custom answer
- * that keeps its declarations is returned as it is, not copied.
+ * A body a cut emptied declares nothing, and the built-in stands whole.
+ * `builtIn` is asked only for a body with no root declarations.
  */
 export function overBuiltIn(
-	custom: UtilityResult,
+	custom: UtilityResult | typeof EMPTIED,
 	builtIn: () => UtilityResult | null,
-): UtilityResult {
+): Outcome {
+	if (custom === EMPTIED) return builtIn() ?? EMPTIED;
 	if (custom.declarations.length > 0) return custom;
 	const base = builtIn();
 	if (base === null) return custom;
-	// A body a cut in its `@apply` graph emptied declares nothing, and the
-	// built-in stands whole.
-	if (custom === EMPTIED_BY_A_CUT) return base;
 	// A built-in that declares under a selector of its own (`nestedSelector`:
 	// space-x-*, placeholder-*) has no root declarations to keep, so there is
 	// nothing to stack.

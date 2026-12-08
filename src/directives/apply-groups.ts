@@ -3,16 +3,15 @@
  *
  * A group is parenthesised — `@apply hover:(px-2 py-1)` — because a brace opens
  * a block to every CSS parser and a parenthesis is an ordinary component value.
- * A class list has no groups (scanner/token-grammar.ts). The expansion is the
- * class grammar's (directives/variant-groups.ts), which this reads groups
- * through.
+ * A class list has no groups. The expansion is the class grammar's
+ * (vocabulary/groups.ts), which this reads groups through.
  */
 
 import { CC_PAREN_OPEN } from "../chars.js";
 import type { Report } from "../report.js";
 import { walkGroupText } from "../vocabulary/grammar.js";
-import type { OutputMap } from "./output-map.js";
-import { endsGroupPrefix, expandGroups, matchDelimiter } from "./variant-groups.js";
+import type { OutputMap } from "../vocabulary/output-map.js";
+import { expandGroups, groupClose, opensGroup } from "../vocabulary/groups.js";
 
 /**
  * Rewrite `variant:( … )` groups into the `variant:{ … }` the expander reads, in
@@ -38,8 +37,8 @@ function normalizeApplyParenGroups(input: string): string {
 		// A group opens at a run of segment characters, then a `:`, then the
 		// delimiter. `supports-(display:grid)` has no colon before its paren and
 		// is left alone.
-		if (code !== CC_PAREN_OPEN || !endsGroupPrefix(input, i)) return undefined;
-		const close = matchDelimiter(input, i);
+		if (code !== CC_PAREN_OPEN || !opensGroup(input, i)) return undefined;
+		const close = groupClose(input, i);
 		if (close < 0) return undefined;
 		out[i] = "{";
 		out[close] = "}";

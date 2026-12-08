@@ -2,29 +2,19 @@
  * What a migration says it came to: the lines the terminal prints before the
  * files it writes, and the Markdown report written beside the entry. Pure: it
  * reads what the migration and the class check found, and touches nothing.
+ *
+ * What the report says of the package, beside the migration, is derived rather
+ * than written: what ships without the preset is read from the theme's own
+ * defaults, and the differences every migration has are linked, not listed.
  */
 
-import { DOCS_ORIGIN } from "../diagnostics.js";
-import { printDarkVariant } from "./print.js";
+import { docsUrl } from "../diagnostics.js";
+import type { ClassCheck } from "./check.js";
 import type { TailwindDetection } from "./detect.js";
+import { SHIPPED_SCALES } from "./preset-scales.js";
+import { printDarkVariant } from "./print.js";
 import type { ManualStep } from "./steps.js";
 import type { MigrationResult } from "./tailwind.js";
-
-/** How the project's own classes fare against the migrated theme. */
-export interface ClassCheck {
-	/**
-	 * Whether `rainbowindex/tailwind.css` was read. It carries Tailwind's own
-	 * scales, and without it every `text-sm` and `shadow-md` in the project
-	 * reads as unresolved — a report that would be alarming and wrong — so the
-	 * check is made only when it was.
-	 */
-	readonly presetResolved: boolean;
-	/** The classes that do not resolve, grouped by why. */
-	readonly rejected: ReadonlyMap<string, readonly string[]>;
-	/** How many distinct classes were checked, and across how many files. */
-	readonly scanned: number;
-	readonly files: number;
-}
 
 /**
  * What a {@link ClassCheck} came to, decided once for the terminal and the
@@ -82,6 +72,21 @@ export function summary(shownEntry: string, result: MigrationResult, check: Clas
 			break;
 	}
 	return lines;
+}
+
+/**
+ * What the theme is once the preset import is dropped: the file's own
+ * directives, and what Rainbow Index ships itself, read from the theme a
+ * stylesheet with no directives resolves to ({@link SHIPPED_SCALES}).
+ */
+function withoutThePreset(): string {
+	const shipped = [...SHIPPED_SCALES].map(
+		([directive, tokens]) =>
+			`the \`@${directive}\` tokens ${tokens.map((token) => `\`${token}\``).join(", ")}`,
+	);
+	return shipped.length === 0
+		? "Drop it and the theme is exactly your own directives."
+		: `Drop it and the theme is your own directives, and what Rainbow Index ships itself: ${shipped.join("; ")}.`;
 }
 
 /** The line every report opens with, whatever the migration came to: how the command knows its own. */
@@ -178,15 +183,10 @@ export function buildReport(input: {
 	lines.push(
 		"## Differences to expect",
 		"",
-		"These are by design, not migration defects:",
+		"Some classes render differently here by design, not as a migration defect:",
+		`[migrating.md](${docsUrl("migrating", "differences-to-expect")}) lists them.`,
 		"",
-		"- **Directional utilities emit logical properties.** `pl-4` is",
-		"  `padding-inline-start`, not `padding-left`. Identical in LTR; mirrored in RTL.",
-		"- **`opacity-50` emits `50%`**, where Tailwind emits `0.5`. Same rendering.",
-		"- **Colour tokens are one `light-dark()` declaration**, not a `:root` block plus",
-		`  a \`.dark\` block. See [theming.md](${DOCS_ORIGIN}/docs/theming.md).`,
-		"- **Only what you name exists.** The preset import restores Tailwind's scales;",
-		"  drop it and the theme is exactly your own directives.",
+		`The \`rainbowindex/tailwind.css\` import restores Tailwind's scales. ${withoutThePreset()}`,
 		"",
 	);
 

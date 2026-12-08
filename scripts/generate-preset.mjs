@@ -11,9 +11,20 @@
  * Upstream is the `theme.css` of the `tailwindcss` this workspace installs,
  * read offline, and the release named in both headers is that package's
  * version. The bench depends on Tailwind, so that is where it is resolved
- * from: moving the bench to another release fails `__tests__/generated.test.ts`
+ * from: moving the bench to another release fails `__tests__/core/generated.test.ts`
  * until this is re-run and the diff read, rather than leaving the preset on a
  * release nothing checks it against.
+ *
+ * The translation is the Tailwind migrator's: upstream is read as it reads a
+ * project's `@theme` (`readTailwindTheme`), each key goes where it puts the
+ * same key (`target`), a modifier lands on its entry as it lands one
+ * (`applyModifiers`), a shadow size becomes the `@utility` it writes, and every
+ * block is printed as it prints one. So the preset and a migrated project say
+ * the same thing for the same declaration. What is the preset's own is its
+ * policy over that: which directives it writes and in what order, one `@color`
+ * block per family, numeric stops only, the bare `DEFAULT` first, and the two
+ * entries Tailwind implements as utilities rather than theme tokens,
+ * `leading-none` and `container`, each commented where it is emitted.
  *
  * Review the diff before committing. A Tailwind release that adds a color
  * family shows up here as new @color blocks. A release that renames or removes
@@ -21,41 +32,405 @@
  * script reads is asserted, because the alternative is a preset that silently
  * lost a whole scale and a script that still exits 0.
  *
- * Two entries are added by hand rather than read from upstream, because
- * Tailwind implements them as utilities and not as theme tokens:
- * `leading-none` and `container`. Both are commented where they are emitted.
- *
  * The same run writes `src/migrate/preset-scales.generated.ts`: the token
  * names of every block and the animations, because the Tailwind migrator turns
  * a cleared namespace into one removal per token and cannot read a file to learn
  * them, and each breakpoint's length, which it compares a `@custom-variant`
- * against. The families written as `@utility` it has from `SHADOW_FAMILIES`
- * (src/migrate/shadows.ts).
+ * against.
  */
 
-// The migrator's shadow translation (src/migrate/shadows.ts): the preset writes
-// Tailwind's sizes as a project's are written.
+import { printDeclaration } from "../src/css/print.js";
+import { SCALES } from "../src/directives/scales.js";
+import { NO_COMMENTS, SHADOW_FAMILIES } from "../src/migrate/model.js";
+import { applyModifiers } from "../src/migrate/modifiers.js";
+import {
+	printBucket,
+	printKeyframes,
+	printShadowUtility,
+	printSourceBlock,
+} from "../src/migrate/print.js";
 import { shadowDeclarations } from "../src/migrate/shadows.js";
-import { SHADOW_FAMILIES } from "../src/migrate/model.js";
-// How a scale key is written so every formatter parses and keeps it
-// (src/theme/scales.ts): the bare key as `--DEFAULT`, `2xl` as `\32 xl`.
-import { printBlock, printDeclaration, SOURCE_INDENT } from "../src/css/print.js";
-import { BARE_SCALE_KEY, writtenScaleKey } from "../src/theme/scales.js";
+import { readTailwindTheme, target } from "../src/migrate/theme.js";
+import { defaultTheme } from "../src/theme/defaults.js";
+import { BARE_SCALE_KEY, FLAT_SCALES } from "../src/theme/scales.js";
 import { command, moduleDoc } from "./lib/generated.mjs";
-import { packNames } from "./lib/layout.mjs";
+import { packNames, wrapDocComment } from "./lib/layout.mjs";
 import { installedTailwindTheme } from "./lib/tailwind-install.mjs";
-import { readPresetTheme } from "./lib/tailwind-theme.mjs";
+import { DIFFERENCES } from "./preset/differences.mjs";
 
-/** @typedef {import("./lib/tailwind-theme.mjs").TailwindTheme} Upstream */
+/** @typedef {import("../src/migrate/model.js").Bucket} Bucket */
+/** @typedef {import("../src/migrate/model.js").ThemeDeclaration} Declaration */
+/** @typedef {import("../src/migrate/model.js").DefinedEntry} DefinedEntry */
+/** @typedef {import("../src/migrate/model.js").Entry} Entry */
+/** @typedef {import("../src/migrate/model.js").Modifier} Modifier */
+/** @typedef {import("../src/migrate/model.js").ShadowUtility} ShadowUtility */
+/** @typedef {import("../src/migrate/model.js").Theme} Theme */
+
+// ---------------------------------------------------------------------------
+// Upstream
+// ---------------------------------------------------------------------------
 
 /**
- * A token block, `@<directive> { key: value; … }`, under an optional comment.
- *
- * @typedef {object} Block
- * @property {string} directive
- * @property {readonly (readonly [string, string])[]} entries
- * @property {string} [comment]
+ * The preludes of upstream's two `@theme` rules. The live tokens are in the
+ * first; the second is `reference`, so Tailwind emits none of it — its
+ * deprecated aliases.
  */
+const LIVE_THEME = "default";
+const DEPRECATED_THEME = "default inline reference";
+
+/**
+ * What upstream keeps in its deprecated block that the preset carries: the bare
+ * forms `rounded`, `shadow`, `blur` and `drop-shadow` read, and `shadow-inner`,
+ * still a Tailwind v4 class. A release that moves one out of the block is read
+ * wherever it lands; one that drops it fails here rather than in a build that
+ * loses the class.
+ */
+const DEPRECATED_KEYS = ["--radius", "--shadow", "--shadow-inner", "--blur", "--drop-shadow"];
+
+/**
+ * One upstream `@theme` rule, held to what the preset reads: `--name: value`
+ * tokens and the `@keyframes` nested among them. Anything else throws, because
+ * a statement the preset does not read is one it would silently drop.
+ *
+ * @param {string} prelude
+ * @param {import("../src/migrate/theme.js").TailwindThemeRule | undefined} rule
+ */
+function tokensOf(prelude, rule) {
+	if (rule === undefined) throw new Error(`upstream theme.css has no \`@theme ${prelude}\``);
+	const [carried] = rule.carried;
+	if (carried !== undefined) {
+		throw new Error(
+			`upstream theme.css has \`${carried}\` inside \`@theme ${prelude}\`, which this script does not read. ` +
+				"Read the upstream file and teach the reader.",
+		);
+	}
+	for (const name of rule.declarations.keys()) {
+		if (!name.startsWith("--")) {
+			throw new Error(
+				`upstream theme.css has a \`@theme\` declaration that is not a token: ${name}`,
+			);
+		}
+	}
+	return rule;
+}
+
+/**
+ * Upstream's theme.css, read as the migrator reads a project's: its
+ * declarations, the live tokens then the deprecated aliases, and its keyframes.
+ *
+ * @param {string} source
+ */
+function readUpstream(source) {
+	const themes = readTailwindTheme(source);
+	if (themes.size !== 2 || !themes.has(LIVE_THEME) || !themes.has(DEPRECATED_THEME)) {
+		// The structure this script was written against. A third rule, or the
+		// aliases folded into the live one, is a rework to read before the preset
+		// follows it, not one to translate quietly.
+		throw new Error(
+			`upstream theme.css has @theme rules [${[...themes.keys()].join("; ")}], not ` +
+				`\`@theme ${LIVE_THEME}\` and \`@theme ${DEPRECATED_THEME}\` — the split this ` +
+				"script relies on is gone. Read the upstream file and update the reader.",
+		);
+	}
+	const live = tokensOf(LIVE_THEME, themes.get(LIVE_THEME));
+	const deprecated = tokensOf(DEPRECATED_THEME, themes.get(DEPRECATED_THEME));
+	for (const key of DEPRECATED_KEYS) {
+		if (!deprecated.declarations.has(key) && !live.declarations.has(key)) {
+			throw new Error(
+				`upstream theme.css no longer defines \`${key}\`. The preset carries it; find its new home.`,
+			);
+		}
+	}
+	return {
+		declarations: [...live.declarations, ...deprecated.declarations],
+		keyframes: live.keyframes,
+	};
+}
+
+// ---------------------------------------------------------------------------
+// The translation, which is the migrator's
+// ---------------------------------------------------------------------------
+
+/**
+ * An upstream declaration as the migrator reads one: no comments, since the
+ * preset writes its own.
+ *
+ * @param {string} key
+ * @param {string} value
+ * @returns {Declaration}
+ */
+const declarationOf = (key, value) => ({ property: key, value, comments: NO_COMMENTS });
+
+/**
+ * A declaration's value as the entry it becomes.
+ *
+ * @param {Declaration} declaration
+ * @returns {DefinedEntry}
+ */
+const entryOf = ({ property, value }) => ({
+	kind: "defined",
+	value,
+	nested: null,
+	found: `${property}: ${value}`,
+	comments: NO_COMMENTS,
+	block: 0,
+});
+
+/**
+ * Upstream's declarations, each where the migrator puts the same key: a
+ * directive's entries by directive, each modifier landed on the entry it
+ * modifies, and each shadow size as its utility. A key with nowhere to go here —
+ * a namespace with no counterpart — is left out, as is a value the migrator
+ * would report: a shadow the engine emits nothing for, or a modifier with no
+ * place, throws.
+ *
+ * @param {readonly (readonly [string, string])[]} declarations
+ * @returns {Theme}
+ */
+function translate(declarations) {
+	/** @type {Map<string, Map<string, Entry>>} */
+	const directives = new Map();
+	/** @type {Map<string, ShadowUtility>} */
+	const utilities = new Map();
+	/** @type {Modifier[]} */
+	const modifiers = [];
+	for (const [key, value] of declarations) {
+		const declaration = declarationOf(key, value);
+		const where = target(key);
+		if (where.kind === "entry") {
+			const bucket = directives.get(where.directive) ?? new Map();
+			directives.set(where.directive, bucket);
+			bucket.set(where.token, entryOf(declaration));
+		} else if (where.kind === "modifier") {
+			const { directive, token, modifier, modifies } = where;
+			modifiers.push({ directive, token, modifier, modifies, declaration, block: 0 });
+		} else if (where.kind === "utility") {
+			const body = shadowDeclarations(where.family, value);
+			if (body === null) throw new Error(`the engine emits nothing for ${where.family}: ${value}`);
+			const shadow = { family: where.family, declarations: body, entry: entryOf(declaration) };
+			utilities.set(where.utility, shadow);
+		}
+	}
+	const { theme, steps = [] } = applyModifiers({
+		directives,
+		utilities,
+		root: new Map(),
+		modifiers,
+	});
+	if (steps.length > 0) {
+		throw new Error(
+			`upstream theme.css has what the migrator cannot place:\n${steps
+				.map(({ found, reason }) => `  ${found}: ${reason}`)
+				.join("\n")}`,
+		);
+	}
+	return theme;
+}
+
+// ---------------------------------------------------------------------------
+// The preset's policy
+// ---------------------------------------------------------------------------
+
+/**
+ * The token blocks the preset writes, in its order, each under its comment.
+ * A key that lands in any other directive — `@font`, `@spacing` — is left out.
+ */
+const BLOCKS = [
+	["color", "Colors — one block per family, so a diff names the family that changed."],
+	["breakpoint", "Breakpoints"],
+	["text", "Text sizes — `name: <font-size>, <line-height>`"],
+	["weight", "Font weights"],
+	["leading", "Line heights"],
+	["tracking", "Letter spacing"],
+	["rounded", "Corner radii — --DEFAULT is what bare `rounded` reads"],
+	["shadow", "Box shadows — --DEFAULT is what bare `shadow` reads"],
+	["blur", "Blur — --DEFAULT is what bare `blur` reads"],
+	["ease", "Easing"],
+];
+
+/**
+ * `leading-none` is a static utility upstream, not a `--leading-*` token, so
+ * the namespace never holds it. Rainbow Index has no static form either: every
+ * `leading-<name>` reads the theme. Name it explicitly or the single most-used
+ * line height in Tailwind's vocabulary resolves to nothing.
+ */
+const LEADING_NONE = entryOf(declarationOf("--leading-none", "1"));
+
+/**
+ * `entries` with the bare form first: upstream keeps the bare forms apart, in
+ * its deprecated block, and the preset leads each scale with the one the bare
+ * class reads.
+ *
+ * @template T
+ * @param {Iterable<[string, T]>} entries
+ * @param {string} bare The key of the bare form.
+ * @returns {[string, T][]}
+ */
+const bareFirst = (entries, bare) =>
+	[...entries].sort(([a], [b]) => Number(b === bare) - Number(a === bare));
+
+/**
+ * `@color`'s entries as one block per family, numeric stops only: `black` and
+ * `white` are keywords the engine always knows.
+ *
+ * @param {Bucket} bucket
+ * @returns {Map<string, Map<string, Entry>>}
+ */
+function colorFamilies(bucket) {
+	/** @type {Map<string, Map<string, Entry>>} */
+	const families = new Map();
+	for (const [token, entry] of bucket) {
+		const split = token.lastIndexOf("-");
+		if (split === -1 || !/^\d+$/.test(token.slice(split + 1))) continue;
+		const family = token.slice(0, split);
+		const stops = families.get(family) ?? new Map();
+		families.set(family, stops);
+		stops.set(token, entry);
+	}
+	return families;
+}
+
+/**
+ * The preset's token blocks, in its order: each directive's entries, with the
+ * entries the preset adds and the bare `DEFAULT` first. Throws on a directive
+ * upstream fills nothing in — a renamed namespace would otherwise delete a
+ * whole scale and still exit 0.
+ *
+ * @param {Theme} theme
+ * @returns {{ directive: string; comment: string; buckets: Bucket[] }[]}
+ */
+function tokenBlocks({ directives }) {
+	return BLOCKS.map(([directive, comment]) => {
+		const bucket = directives.get(directive);
+		if (bucket === undefined || bucket.size === 0) throw missingScale(directive);
+		if (directive === "color")
+			return { directive, comment, buckets: [...colorFamilies(bucket).values()] };
+		const entries = bareFirst(bucket, BARE_SCALE_KEY);
+		const own = directive === "leading" ? [["none", LEADING_NONE], ...entries] : entries;
+		return { directive, comment, buckets: [new Map(/** @type {[string, Entry][]} */ (own))] };
+	});
+}
+
+/**
+ * @param {string} scale
+ * @returns {Error}
+ */
+const missingScale = (scale) =>
+	new Error(
+		`upstream theme.css has no \`${scale}\` tokens. Tailwind renamed or removed the namespace; ` +
+			"update this script rather than shipping a preset that is missing the scale.",
+	);
+
+/**
+ * The animations, each joined to the keyframes named after it: the canonical
+ * form nests the `@keyframes` inside the entry, and repeats the entry's name
+ * because the emitted `@keyframes` is named after the entry.
+ *
+ * @param {Theme} theme
+ * @param {ReadonlyMap<string, string>} keyframes
+ * @returns {Map<string, Entry>}
+ */
+function animations({ directives }, keyframes) {
+	const bucket = directives.get("animate");
+	if (bucket === undefined || bucket.size === 0) throw missingScale("animate");
+	return new Map(
+		[...bucket].map(([name, entry]) => {
+			if (entry.kind !== "defined") throw new Error(`@animate ${name}: upstream removes it`);
+			const body = keyframes.get(name);
+			if (body === undefined) throw new Error(`@animate ${name}: no @keyframes found upstream`);
+			const frames = printKeyframes({ name, body });
+			return [name, { ...entry, nested: { key: "animation", lines: [frames] } }];
+		}),
+	);
+}
+
+/**
+ * Each shadow family's sizes, in upstream order, the bare form first. Throws on
+ * a family upstream sizes nothing in.
+ *
+ * @param {Theme} theme
+ * @returns {[string, ShadowUtility][][]}
+ */
+function shadowFamilies({ utilities }) {
+	return SHADOW_FAMILIES.map((family) => {
+		const sizes = [...utilities].filter(([, shadow]) => shadow.family === family);
+		if (sizes.length === 0) throw missingScale(family);
+		return bareFirst(sizes, family);
+	});
+}
+
+// ---------------------------------------------------------------------------
+// The header
+// ---------------------------------------------------------------------------
+
+/**
+ * Each theme record a scale directive fills, by the directive: the scales of
+ * their own, the flat ones, and those of `@rounded`, `@weight` and `@text`.
+ */
+const SCALE_RECORDS = new Map(
+	/** @type {[string, string][]} */ ([
+		["color", "colors"],
+		["spacing", "spacing"],
+		...Object.entries(FLAT_SCALES).map(([directive, { field }]) => [directive, field]),
+		...Object.entries(SCALES).map(([directive, { field }]) => [directive, field]),
+		["animate", "animations"],
+	]),
+);
+
+/**
+ * The scales Rainbow Index ships a token in before any directive runs, each
+ * with the names it ships: what the default theme holds.
+ *
+ * @returns {[string, string[]][]}
+ */
+function shippedScales() {
+	const theme = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (defaultTheme()));
+	return [...SCALE_RECORDS].flatMap(([directive, field]) => {
+		const record = theme[field];
+		const names = record !== null && typeof record === "object" ? Object.keys(record) : [];
+		return names.length === 0 ? [] : [/** @type {[string, string[]]} */ ([directive, names])];
+	});
+}
+
+/**
+ * `items` as prose: `a`, `a and b`, `a, b and c`.
+ *
+ * @param {readonly string[]} items
+ */
+const inProse = (items) =>
+	items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+
+/**
+ * The sentence that says what ships without the preset, from the default theme.
+ *
+ * @returns {string}
+ */
+function shippedSentence() {
+	const scales = shippedScales();
+	const listed = inProse(
+		scales.map(([directive, names]) => `\`@${directive}\` (${names.join(", ")})`),
+	);
+	const count = `${scales.length} scale${scales.length === 1 ? "" : "s"}`;
+	return (
+		`Without this file, Rainbow Index ships tokens in ${count} only: ${listed}. Every other scale starts ` +
+		"empty, on purpose: a token you did not define is a token nobody has to reason about. This " +
+		"file is the opt-in opposite, for a project migrating from Tailwind or one that just wants a " +
+		"familiar starting scale:"
+	);
+}
+
+/**
+ * One difference as a bullet of the header's list.
+ *
+ * @param {import("./preset/differences.mjs").Difference} difference
+ * @returns {string[]}
+ */
+function differenceLines({ says }) {
+	const lines = says.flatMap((said) =>
+		typeof said === "string" ? wrapDocComment(said, "    ") : [` *       ${said.code}`],
+	);
+	return [lines[0].replace(/^ \* {5}/, " *   - "), ...lines.slice(1)];
+}
 
 /**
  * @param {string} provenance
@@ -73,10 +448,7 @@ function renderHeader(provenance) {
 		" * out of Tailwind's own theme.css. Do not edit by hand; re-run the script",
 		" * instead. Tailwind CSS is MIT-licensed — see NOTICE.md.",
 		" *",
-		" * Rainbow Index ships no scales of its own, on purpose: a token you did not",
-		" * define is a token nobody has to reason about. This file is the opt-in",
-		" * opposite, for a project migrating from Tailwind or one that just wants a",
-		" * familiar starting scale:",
+		...wrapDocComment(shippedSentence()),
 		" *",
 		' *   @import "rainbowindex";',
 		' *   @import "rainbowindex/tailwind.css";',
@@ -86,146 +458,15 @@ function renderHeader(provenance) {
 		" *",
 		" * KNOWN DIFFERENCES from Tailwind, which no theme file can paper over:",
 		" *",
-		" *   - Directional utilities emit logical properties. `pl-4` is",
-		" *     `padding-inline-start`, not `padding-left`; `rounded-t` is",
-		" *     `border-start-*-radius`. Identical in LTR, correct in RTL.",
-		" *   - Dark mode is a choice, not a default. Tailwind toggles a `.dark`",
-		" *     class; here `dark:` follows `prefers-color-scheme` until you say",
-		" *     otherwise. For Tailwind's behaviour add, next to this import:",
-		' *       @color dark { variant: selector(".dark"); }',
-		" *     `variant: appearance` instead ties `dark:` to the `data-appearance`",
-		" *     attribute the color tokens already follow. See docs/theming.md.",
-		" *   - `opacity-50` emits `50%` rather than `0.5`. Same computed value.",
-		" *   - The `inset-shadow-*`, `text-shadow-*`, and `drop-shadow-*` scales are",
-		" *     supplied below as `@utility` definitions: those families read no theme",
-		" *     namespace, so a token block cannot reach them.",
-		" *   - `container` and `leading-none` are utilities upstream, not tokens, so",
-		" *     they are written into this file by hand rather than read from",
-		" *     theme.css. `container` nests its breakpoint caps inside the class",
-		" *     instead of emitting one flat rule per breakpoint; same computed",
-		" *     result.",
-		" *   - `ring-inset` and `ring-offset-*` are engine utilities here, not theme",
-		" *     tokens: the offset width is a length and the flag is a keyword, so",
-		" *     neither reads a namespace this file could supply. They need no entry",
-		" *     below and work with or without this preset.",
-		" *   - `bg-gradient-to-*` is spelled `bg-linear-to-*`, which is Tailwind v4's",
-		" *     own current name for it.",
+		...DIFFERENCES.flatMap(differenceLines),
 		" */",
 		"",
 	];
 }
 
-/**
- * The token blocks, in the preset's order.
- *
- * @param {Upstream} upstream
- * @param {readonly (readonly [string, string])[]} breakpoints upstream's, read once
- * @returns {Block[]}
- */
-function tokenBlocks({ live, namespace, deprecatedValue }, breakpoints) {
-	/**
-	 * family → [[stop, value], …], in upstream order.
-	 *
-	 * @type {Map<string, [string, string][]>}
-	 */
-	const colorFamilies = new Map();
-	for (const [suffix, value] of namespace("color")) {
-		const split = suffix.lastIndexOf("-");
-		if (split === -1) continue; // --color-black / --color-white, handled by the engine
-		const family = suffix.slice(0, split);
-		const stop = suffix.slice(split + 1);
-		if (!/^\d+$/.test(stop)) continue;
-		const stops = colorFamilies.get(family) ?? [];
-		colorFamilies.set(family, stops);
-		stops.push([stop, value]);
-	}
-
-	// Text sizes — Tailwind splits size and line height across two declarations.
-	/** @type {[string, string][]} */
-	const textSizes = [];
-	for (const [suffix, value] of namespace("text")) {
-		if (suffix.endsWith("--line-height") || suffix.startsWith("shadow-")) continue;
-		const leading = live.get(`--text-${suffix}--line-height`);
-		textSizes.push([suffix, leading ? `${value}, ${leading}` : value]);
-	}
-
-	return [
-		...[...colorFamilies].map(([family, stops], index) => ({
-			directive: "color",
-			entries: stops.map(([stop, value]) => /** @type {const} */ ([`${family}-${stop}`, value])),
-			comment:
-				index === 0
-					? "Colors — one block per family, so a diff names the family that changed."
-					: undefined,
-		})),
-		{ directive: "breakpoint", entries: breakpoints, comment: "Breakpoints" },
-		{
-			directive: "text",
-			entries: textSizes,
-			comment: "Text sizes — `name: <font-size>, <line-height>`",
-		},
-		{ directive: "weight", entries: namespace("font-weight"), comment: "Font weights" },
-		// `leading-none` is a static utility upstream, not a `--leading-*` token, so
-		// the namespace walk never sees it. Rainbow Index has no static form either:
-		// every `leading-<name>` reads the theme. Name it explicitly or the single
-		// most-used line height in Tailwind's vocabulary resolves to nothing.
-		{
-			directive: "leading",
-			entries: [["none", "1"], ...namespace("leading")],
-			comment: "Line heights",
-		},
-		{ directive: "tracking", entries: namespace("tracking"), comment: "Letter spacing" },
-		// Radii, with the deprecated bare `--radius` as the bare key so `rounded` works.
-		{
-			directive: "rounded",
-			entries: [[BARE_SCALE_KEY, deprecatedValue("--radius")], ...namespace("radius")],
-			comment: "Corner radii — --DEFAULT is what bare `rounded` reads",
-		},
-		// `shadow-inner` is still a Tailwind v4 class — it lives in upstream's
-		// deprecated block rather than the `--shadow-*` namespace, which is why a
-		// namespace() sweep misses it. Read through deprecatedValue() so a move
-		// upstream is a loud failure rather than a silently dropped class.
-		{
-			directive: "shadow",
-			entries: [
-				[BARE_SCALE_KEY, deprecatedValue("--shadow")],
-				...namespace("shadow"),
-				["inner", deprecatedValue("--shadow-inner")],
-			],
-			comment: "Box shadows — --DEFAULT is what bare `shadow` reads",
-		},
-		{
-			directive: "blur",
-			entries: [[BARE_SCALE_KEY, deprecatedValue("--blur")], ...namespace("blur")],
-			comment: "Blur — --DEFAULT is what bare `blur` reads",
-		},
-		{ directive: "ease", entries: namespace("ease"), comment: "Easing" },
-	];
-}
-
-/**
- * A block of the preset, as a stylesheet its reader keeps is written
- * (css/print.ts).
- *
- * @param {string} prelude
- * @param {string | readonly string[]} body
- */
-const block = (prelude, body) => printBlock(prelude, body, { indent: SOURCE_INDENT });
-
-/**
- * @param {Block} tokens
- * @returns {string[]}
- */
-function renderBlock({ directive, entries, comment }) {
-	return [
-		...(comment ? [`/* ${comment} */`] : []),
-		block(
-			`@${directive}`,
-			entries.map(([key, value]) => printDeclaration(writtenScaleKey(key), value)),
-		),
-		"",
-	];
-}
+// ---------------------------------------------------------------------------
+// The files
+// ---------------------------------------------------------------------------
 
 /**
  * `container`.
@@ -238,16 +479,16 @@ function renderBlock({ directive, entries, comment }) {
  * media queries inside the class — and the computed result is the same in
  * every browser that supports `oklch()`.
  *
- * @param {readonly (readonly [string, string])[]} breakpoints
+ * @param {readonly string[]} lengths
  * @returns {string[]}
  */
-function renderContainer(breakpoints) {
+function renderContainer(lengths) {
 	return [
 		"/* Container — width: 100% capped at each breakpoint, as upstream */",
-		block("@utility container", [
+		printSourceBlock("@utility container", [
 			printDeclaration("width", "100%"),
-			...breakpoints.map(([, value]) =>
-				block(`@media (min-width: ${value})`, [printDeclaration("max-width", value)]),
+			...lengths.map((length) =>
+				printSourceBlock(`@media (min-width: ${length})`, [printDeclaration("max-width", length)]),
 			),
 		]),
 		"",
@@ -255,89 +496,32 @@ function renderContainer(breakpoints) {
 }
 
 /**
- * An upstream keyframes body as the statements it holds, one a line, each
- * nested one tab deeper than the one it is in: its own indentation dropped,
- * and the depth read off the braces, so the printer indents it wherever it
- * lands.
+ * The preset, from upstream's theme.css, and what the migrator needs to know
+ * of it: the token names of each directive block and the animations, in the
+ * preset's order, and the breakpoints.
  *
- * @param {string} body
- * @returns {string[]}
+ * @param {string} source Upstream's theme.css.
+ * @param {string} provenance Where it came from, for the generated header.
+ * @returns {{ css: string; scales: Map<string, string[]>; breakpoints: [string, string][] }}
  */
-function keyframeLines(body) {
-	let depth = 0;
-	const lines = [];
-	for (const line of body.split("\n").map((l) => l.trim())) {
-		if (line === "") continue;
-		if (line.startsWith("}")) depth--;
-		lines.push("\t".repeat(depth) + line);
-		if (line.endsWith("{")) depth++;
-	}
-	return lines;
-}
-
-/**
- * The animations: the shorthand lives in a declaration, the keyframes in a
- * rule, and the canonical form nests the second inside the first. The
- * keyframes at-rule repeats the entry name because the emitted `@keyframes` is
- * named after the entry.
- *
- * @param {readonly (readonly [string, string])[]} animations name → shorthand
- * @param {Upstream} upstream
- * @returns {string[]}
- */
-function renderAnimations(animations, { keyframes }) {
-	return [
+function renderPreset(source, provenance) {
+	const upstream = readUpstream(source);
+	const theme = translate(upstream.declarations);
+	const blocks = tokenBlocks(theme);
+	const animate = animations(theme, upstream.keyframes);
+	const breakpoints = [...(theme.directives.get("breakpoint") ?? [])].map(
+		([name, { value }]) => /** @type {[string, string]} */ ([name, value]),
+	);
+	const lines = [
+		...renderHeader(provenance),
+		...blocks.flatMap(({ directive, comment, buckets }) => [
+			`/* ${comment} */`,
+			...buckets.flatMap((bucket) => [printBucket(`@${directive}`, bucket), ""]),
+		]),
+		...renderContainer(breakpoints.map(([, length]) => length)),
 		"/* Animations — the keyframes are emitted only when the class is used. */",
-		block(
-			"@animate",
-			animations.map(([name, shorthand]) =>
-				block(name, [
-					printDeclaration("animation", shorthand),
-					block(`@keyframes ${name}`, keyframeLines(keyframes(name))),
-				]),
-			),
-		),
+		printBucket("@animate", animate),
 		"",
-	];
-}
-
-/**
- * A shadow family's sizes, in upstream order. `drop-shadow`'s bare form comes
- * from the deprecated block, the same place the bare `shadow`, `blur`, and
- * `rounded` values do; a `DEFAULT` token cannot carry it — the family reads no
- * theme namespace — so it is the size with an empty suffix, emitted as
- * `@utility drop-shadow`.
- *
- * @param {import("../src/migrate/model.js").ShadowFamily} family
- * @param {Upstream} upstream
- * @returns {[string, string][]}
- */
-function shadowSizes(family, { namespace, deprecatedValue }) {
-	const sizes = namespace(family);
-	return family === "drop-shadow" ? [["", deprecatedValue("--drop-shadow")], ...sizes] : sizes;
-}
-
-/**
- * A shadow size's `@utility` body: what the engine emits for the same value
- * written as an arbitrary utility (src/migrate/shadows.ts), so the colour slot
- * and the composed chain are the engine's own and cannot drift from it.
- *
- * @param {import("../src/migrate/model.js").ShadowFamily} family
- * @param {string} value
- * @returns {string[]}
- */
-function shadowUtilityBody(family, value) {
-	const declarations = shadowDeclarations(family, value);
-	if (declarations === null) throw new Error(`the engine emits nothing for ${family}: ${value}`);
-	return declarations.map(({ property, value }) => printDeclaration(property, value));
-}
-
-/**
- * @param {Upstream} upstream
- * @returns {string[]}
- */
-function renderShadowUtilities(upstream) {
-	return [
 		"/*",
 		" * inset-shadow / text-shadow / drop-shadow.",
 		" *",
@@ -346,48 +530,19 @@ function renderShadowUtilities(upstream) {
 		" * Defining them as utilities is the whole of the workaround, and it costs",
 		" * nothing: an unused @utility emits no CSS.",
 		" */",
-		...SHADOW_FAMILIES.flatMap((family) => [
-			...shadowSizes(family, upstream).map(([size, value]) =>
-				block(
-					`@utility ${size === "" ? family : `${family}-${size}`}`,
-					shadowUtilityBody(family, value),
-				),
-			),
+		...shadowFamilies(theme).flatMap((sizes) => [
+			...sizes.map(([name, shadow]) => printShadowUtility(name, shadow)),
 			"",
 		]),
 	];
-}
-
-/**
- * The preset, from upstream's theme.css, and what the migrator needs to know
- * of it: the token names of each directive block and the animations, in the
- * preset's order.
- *
- * @param {string} source Upstream's theme.css.
- * @param {string} provenance Where it came from, for the generated header.
- * @returns {{ css: string; scales: Map<string, string[]>; breakpoints: readonly (readonly [string, string])[] }}
- */
-function renderPreset(source, provenance) {
-	const upstream = readPresetTheme(source);
-	const breakpoints = upstream.namespace("breakpoint");
-	const blocks = tokenBlocks(upstream, breakpoints);
-	const animations = upstream.namespace("animate");
-	const lines = [
-		...renderHeader(provenance),
-		...blocks.flatMap(renderBlock),
-		...renderContainer(breakpoints),
-		...renderAnimations(animations, upstream),
-		...renderShadowUtilities(upstream),
-	];
 	/** @type {Map<string, string[]>} */
-	const scales = new Map();
-	for (const { directive, entries } of blocks) {
-		scales.set(directive, [...(scales.get(directive) ?? []), ...entries.map(([key]) => key)]);
-	}
-	scales.set(
-		"animate",
-		animations.map(([name]) => name),
+	const scales = new Map(
+		blocks.map(({ directive, buckets }) => [
+			directive,
+			buckets.flatMap((bucket) => [...bucket.keys()]),
+		]),
 	);
+	scales.set("animate", [...animate.keys()]);
 	return {
 		css: `${lines.join("\n").replace(/\n+$/, "")}\n`,
 		scales,

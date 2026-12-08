@@ -1,11 +1,11 @@
 /**
  * What a font slot loads, as data: each `@font-face` it writes as the list of
- * its descriptors, and each stylesheet it imports as its URL. fonts/emit.ts
- * prints both into the stylesheet, beside the `--font-<slot>` stack that names
- * the families these load.
+ * its descriptors, and each stylesheet it imports as its URL, for the
+ * stylesheet to print beside the `--font-<slot>` stack that names the families
+ * these load.
  *
- * Bundled with fonts/emit.ts into `rainbowindex/editor`, so nothing here may
- * import `node:`, directly or through the Google client (fonts/google/).
+ * Browser-safe, as fonts/emit.ts is: nothing here may import `node:`, directly
+ * or through the Google client (fonts/google/).
  */
 
 import { escapeCSSString } from "../css/escape.js";
@@ -21,6 +21,7 @@ import {
 	faceStyleText,
 	faceWeight,
 	type GoogleFace,
+	loadsFont,
 } from "./model.js";
 
 /**
@@ -120,7 +121,7 @@ function fileFace(family: string, face: FileFace): FontFaceDescriptors {
  * loads nothing.
  */
 export function slotFaces(slot: FontSlot): SlotFaces {
-	if (slot.kind !== "google" && slot.kind !== "local") return LOADS_NOTHING;
+	if (!loadsFont(slot)) return LOADS_NOTHING;
 	const metrics = slotMetrics(slot);
 	const fontFaces: FontFaceDescriptors[] = [];
 	let fallbackFamily: string | null = null;

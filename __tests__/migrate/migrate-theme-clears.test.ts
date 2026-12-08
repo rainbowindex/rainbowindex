@@ -10,7 +10,10 @@
  */
 
 import { describe, expect, test } from "vitest";
-import { compiled, expectMigrated, migrate, expectStep } from "./helpers.js";
+import { BUILT_IN_CLEARS, SHIPPED_SCALES } from "../../src/migrate/preset-scales.js";
+import { target } from "../../src/migrate/theme.js";
+import { DEFAULT_SHADOWS } from "../../src/theme/elevation.js";
+import { compiled, expectMigrated, expectSteps, migrate } from "./helpers.js";
 
 describe("a cleared namespace", () => {
 	test("`--namespace-*: initial` clears the scale the migrated file imports", () => {
@@ -52,20 +55,57 @@ describe("a cleared namespace", () => {
 		});
 	});
 
+	test("`--shadow-*: initial` removes the elevation shadows Rainbow Index ships, with the preset's", () => {
+		// `shadow-px` and `shadow-1` to `shadow-7` ship without the preset, and no
+		// Tailwind class names them, but the clear asked for a scale that holds only
+		// what the file declares. Left standing, they would be the one exception.
+		const result = migrate("@theme { --shadow-*: initial; --shadow-card: 0 1px 2px black; }");
+		expect(result.css).toContain("card: 0 1px 2px black;");
+		expect(result.css).toContain("md: initial;");
+		expect(result.css).toContain("px: initial;");
+		// A step's name begins with a digit, so it is written the way a formatter reads it.
+		expect(result.css).toContain("\\31 : initial;");
+		expect(result.css).toContain("\\32 -inset: initial;");
+		expect(result.css).toContain("The preset above ships it, and so does Rainbow Index");
+		expectSteps(result, []);
+		expectMigrated(result.css, {
+			preset: true,
+			resolves: ["shadow-card"],
+			// The preset's DEFAULT and `md`, and every elevation step.
+			rejects: [
+				"shadow",
+				"shadow-md",
+				...Object.keys(DEFAULT_SHADOWS).map((step) => `shadow-${step}`),
+			],
+		});
+	});
+
+	test("a step the file redeclares wins over the shadow clear's removal", () => {
+		const result = migrate("@theme { --shadow-*: initial; --shadow-1: 0 1px 2px black; }");
+		expect(result.css).toContain("\\31 : 0 1px 2px black;");
+		expect(result.css).not.toContain("\\31 : initial;");
+		expectMigrated(result.css, { preset: true, resolves: ["shadow-1"], rejects: ["shadow-2"] });
+	});
+
 	test("a cleared namespace nothing ships stays a no-op", () => {
 		// `@z` has no preset tokens and none of its own, so there is nothing for the
 		// clear to fight and nothing to write.
 		const result = migrate("@theme { --z-*: initial; --color-brand: red; }");
 		expect(result.css).not.toContain("@z");
-		expect(result.manual).toEqual([]);
+		expectSteps(result, []);
 	});
 
 	test("a cleared namespace with no removal is reported, naming the preset", () => {
 		// The three shadow families are `@utility` blocks in the preset, and an
 		// `@utility` is deleted rather than removed.
 		const result = migrate("@theme { --drop-shadow-*: initial; }");
-		expectStep(result, "--drop-shadow-*: initial", { kind: "clear/shadow-family" });
-		expect(result.manual[0].reason).toContain("rainbowindex/tailwind.css");
+		expectSteps(result, [
+			{
+				found: "--drop-shadow-*: initial",
+				kind: "clear/shadow-family",
+				reason: "rainbowindex/tailwind.css",
+			},
+		]);
 	});
 
 	test("`--*: initial` reports the preset import, which is what it cleared", () => {
@@ -73,9 +113,26 @@ describe("a cleared namespace", () => {
 		// importing the preset, and taking the import out would make a second run of
 		// the translation put it back.
 		const result = migrate("@theme { --*: initial; --color-brand: red; }");
-		expectStep(result, "--*: initial", { kind: "clear/all" });
-		expect(result.manual[0].action).toContain("Delete that `@import`");
+		expectSteps(result, [
+			{ found: "--*: initial", kind: "clear/all", action: "Delete that `@import`" },
+		]);
 		expect(result.css).toContain("brand: red;");
+	});
+
+	test("`--*: initial` removes the elevation shadows, which deleting the preset import leaves", () => {
+		// The step says to delete the import, after which only what Rainbow Index
+		// ships itself is left: the elevation shadows, which no removal of the
+		// preset's reaches. So their removals are written here, and nothing else.
+		const result = migrate("@theme { --*: initial; --color-brand: red; }");
+		expect(result.css).toMatch(/@shadow \{\n\t\/\* `--\*: initial` cleared the whole theme\./);
+		expect(result.css).toContain("px: initial;");
+		expect(result.css).toContain("\\37 : initial;");
+		expect(result.css).not.toContain("md: initial;");
+		expectSteps(result, [{ found: "--*: initial", kind: "clear/all" }]);
+		expectMigrated(result.css, {
+			resolves: ["bg-brand"],
+			rejects: ["shadow-px", "shadow-3", "shadow-7", "shadow-2-inset"],
+		});
 	});
 
 	test("`--animate-*: initial` writes the removals, and reports nothing", () => {
@@ -89,7 +146,7 @@ describe("a cleared namespace", () => {
 		for (const token of ["spin", "ping", "pulse", "bounce"]) {
 			expect(result.css).toContain(`${token}: initial;`);
 		}
-		expect(result.manual).toEqual([]);
+		expectSteps(result, []);
 		// The note belongs to the removals, inside the block it explains.
 		expect(result.css).toMatch(/@animate \{\n\t\/\* `--animate-\*: initial` cleared this scale\./);
 		expectMigrated(result.css, {
@@ -101,7 +158,7 @@ describe("a cleared namespace", () => {
 	test("a per-token `--animate-…: initial` removes that animation and no other", () => {
 		const result = migrate('@import "tailwindcss";\n@theme { --animate-spin: initial; }');
 		expect(result.css).toMatch(/@animate \{\n\tspin: initial;\n\}/);
-		expect(result.manual).toEqual([]);
+		expectSteps(result, []);
 		expectMigrated(result.css, {
 			preset: true,
 			resolves: ["animate-pulse"],
@@ -115,13 +172,13 @@ describe("a cleared namespace", () => {
 @keyframes wiggle { to { rotate: 3deg; } }`);
 		expect(result.css).toContain("spin: initial;");
 		expect(result.css).toMatch(/\twiggle \{\n\t\t*animation: wiggle 1s linear infinite;/);
-		expect(result.manual).toEqual([]);
-		expectMigrated(result.css, {
+		expectSteps(result, []);
+		const migrated = expectMigrated(result.css, {
 			preset: true,
 			resolves: ["animate-wiggle"],
 			rejects: ["animate-spin"],
 		});
-		expect(compiled(result.css, ["animate-wiggle"]).css).toContain("@keyframes wiggle");
+		expect(compiled(migrated, ["animate-wiggle"]).css).toContain("@keyframes wiggle");
 	});
 
 	test("a clear this compiler builds in past is reported, not undone in silence", () => {
@@ -131,8 +188,9 @@ describe("a cleared namespace", () => {
 		// RI-1103. Reported, since no removal says it.
 		const result = migrate('@import "tailwindcss";\n@theme { --color-*: initial; }');
 		expect(result.css).toContain("red-500: initial;");
-		expectStep(result, "--color-*: initial", { kind: "clear/built-in/color" });
-		expect(result.manual[0].reason).toContain("color keywords");
+		expectSteps(result, [
+			{ found: "--color-*: initial", kind: "clear/built-in/color", reason: "color keywords" },
+		]);
 		expectMigrated(result.css, { preset: true, resolves: ["bg-white"], rejects: ["bg-red-500"] });
 	});
 
@@ -152,7 +210,7 @@ describe("a cleared namespace", () => {
 		"a built-in namespace clear, %s, is reported, none is written, and %s resolves",
 		(key, className, kind) => {
 			const result = migrate(`@import "tailwindcss";\n@theme { ${key}: initial; }`);
-			expectStep(result, `${key}: initial`, { kind });
+			expectSteps(result, [{ found: `${key}: initial`, kind }]);
 			expect(result.css).not.toContain("initial");
 			expectMigrated(result.css, { preset: true, resolves: [className] });
 		},
@@ -171,12 +229,12 @@ describe("a cleared namespace", () => {
 			// clear took away: there is nothing to remove, and the step says so
 			// rather than the namespace's advice for a value.
 			const result = migrate(`@theme {\n\t/* why */\n\t${key}: initial;\n}`);
-			expect(result.manual).toEqual([
-				expect.objectContaining({
+			expectSteps(result, [
+				{
 					found: `${key}: initial`,
-					reason: expect.stringContaining("so there's nothing to remove"),
+					reason: "so there's nothing to remove",
 					action: "Nothing to do: no utility here reads that namespace.",
-				}),
+				},
 			]);
 			expect(result.css).not.toContain("initial");
 			// The comment stays where the block was.
@@ -188,11 +246,8 @@ describe("a cleared namespace", () => {
 		// `--spacing-*` is carried into `:root` whatever its value, since your own
 		// `var(--spacing-header)` may read it, and the clear is no exception.
 		const result = migrate("@theme {\n\t/* why */\n\t--spacing-header: initial;\n}");
-		expect(result.manual).toEqual([
-			expect.objectContaining({
-				found: "--spacing-header: initial",
-				reason: expect.stringContaining("so there's nothing to remove"),
-			}),
+		expectSteps(result, [
+			{ found: "--spacing-header: initial", reason: "so there's nothing to remove" },
 		]);
 		expect(result.css).toContain(":root {\n\t/* why */\n\t--spacing-header: initial;\n}");
 	});
@@ -203,7 +258,7 @@ describe("a cleared namespace", () => {
 		const result = migrate(
 			"@theme {\n\t/* why */\n\t--color-*: red; /* note */\n\t--color-brand: blue;\n\t--*: red;\n}",
 		);
-		expect(result.manual).toEqual([]);
+		expectSteps(result, []);
 		expect(result.css).toContain("@color {\n\tbrand: blue;\n}");
 		expect(result.css).not.toContain("initial");
 		expect(result.css).not.toContain(": red");
@@ -222,7 +277,7 @@ describe("a cleared namespace", () => {
 			);
 			expect(result.css).toContain("lg: initial;");
 			expect(result.css).not.toContain("initial,");
-			expectStep(result, "--text-lg--line-height: 1.5", { kind: "modifier/no-entry" });
+			expectSteps(result, [{ found: "--text-lg--line-height: 1.5", kind: "modifier/no-entry" }]);
 			expectMigrated(result.css, { preset: true, rejects: ["text-lg"] });
 		},
 	);
@@ -234,6 +289,26 @@ describe("a cleared namespace", () => {
 		const result = migrate("@theme { --text-lg: 1.125rem; --text-lg--line-height: initial; }");
 		expect(result.css).toContain("lg: 1.125rem;");
 		expect(result.css).not.toContain("initial");
-		expectStep(result, "--text-lg--line-height: initial", { kind: "modifier/cleared" });
+		expectSteps(result, [{ found: "--text-lg--line-height: initial", kind: "modifier/cleared" }]);
+	});
+});
+
+describe("what a clear is placed as", () => {
+	test("every built-in clear names a token or a namespace, the two places that report one", () => {
+		// A clear of something built in is reported where its key lands: on a
+		// directive's token, or on the namespace it clears. A key of any other
+		// kind would be placed as a clear and never said.
+		const kinds = [...BUILT_IN_CLEARS.keys()].map((key) => [key, target(key).kind]);
+		expect(kinds.filter(([, kind]) => kind !== "entry" && kind !== "namespace")).toEqual([]);
+	});
+
+	test("`--*: initial` names the blocks that remove what Rainbow Index ships", () => {
+		expectSteps(migrate("@theme { --*: initial; }"), [
+			{
+				found: "--*: initial",
+				kind: "clear/all",
+				action: [...SHIPPED_SCALES.keys()].map((directive) => `this file's \`@${directive}\``),
+			},
+		]);
 	});
 });

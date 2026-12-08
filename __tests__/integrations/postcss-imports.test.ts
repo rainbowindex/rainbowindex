@@ -10,14 +10,19 @@ import { join } from "node:path";
 import postcss, { type ChildNode } from "postcss";
 import { describe, expect, it } from "vitest";
 import { BRAND_COLOR } from "../helpers/fixture-css.js";
+import { declarationsOf } from "../helpers/compiled-css.js";
+import { expectInOrder } from "../helpers/order.js";
 import { runPostcss } from "../helpers/postcss.js";
-import { ACTIVATE, testProject } from "../helpers/test-project.js";
+import { entry, testProject } from "../helpers/test-project.js";
 
 /** A skin that applies a role, so it is inlined into the entry that imports it. */
 const SKIN = `[data-ui="card"] {\n\t@a bg-brand-500;\n}\n`;
 
 /** The top-level nodes of `css`, as PostCSS reads them back. */
 const nodesOf = (css: string): ChildNode[] => postcss.parse(css).nodes;
+
+/** What the skin's `[data-ui="card"]` compiles to once it is inlined. */
+const CARD = { "background-color": "var(--color-brand-500)" };
 
 describe("PostCSS plugin — imports it does not consume", () => {
 	const cwd = testProject();
@@ -27,7 +32,7 @@ describe("PostCSS plugin — imports it does not consume", () => {
 		// ignores an `@import` that follows any other rule, and Turbopack refuses
 		// to parse one, so the generated rules must land after them.
 		const { css } = await runPostcss(
-			`@import url("https://fonts.example/a.css");\n${ACTIVATE}@import "./skin.css";\n${BRAND_COLOR}.x {\n\tcolor: red;\n}\n`,
+			`@import url("https://fonts.example/a.css");\n${entry()}@import "./skin.css";\n${BRAND_COLOR}.x {\n\tcolor: red;\n}\n`,
 			{ cwd },
 		);
 		const nodes = nodesOf(css);
@@ -40,7 +45,10 @@ describe("PostCSS plugin — imports it does not consume", () => {
 
 		expect(css).toContain('@import "./skin.css"');
 		expect(css).not.toContain('@import "rainbowindex"');
-		expect(lastImport).toBeLessThan(nodes.findIndex((node) => !isPreamble(node)));
+		expectInOrder([
+			["the last @import", lastImport],
+			["the first node after the preamble", nodes.findIndex((node) => !isPreamble(node))],
+		]);
 	});
 
 	it("keeps a leading @namespace ahead of them too", async () => {
@@ -49,7 +57,7 @@ describe("PostCSS plugin — imports it does not consume", () => {
 		// it, it makes the browser drop it — and every `svg|circle` selector in
 		// the file silently stops matching.
 		const { css } = await runPostcss(
-			`@charset "utf-8";\n${ACTIVATE}@namespace svg url(http://www.w3.org/2000/svg);\n${BRAND_COLOR}.x {\n\tcolor: red;\n}\n`,
+			`@charset "utf-8";\n${entry()}@namespace svg url(http://www.w3.org/2000/svg);\n${BRAND_COLOR}.x {\n\tcolor: red;\n}\n`,
 			{ cwd },
 		);
 		const nodes = nodesOf(css);
@@ -59,8 +67,10 @@ describe("PostCSS plugin — imports it does not consume", () => {
 		const firstRule = nodes.findIndex(
 			(node) => node.type === "rule" || (node.type === "atrule" && node.nodes !== undefined),
 		);
-		expect(namespaceAt).toBeGreaterThanOrEqual(0);
-		expect(namespaceAt).toBeLessThan(firstRule);
+		expectInOrder([
+			["@namespace", namespaceAt],
+			["the first rule", firstRule],
+		]);
 	});
 });
 
@@ -70,14 +80,16 @@ describe("PostCSS plugin — local stylesheets that apply classes", () => {
 		// its own, with no theme in scope, and drop `bg-brand-500` without a word.
 		const cwd = testProject({ "skin.css": SKIN, "plain.css": `.plain {\n\tcolor: red;\n}\n` });
 		const { css, dependencies } = await runPostcss(
-			`${ACTIVATE}@import "./plain.css";\n@import "./skin.css";\n@import url("https://fonts.example/a.css");\n${BRAND_COLOR}`,
+			entry(
+				`@import "./plain.css";\n@import "./skin.css";\n@import url("https://fonts.example/a.css");\n${BRAND_COLOR}`,
+			),
 			{ cwd, from: "entry.css" },
 		);
 
 		expect(css).not.toContain('@import "./skin.css"');
-		expect(css).toMatch(/\[data-ui="card"\]\s*\{\s*background-color:/);
+		expect(declarationsOf(css, '[data-ui="card"]')).toEqual(CARD);
 		expect(css).toContain('@import "./plain.css"');
-		expect(css.indexOf("fonts.example")).toBeLessThan(css.indexOf('[data-ui="card"]'));
+		expectInOrder(css, ["fonts.example", '[data-ui="card"]']);
 		expect(dependencies).toContain(join(cwd, "skin.css"));
 	});
 
@@ -87,12 +99,12 @@ describe("PostCSS plugin — local stylesheets that apply classes", () => {
 			"print.css": `[data-ui="sheet"] {\n\t@a bg-brand-500;\n}\n`,
 		});
 		const { css } = await runPostcss(
-			`${ACTIVATE}@import url(./skin.css);\n@import "./print.css" print;\n${BRAND_COLOR}`,
+			entry(`@import url(./skin.css);\n@import "./print.css" print;\n${BRAND_COLOR}`),
 			{ cwd, from: "entry.css" },
 		);
 
 		expect(css).not.toContain("url(./skin.css)");
-		expect(css).toMatch(/\[data-ui="card"\]\s*\{\s*background-color:/);
+		expect(declarationsOf(css, '[data-ui="card"]')).toEqual(CARD);
 		expect(css).toContain('@import "./print.css" print');
 		expect(css).not.toContain('[data-ui="sheet"]');
 	});
@@ -105,12 +117,12 @@ describe("PostCSS plugin — stylesheets the theme is read from", () => {
 		// without the message an edit to the tokens never recompiles the entry.
 		const cwd = testProject({ "tokens.css": BRAND_COLOR });
 		const { css, result } = await runPostcss(
-			`${ACTIVATE}@import "./tokens.css";\n.card {\n\t@apply bg-brand-500;\n}\n`,
+			entry(`@import "./tokens.css";\n.card {\n\t@apply bg-brand-500;\n}\n`),
 			{ cwd, from: "entry.css" },
 		);
 
 		expect(css).toContain('@import "./tokens.css"');
-		expect(css).toMatch(/\.card\s*\{\s*background-color:/);
+		expect(declarationsOf(css, ".card")).toEqual(CARD);
 		expect(result.messages).toContainEqual({
 			type: "dependency",
 			plugin: "rainbowindex",
@@ -128,7 +140,7 @@ describe("PostCSS plugin — stylesheets the theme is read from", () => {
 			"tokens.css": `@import "./card.css";\n${BRAND_COLOR}`,
 		});
 		const { dependencies } = await runPostcss(
-			`${ACTIVATE}@import "./card.css";\n@import "./tokens.css";\n`,
+			entry(`@import "./card.css";\n@import "./tokens.css";\n`),
 			{ cwd, from: "entry.css" },
 		);
 		expect(dependencies).toEqual([join(cwd, "card.css"), join(cwd, "tokens.css")]);

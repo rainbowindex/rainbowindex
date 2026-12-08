@@ -2,6 +2,8 @@
  * The golden fixtures, and how one compiles. Both suites in this directory read
  * them: `golden.test.ts` diffs each against its committed `expected.css`, and
  * `formatted.test.ts` compiles each again after a formatter has run over it.
+ * Between them the fixtures write every directive the package publishes, which
+ * `golden.test.ts` holds them to.
  *
  * A fixture is a directory under `fixtures/`:
  *
@@ -25,7 +27,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { globSync } from "tinyglobby";
 import type { SourceEntry } from "../../src/compile/index.js";
-import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
 import { runPostcss } from "../helpers/postcss.js";
 import { type CompiledStylesheet, compileStylesheet } from "../helpers/stylesheet.js";
 import { entry } from "../helpers/test-project.js";
@@ -37,19 +38,25 @@ export const FIXTURES: readonly string[] = readdirSync(FIXTURES_DIR, { withFileT
 	.map((dirent) => dirent.name)
 	.sort();
 
-interface FixtureConfig {
-	mode?: "project" | "postcss";
-	note?: string;
-}
+/** How a fixture compiles: as a project, or through the real PostCSS plugin. */
+const MODES = ["project", "postcss"] as const;
+
+type FixtureMode = (typeof MODES)[number];
 
 /**
- * `fixture.json`, or the defaults when there is none. A file that is there and
- * does not parse throws: read as absent, it would quietly switch the fixture
- * to project mode.
+ * The fixture's mode, from `fixture.json`: "project" when there is none, or it
+ * names none. A file that is there and does not parse, or names a mode that is
+ * not one of {@link MODES}, throws: read as absent, it would quietly switch the
+ * fixture to project mode.
  */
-function readConfig(dir: string): FixtureConfig {
+function modeOf(dir: string): FixtureMode {
 	const file = join(dir, "fixture.json");
-	return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as FixtureConfig) : {};
+	if (!existsSync(file)) return "project";
+	const { mode = "project" } = JSON.parse(readFileSync(file, "utf8")) as { mode?: unknown };
+	if (!MODES.includes(mode as FixtureMode)) {
+		throw new Error(`${file}: "mode" is ${JSON.stringify(mode)}, not one of ${MODES.join(", ")}`);
+	}
+	return mode as FixtureMode;
 }
 
 /** Every file under `sources/`, path-sorted so scan order is stable. */
@@ -64,17 +71,7 @@ function readSources(dir: string): SourceEntry[] {
  * reported. A token no class asks for is pruned from the CSS, so the stylesheet
  * alone cannot show that one was lost.
  */
-export interface CompiledReading {
-	readonly css: string;
-	readonly codes: readonly string[];
-	readonly theme: ResolvedTheme;
-}
-
-const readingOf = ({ css, codes, theme }: CompiledStylesheet): CompiledReading => ({
-	css,
-	codes,
-	theme,
-});
+export type CompiledReading = Pick<CompiledStylesheet, "css" | "codes" | "theme">;
 
 /**
  * The fixture in `dir`, compiled as a project. `cssPath` is what turns on
@@ -100,20 +97,26 @@ async function compilePlugin(dir: string): Promise<string> {
 	return (await runPostcss(readFileSync(path, "utf8"), { cwd: dir, from: path })).css;
 }
 
-/** The stylesheet the fixture in `dir` compiles to. */
-export async function compileFixture(dir: string): Promise<string> {
-	return readConfig(dir).mode === "postcss" ? compilePlugin(dir) : (await compileEntry(dir)).css;
-}
-
 /**
- * The fixture in `dir` as {@link compileFixture} writes it, with the theme and
- * codes of the same entry compiled as a project: what the plugin hands back
- * says neither.
+ * The fixture in `dir`, compiled: the stylesheet its mode writes, with the
+ * theme and codes of the same entry compiled as a project — what the plugin
+ * hands back says neither.
  */
 export async function readFixture(dir: string): Promise<CompiledReading> {
 	const project = await compileEntry(dir);
-	const css = readConfig(dir).mode === "postcss" ? await compilePlugin(dir) : project.css;
-	return { ...readingOf(project), css };
+	return modeOf(dir) === "postcss" ? { ...project, css: await compilePlugin(dir) } : project;
+}
+
+/**
+ * The CSS the fixture in `dir` writes — its entry and every stylesheet beside
+ * it, the committed output aside — with its comments left out, so a directive
+ * a comment names is not one the fixture writes.
+ */
+export function writtenCSS(dir: string): string {
+	return globSync("**/*.css", { cwd: dir, absolute: true, ignore: ["expected.css"] })
+		.sort()
+		.map((path) => readFileSync(path, "utf8").replace(/\/\*[\s\S]*?\*\//g, ""))
+		.join("\n");
 }
 
 /**
@@ -122,11 +125,9 @@ export async function readFixture(dir: string): Promise<CompiledReading> {
  * a file beside the sheets that need not exist — only its directory is read, to
  * resolve the import.
  */
-export async function compileSheet(stylesDir: string, sheet: string): Promise<CompiledReading> {
-	return readingOf(
-		await compileStylesheet(entry(`@import "./${sheet}";\n`), [], {
-			cssPath: join(stylesDir, "entry.css"),
-			sources: [],
-		}),
-	);
+export function compileSheet(stylesDir: string, sheet: string): Promise<CompiledReading> {
+	return compileStylesheet(entry(`@import "./${sheet}";\n`), [], {
+		cssPath: join(stylesDir, "entry.css"),
+		sources: [],
+	});
 }

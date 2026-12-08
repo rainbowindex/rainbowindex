@@ -15,9 +15,11 @@
  * - **PostCSS**: every stylesheet of the shape on a pass of its own, as a
  *   bundler hands them over. The entry is the pass that compiled the scanned
  *   markup, and the findings are the warnings the passes gave.
- * - **Vite**: the same passes through the PostCSS plugin the Vite plugin
- *   injects, and the snapshot module it serves — which has to name the same
- *   entry first among the files it rests on, and hold the same theme.
+ * - **Vite**: two readings, each on its own row, so each has to give the
+ *   shape's answer and the two cannot disagree. Its compile: the same passes
+ *   through the PostCSS plugin the Vite plugin injects, each stylesheet through
+ *   the plugin's `transform` first. Its snapshot: the module it serves, whose
+ *   first file is the entry, and which says nothing of what the lookup found.
  * - **unplugin**: the snapshot module, and the files it rests on. It says
  *   nothing of what the lookup found: the PostCSS plugin the app runs beside it
  *   does.
@@ -26,22 +28,22 @@
 
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import postcss, { type AcceptedPlugin } from "postcss";
-import { beforeEach, describe, expect, it } from "vitest";
-import { warningCode } from "../../src/diagnostics.js";
+import { beforeEach, describe, expect } from "vitest";
+import { warningCode } from "../../src/editor/compat.js";
 import { getProjectTheme } from "../../src/integrations/lint/theme.js";
 import { forgetProjects, nodeReading } from "../../src/project/project.js";
-import rainbowindex from "../../src/integrations/postcss/index.js";
-import { SNAPSHOT_IDS } from "../../src/integrations/snapshot-module.js";
 import { captureConsole } from "../helpers/console.js";
 import { codesOf } from "../helpers/diagnostics.js";
-import { ACTIVATE, read, testProject } from "../helpers/test-project.js";
-import { fakeServer, injectedPostcss, vitePlugin } from "../helpers/vite.js";
-import { PROBE, PROBE_RULE, publishesProbe, unpluginSnapshot } from "./integration-readers.js";
+import { posixRelative } from "../helpers/paths.js";
+import { type PostcssOutput, type PostcssSession, postcssSession } from "../helpers/postcss.js";
+import { rows } from "../helpers/rows.js";
+import { entry, read, testProject } from "../helpers/test-project.js";
+import { fakeServer, startedPlugin, unpluginSnapshot } from "../helpers/vite.js";
+import { compilesProbe, PROBE, PROBE_CLASS, publishesProbe } from "./integration-readers.js";
 
 /** The colour only the entry declares, and the markup that uses it. */
 const PROBE_THEME = `@color {\n\t${PROBE}: 0.18 30;\n}\n`;
-const MARKUP = { "src/App.tsx": `<div className="bg-${PROBE}-500" />\n` };
+const MARKUP = { "src/App.tsx": `<div className="${PROBE_CLASS}" />\n` };
 
 /** What the lookup finds besides the entry, and where a project stops: the codes this table compares. */
 const LOOKUP_CODES = new Set(["RI-1404", "RI-1605", "RI-1613", "RI-1619", "RI-1620"]);
@@ -66,21 +68,21 @@ interface Shape {
 	readonly folders?: readonly string[];
 	/** The stylesheets a bundler hands the PostCSS plugin, each on a pass of its own. */
 	readonly stylesheets: readonly string[];
-	/** What every integration answers, and the unplugin adapter, which says no finding, too. */
+	/** What every integration answers, as far as it has a channel for it. */
 	readonly answer: Answer;
 }
 
 const SHAPES: readonly Shape[] = [
 	{
 		name: "an entry on a candidate path",
-		files: { "src/index.css": `${ACTIVATE}${PROBE_THEME}` },
+		files: { "src/index.css": entry(PROBE_THEME) },
 		stylesheets: ["src/index.css"],
 		answer: { entry: "src/index.css", findings: [], probe: true },
 	},
 	{
 		name: "an entry whose theme is behind a relative `@import`",
 		files: {
-			"src/index.css": `${ACTIVATE}@import "./tokens.css";\n`,
+			"src/index.css": entry(`@import "./tokens.css";\n`),
 			"src/tokens.css": PROBE_THEME,
 		},
 		stylesheets: ["src/index.css", "src/tokens.css"],
@@ -90,8 +92,8 @@ const SHAPES: readonly Shape[] = [
 		name: "an entry `rainbowindex.json` names off the candidate paths, beside a second theme",
 		files: {
 			"rainbowindex.json": '{ "css": "theme/main.css" }\n',
-			"theme/main.css": `${ACTIVATE}${PROBE_THEME}`,
-			"src/admin/admin.css": `${ACTIVATE}@color {\n\tadmin: 0.2 30;\n}\n`,
+			"theme/main.css": entry(PROBE_THEME),
+			"src/admin/admin.css": entry(`@color {\n\tadmin: 0.2 30;\n}\n`),
 		},
 		stylesheets: ["theme/main.css", "src/admin/admin.css"],
 		answer: { entry: "theme/main.css", findings: ["RI-1619"], probe: true },
@@ -116,7 +118,7 @@ const SHAPES: readonly Shape[] = [
 		name: "a `rainbowindex.json` that cannot be used",
 		files: {
 			"rainbowindex.json": '{ "css": 42 }\n',
-			"src/index.css": `${ACTIVATE}${PROBE_THEME}`,
+			"src/index.css": entry(PROBE_THEME),
 		},
 		stylesheets: ["src/index.css"],
 		answer: { stop: "RI-1613" },
@@ -128,20 +130,20 @@ function stopOf(error: unknown): string {
 	return warningCode(error instanceof Error ? error.message : String(error)) ?? String(error);
 }
 
-/** `answer` with what the unplugin adapter has no channel for left out. */
+/** `answer` with what a snapshot module has no channel for left out: what the lookup found. */
 function silent(answer: Answer): Answer {
 	return "stop" in answer ? answer : { ...answer, findings: [] };
 }
 
 /**
- * The passes of `shape`'s stylesheets through `plugins`: the entry is the one
- * that compiled the markup's class, and the findings are what every pass said
- * from the lookup. `transform` is what runs on a stylesheet before PostCSS does.
+ * The passes of `shape`'s stylesheets through `run`: the entry is the one that
+ * compiled the markup's class, and the findings are what every pass said from
+ * the lookup. `transform` is what runs on a stylesheet before PostCSS does.
  */
 async function passes(
 	root: string,
 	shape: Shape,
-	plugins: AcceptedPlugin[],
+	run: PostcssSession,
 	transform: (code: string, file: string) => Promise<string> = async (code) => code,
 ): Promise<Answer> {
 	let entry: string | null = null;
@@ -149,79 +151,90 @@ async function passes(
 	for (const stylesheet of shape.stylesheets) {
 		const file = join(root, stylesheet);
 		const code = await transform(read(root, stylesheet), file);
-		let result: postcss.Result;
+		let output: PostcssOutput;
 		try {
-			result = await postcss(plugins).process(code, { from: file });
+			output = await run(code, file);
 		} catch (error) {
 			return { stop: stopOf(error) };
 		}
-		if (result.css.includes(PROBE_RULE)) entry = stylesheet;
-		findings.push(...codesOf(result.warnings()).filter((code) => LOOKUP_CODES.has(code)));
+		if (compilesProbe(output.css)) entry = stylesheet;
+		findings.push(...output.codes.filter((code) => LOOKUP_CODES.has(code)));
 	}
 	return { entry, findings: findings.sort(), probe: entry !== null };
 }
 
-/** The first stylesheet among `files` a snapshot rests on — its entry — relative to `root`. */
-function entryOf(root: string, files: readonly string[]): string | null {
-	const entry = files.find((file) => file.endsWith(".css"));
-	return entry === undefined ? null : entry.slice(root.length + 1);
+/**
+ * What a snapshot module `load` serves says of the project at `root`: its
+ * entry, the first stylesheet among the files it rests on, and whether the
+ * theme it publishes holds the entry's colour.
+ */
+async function snapshotSays(
+	root: string,
+	load: () => Promise<{ readonly code: string; readonly watched: readonly string[] }>,
+): Promise<Answer> {
+	try {
+		const { code, watched } = await load();
+		const entry = watched.find((file) => file.endsWith(".css"));
+		return {
+			entry: entry === undefined ? null : posixRelative(root, entry),
+			findings: [],
+			probe: publishesProbe(code),
+		};
+	} catch (error) {
+		return { stop: stopOf(error) };
+	}
 }
 
-/** Each integration's answer for the project at `root`, laid out as `shape`. */
-const INTEGRATIONS: Readonly<Record<string, (root: string, shape: Shape) => Promise<Answer>>> = {
-	PostCSS: (root, shape) => passes(root, shape, [rainbowindex({ cwd: root })]),
+/** One integration's reading of a project, and the part of a shape's answer it has a channel for. */
+interface Integration {
+	readonly read: (root: string, shape: Shape) => Promise<Answer>;
+	/** The answer it gives for a shape's: the whole of it, unless it says less. */
+	readonly gives?: (answer: Answer) => Answer;
+}
 
-	Vite: async (root, shape) => {
-		const server = fakeServer(root);
-		const vite = vitePlugin();
-		const patch = await vite.config({ root });
-		await vite.configResolved(server.config);
-		await vite.configureServer(server.server);
-		const compiled = await passes(
-			root,
-			shape,
-			injectedPostcss(patch),
-			async (code, file) => (await vite.transform(code, file)) ?? code,
-		);
-		let published: string;
-		try {
-			published = (await vite.load(SNAPSHOT_IDS.vite.resolvedId)) ?? "";
-		} catch (error) {
-			const stop = stopOf(error);
-			return "stop" in compiled && compiled.stop === stop ? compiled : { stop: `split: ${stop}` };
-		}
-		if ("stop" in compiled) return { stop: `split: ${compiled.stop}` };
-		const entry = entryOf(root, vite.watched);
-		const probe = publishesProbe(published);
-		// The snapshot and the compile are one reading: two answers are a split.
-		return {
-			entry: entry === compiled.entry ? entry : `split: ${entry} / ${compiled.entry}`,
-			findings: compiled.findings,
-			probe: probe === compiled.probe && probe,
-		};
+/** Each integration's reading of the project at `root`, laid out as `shape`. */
+const INTEGRATIONS: Readonly<Record<string, Integration>> = {
+	PostCSS: { read: (root, shape) => passes(root, shape, postcssSession({ cwd: root })) },
+
+	"Vite compile": {
+		read: async (root, shape) => {
+			const vite = await startedPlugin(fakeServer(root));
+			return passes(
+				root,
+				shape,
+				postcssSession(vite.postcss),
+				async (code, file) => (await vite.transform(code, file)) ?? code,
+			);
+		},
 	},
 
-	unplugin: async (root) => {
-		try {
-			const { code, watched } = await unpluginSnapshot(root);
-			return { entry: entryOf(root, watched), findings: [], probe: publishesProbe(code) };
-		} catch (error) {
-			return { stop: stopOf(error) };
-		}
+	"Vite snapshot": {
+		read: async (root) => {
+			const vite = await startedPlugin(fakeServer(root));
+			return snapshotSays(root, async () => ({
+				code: await vite.snapshot(),
+				watched: vite.watched,
+			}));
+		},
+		gives: silent,
 	},
 
-	lint: async (root) => {
-		const session = getProjectTheme({ cwd: root });
-		const { lookup } = nodeReading(root).project();
-		if (lookup.kind === "stopped") return { stop: lookup.problem.code ?? "no reason" };
-		if (session === null) return { entry: null, findings: [], probe: false };
-		return {
-			entry: lookup.entry?.path.slice(root.length + 1) ?? null,
-			findings: codesOf(session.diagnostics)
-				.filter((code) => LOOKUP_CODES.has(code))
-				.sort(),
-			probe: PROBE in session.theme.colors,
-		};
+	unplugin: { read: (root) => snapshotSays(root, () => unpluginSnapshot(root)), gives: silent },
+
+	lint: {
+		read: async (root) => {
+			const session = getProjectTheme({ cwd: root });
+			const { lookup } = nodeReading(root).project();
+			if (lookup.kind === "stopped") return { stop: lookup.problem.code ?? "no reason" };
+			if (session === null) return { entry: null, findings: [], probe: false };
+			return {
+				entry: lookup.entry === null ? null : posixRelative(root, lookup.entry.path),
+				findings: codesOf(session.diagnostics)
+					.filter((code) => LOOKUP_CODES.has(code))
+					.sort(),
+				probe: PROBE in session.theme.colors,
+			};
+		},
 	},
 };
 
@@ -233,13 +246,10 @@ beforeEach(() => {
 	forgetProjects();
 });
 
-describe("every integration reads a project the one way", () => {
-	for (const shape of SHAPES) {
-		it.each(Object.keys(INTEGRATIONS))(`${shape.name}: %s`, async (integration) => {
-			const root = testProject({ ...MARKUP, ...shape.files }, { perTest: true });
-			for (const folder of shape.folders ?? []) mkdirSync(join(root, folder), { recursive: true });
-			const answer = await INTEGRATIONS[integration](root, shape);
-			expect(answer).toEqual(integration === "unplugin" ? silent(shape.answer) : shape.answer);
-		});
-	}
+describe.each(SHAPES)("every integration reads $name the one way", (shape) => {
+	rows(INTEGRATIONS, async (_integration, { read, gives = (answer: Answer) => answer }) => {
+		const root = testProject({ ...MARKUP, ...shape.files }, { perTest: true });
+		for (const folder of shape.folders ?? []) mkdirSync(join(root, folder), { recursive: true });
+		expect(await read(root, shape)).toEqual(gives(shape.answer));
+	});
 });

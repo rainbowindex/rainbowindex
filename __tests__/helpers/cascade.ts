@@ -3,25 +3,27 @@
  * compiling them. A test compares two keys (`compareCascadeKeys`), the way the
  * compiler does, rather than restating what each field holds.
  *
- * And an order stated as a chain. Most ordering facts are "these, in this
- * order": a list of variant stacks whose cascade keys ascend, a list of
- * classes whose rules are emitted one after the other. Written as pairs, a
- * chain of five is four `expect` blocks, each with its own failure label;
- * written once here, a chain is a list, and the failure names the first pair
- * out of order. A rule is found by the class it is for wherever the class
- * sits in its selector (`hasRuleFor`, scripts/lib/class-rule.mjs), which is
- * where `*:`, a relational variant and `group-[&…]` put it — not by searching
- * the stylesheet text for `.class ` or `.class:`.
+ * And the order classes are emitted in, whatever order the compiler is handed
+ * them in. A rule is found by the class it is for wherever the class sits in
+ * its selector (`hasRuleFor`, scripts/lib/class-rule.mjs), which is where `*:`,
+ * a relational variant and `group-[&…]` put it — not by searching the
+ * stylesheet text for `.class ` or `.class:`.
+ *
+ * Every theme is a {@link ThemeSource}, the shipped defaults for none.
  */
 
-import { expect } from "vitest";
 import { hasRuleFor } from "../../scripts/lib/class-rule.mjs";
-import { type CascadeKey, computeCascadeKey } from "../../src/cascade/ordering.js";
+import {
+	type CascadeKey,
+	computeCascadeKey,
+	type VariantOrder,
+} from "../../src/cascade/ordering.js";
 import { resolveVariantStack } from "../../src/cascade/variants.js";
+import { FIXED_VARIANTS } from "../../src/cascade/variants/fixed.js";
 import type { RelationalTest, VariantWrapper } from "../../src/cascade/wrappers.js";
-import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
+import { expectInOrder, type Placed } from "./order.js";
 import { compileClasses } from "./rules.js";
-import { defaultTheme } from "./theme.js";
+import { asTheme, type ThemeSource } from "./theme.js";
 
 /**
  * The cascade key of a rule setting `properties` under `variants` against
@@ -31,9 +33,9 @@ import { defaultTheme } from "./theme.js";
 export function cascadeKeyOf(
 	properties: readonly string[],
 	variants: readonly string[] = [],
-	theme: ResolvedTheme = defaultTheme(),
+	theme: ThemeSource = "",
 ): CascadeKey {
-	const stack = resolveVariantStack(variants, theme);
+	const stack = resolveVariantStack(variants, asTheme(theme));
 	if (!stack.ok)
 		throw new Error(`cascadeKeyOf(): the variant "${stack.unknown}" does not resolve.`);
 	const declarations = properties.map((property) => ({ property, value: "x" }));
@@ -41,46 +43,43 @@ export function cascadeKeyOf(
 }
 
 /**
- * Assert that `items` ascend under `compare`: each strictly before the next.
- * `label` names an item in the failure message.
+ * One variant's place in the variant order, read out of the cascade key of a
+ * rule under that variant alone: what the widths and the `group-`/`peer-`/
+ * `not-` spellings have in place of a weight.
  */
-export function expectAscending<T>(
-	items: readonly T[],
-	compare: (a: T, b: T) => number,
-	label: (item: T) => string = String,
-): void {
-	const outOfOrder: string[] = [];
-	for (let i = 1; i < items.length; i++) {
-		if (!(compare(items[i - 1], items[i]) < 0)) {
-			outOfOrder.push(`${label(items[i - 1])} is not before ${label(items[i])}`);
-		}
-	}
-	expect(outOfOrder).toEqual([]);
+export function variantOrderOf(variant: string, theme: ThemeSource = ""): VariantOrder {
+	return cascadeKeyOf(["padding"], [variant], theme).variants[0];
 }
 
-/** The index of the first rule of `rules` that is for `cls`, or -1. */
-function ruleIndexOf(rules: readonly { readonly selector: string }[], cls: string): number {
-	return rules.findIndex((rule) => hasRuleFor(rule.selector, cls));
+/**
+ * A fixed variant's weight: its tier times 100, plus its rank inside the tier
+ * (cascade/ordering.ts). A name no fixed variant has throws, naming it.
+ */
+export function weightOf(name: string): number {
+	const fixed = Object.hasOwn(FIXED_VARIANTS, name) ? FIXED_VARIANTS[name] : undefined;
+	if (fixed === undefined) throw new Error(`weightOf(): "${name}" is no fixed variant.`);
+	return fixed.weight;
+}
+
+/**
+ * Where each of `classNames` is emitted when the compiler is handed them as
+ * listed: the index of the first rule for the class (`hasRuleFor`), -1 for a
+ * class with none — {@link expectInOrder}'s pairs.
+ */
+export function emittedPositions(classNames: readonly string[], theme: ThemeSource = ""): Placed[] {
+	const { rules } = compileClasses(classNames, theme);
+	return classNames.map((cls) => [cls, rules.findIndex((rule) => hasRuleFor(rule.selector, cls))]);
 }
 
 /**
  * Assert that each class's rule is emitted before the next one's, whatever
  * order the classes are handed to the compiler in: as written, and reversed.
+ * A class with no rule fails, named.
  */
-export function expectEmittedInOrder(
-	classNames: readonly string[],
-	theme: ResolvedTheme | string,
-): void {
-	for (const input of [classNames, [...classNames].reverse()]) {
-		const { rules } = compileClasses(input, theme);
-		const positions = classNames.map((cls) => ruleIndexOf(rules, cls));
-		const missing = classNames.filter((_, i) => positions[i] === -1);
-		expect(missing, `no rule for ${missing.join(" ")}`).toEqual([]);
-		expectAscending(
-			classNames.map((cls, i) => [cls, positions[i]] as const),
-			(a, b) => a[1] - b[1],
-			([cls]) => cls,
-		);
+export function expectEmittedInOrder(classNames: readonly string[], theme: ThemeSource = ""): void {
+	for (const handed of [classNames, [...classNames].reverse()]) {
+		const at = new Map(emittedPositions(handed, theme));
+		expectInOrder(classNames.map((cls) => [cls, at.get(cls) ?? -1]));
 	}
 }
 

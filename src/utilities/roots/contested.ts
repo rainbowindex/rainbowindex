@@ -3,12 +3,12 @@
  * read in, stated once.
  *
  * Each is one row with its whole resolver list, and the static lookup's place
- * in it (utilities/statics.ts) is written out, so which family wins a name is
- * stated rather than left to where rows fall in a table.
+ * in it ({@link STATIC}) is written out, so which family wins a name is stated
+ * rather than left to where rows fall in a table.
  *
  * Each row that reads a colour says where it lands and what the root reads as
- * its own value beside it (`ColorTarget`, roots/types.ts): the colour and the
- * row's ladder both read that one answer, so `border-[3px]` is the width and
+ * its own value beside it ({@link ColorTarget}): the colour and the row's
+ * ladder both read that one answer, so `border-[3px]` is the width and
  * `border-[red]` the colour whichever is asked first.
  *
  * Two orders recur. A family whose statics are its own keywords asks them
@@ -25,9 +25,17 @@ import { BETWEEN_CHILDREN_SELECTOR } from "../between.js";
 import { STROKE_WIDTH } from "../svg.js";
 import { textSize } from "../text-size.js";
 import { DECORATION_THICKNESS } from "../typography.js";
-import { colorOrWidthReadings, colorReading, type Family, type RootRow, STATIC } from "./types.js";
+import {
+	colorOrWidthReadings,
+	colorReading,
+	type Family,
+	type RootRow,
+	type RowValues,
+	STATIC,
+} from "./types.js";
 import type { ColorTarget } from "../color.js";
-import { COLOR_KINDS, type RowValues, type ValueSpaceKind } from "../value-space.js";
+import { COLOR_KINDS, type ValueSpaceKind } from "../value-space.js";
+import { NON_COLOR_TYPES } from "../../vocabulary/value-types.js";
 
 const COLOR_OR_WIDTH: readonly ValueSpaceKind[] = [...COLOR_KINDS, "int"];
 /** A colour or a width: the colours, and every number as the width. */
@@ -40,7 +48,7 @@ const colorOnly = (root: string, property: string): RootRow => ({
 });
 
 /** The text colour, beside a size whose arbitrary value is a length or a percentage. */
-const TEXT: ColorTarget = { property: "color", own: "text" };
+const TEXT: ColorTarget = { property: "color", own: NON_COLOR_TYPES.text };
 
 /** The border and each side: the colour longhand each writes beside its width. */
 const BORDER_COLORS: Readonly<Record<string, string>> = {

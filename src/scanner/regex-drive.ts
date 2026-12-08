@@ -17,16 +17,7 @@ export function forEachMatch(
 	// biome-ignore lint/suspicious/noConfusingVoidType: a visit that resumes nowhere returns nothing
 	visit: (match: RegExpExecArray) => number | undefined | void,
 ): void {
-	let at = 0;
-	while (at <= source.length) {
-		regex.lastIndex = at;
-		const match = regex.exec(source);
-		if (match === null) return;
-		const end = match.index + match[0].length;
-		const resume = visit(match);
-		// An empty match would be found again where it stands.
-		at = Math.max(end > match.index ? end : end + 1, resume ?? 0);
-	}
+	forEachMatchInOrder([regex], source, (_, match) => visit(match));
 }
 
 /**

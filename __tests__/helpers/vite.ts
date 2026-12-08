@@ -10,11 +10,22 @@
  * `ViteDevServer` and `HmrContext` the plugin declares. The fakes implement the
  * members the plugin reads, each typed as Vite types it; the one place a fake
  * stands in for the whole Vite type is marked where it is made.
+ *
+ * The start-up sequences have names, so a suite never writes the hooks out:
+ * {@link configuredPlugin} for a build, {@link startedPlugin} for a dev server
+ * (listening, when asked), and {@link servedEntry} for a dev server that has
+ * transformed its entry. A plugin keeps what `config` answered ({@link
+ * VitePlugin.patch}) and serves its snapshot module by name ({@link
+ * VitePlugin.snapshot}).
+ *
+ * The unplugin adapter's snapshot module is read the same way, through its
+ * own `load` hook ({@link unpluginSnapshot}).
  */
 
 import { EventEmitter } from "node:events";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import type {
 	ConfigEnv,
 	HmrContext,
@@ -30,8 +41,13 @@ import type {
 	ViteDevServer,
 } from "vite";
 import type { AcceptedPlugin } from "postcss";
+import type { UnpluginBuildContext, UnpluginContext } from "unplugin";
 import { type Mock, vi } from "vitest";
 import { SNAPSHOT_IDS } from "../../src/integrations/snapshot-module.js";
+import {
+	type RainbowIndexUnpluginOptions,
+	unpluginFactory,
+} from "../../src/integrations/unplugin.js";
 import rainbowindexVite from "../../src/integrations/vite.js";
 
 type HookName =
@@ -54,6 +70,18 @@ type Handler<K extends HookName> = Extract<
 type Answer<K extends HookName> = Awaited<ReturnType<Handler<K>>>;
 
 /**
+ * The function a plugin hook runs: the hook itself, or an object hook's
+ * `handler` — the shape Vite, Rollup and unplugin share. Undefined for a hook
+ * the plugin does not define.
+ */
+export function hookHandler<H extends (...args: never[]) => unknown>(
+	hook: H | { readonly handler: H } | undefined,
+): H | undefined {
+	if (hook === undefined) return undefined;
+	return typeof hook === "function" ? hook : hook.handler;
+}
+
+/**
  * Call hook `K` of `plugin` with `this` bound to `context`, as Vite does, or
  * answer undefined when the plugin defines no such hook.
  */
@@ -63,20 +91,20 @@ function call<K extends HookName>(
 	context: object,
 	args: Parameters<Handler<K>>,
 ): ReturnType<Handler<K>> | undefined {
-	const hook: unknown = plugin[name];
-	if (hook === undefined) return undefined;
-	const handler = (
-		typeof hook === "function" ? hook : (hook as { handler: unknown }).handler
-	) as Handler<K>;
+	const handler = hookHandler(plugin[name] as Handler<K> | { handler: Handler<K> } | undefined);
+	if (handler === undefined) return undefined;
 	return Reflect.apply(handler, context, args) as ReturnType<Handler<K>>;
 }
 
-/** The code a `load` or `transform` answer carries: a string, or a `{ code }` description. */
-function answerCode(answer: unknown): string | null {
+/** The code a `load` or `transform` answer carries: a string, or a `{ code }` description; null for neither. */
+export function answerCode(answer: unknown): string | null {
 	if (typeof answer === "string") return answer;
 	if (typeof answer !== "object" || answer === null || !("code" in answer)) return null;
 	return typeof answer.code === "string" ? answer.code : null;
 }
+
+/** The config patch the plugin's `config` hook answers. */
+export type ConfigPatch = Omit<UserConfig, "plugins">;
 
 /** The plugin pair, with a verb per hook a test drives. */
 export interface VitePlugin {
@@ -84,8 +112,12 @@ export interface VitePlugin {
 	readonly plugins: readonly Plugin[];
 	/** Every file `load` declared it rests on (`this.addWatchFile`), in call order. */
 	readonly watched: string[];
+	/** What the last call of {@link config} answered: undefined before one, or for no patch. */
+	readonly patch: ConfigPatch | undefined;
+	/** The PostCSS plugins {@link patch} injects, or none: what Vite runs on a stylesheet. */
+	readonly postcss: AcceptedPlugin[];
 	/** The config patch the plugin makes to `config`; `env` defaults to a dev server's. */
-	config(config?: UserConfig, env?: ConfigEnv): Promise<Omit<UserConfig, "plugins"> | undefined>;
+	config(config?: UserConfig, env?: ConfigEnv): Promise<ConfigPatch | undefined>;
 	configResolved(config: ResolvedConfig): Promise<void>;
 	configureServer(server: ViteDevServer): Promise<void>;
 	resolveId(id: string): Promise<Answer<"resolveId"> | undefined>;
@@ -100,6 +132,8 @@ export interface VitePlugin {
 	transformIndexHtml(html: string, ctx: IndexHtmlTransformContext): Promise<HtmlTagDescriptor[]>;
 	/** The modules `handleHotUpdate` answers for `ctx`, or undefined to leave Vite's own. */
 	handleHotUpdate(ctx: HmrContext): Promise<ModuleNode[] | undefined>;
+	/** The snapshot module as `load` serves it now, or `""` when it serves none. */
+	snapshot(): Promise<string>;
 }
 
 /** A fresh plugin pair from `rainbowindexVite()`, its hooks not yet called. */
@@ -126,11 +160,21 @@ export function vitePlugin(): VitePlugin {
 		return (await call(defining[0], name, context, args)) as Answer<K>;
 	};
 
+	let patch: ConfigPatch | undefined;
+	const load = async (id: string) => answerCode(await one("load", [id]));
+
 	return {
 		plugins,
 		watched,
+		get patch() {
+			return patch;
+		},
+		get postcss() {
+			return injectedPostcss(patch);
+		},
 		async config(config = {}, env = { command: "serve", mode: "development" }) {
-			return (await one("config", [config, env])) || undefined;
+			patch = (await one("config", [config, env])) || undefined;
+			return patch;
 		},
 		async configResolved(config) {
 			await one("configResolved", [config]);
@@ -141,9 +185,7 @@ export function vitePlugin(): VitePlugin {
 		resolveId(id) {
 			return one("resolveId", [id, undefined, { isEntry: false }]);
 		},
-		async load(id) {
-			return answerCode(await one("load", [id]));
-		},
+		load,
 		async transform(code, id) {
 			let changed: string | null = null;
 			for (const plugin of plugins) {
@@ -159,6 +201,9 @@ export function vitePlugin(): VitePlugin {
 		},
 		async handleHotUpdate(ctx) {
 			return (await one("handleHotUpdate", [ctx])) || undefined;
+		},
+		async snapshot() {
+			return (await load(SNAPSHOT_IDS.vite.resolvedId)) ?? "";
 		},
 	};
 }
@@ -284,19 +329,33 @@ export function fakeServer(
 	};
 }
 
+/** How {@link startedPlugin} leaves the server. */
+export interface StartOptions {
+	/** Fire the server's `listening` once the plugin is started, as a dev server's start does. */
+	readonly listening?: boolean;
+}
+
 /**
  * A plugin started the way Vite starts one for `server`: `config` with
- * `root`, `configResolved` with the server's config, then `configureServer`.
+ * `root`, `configResolved` with the server's config, then `configureServer`;
+ * then, with `listening`, the server starting to listen.
  */
-export async function startedPlugin(server: FakeServer): Promise<VitePlugin> {
+export async function startedPlugin(
+	server: FakeServer,
+	{ listening = false }: StartOptions = {},
+): Promise<VitePlugin> {
 	const plugin = vitePlugin();
 	await plugin.config({ root: server.config.root });
 	await plugin.configResolved(server.config);
 	await plugin.configureServer(server.server);
+	if (listening) server.listen();
 	return plugin;
 }
 
-/** A plugin through `config` and `configResolved` — a build, with no dev server. */
+/**
+ * A plugin through `config` and `configResolved` — a build, with no dev
+ * server. Its {@link VitePlugin.patch} is what `config` answered.
+ */
 export async function configuredPlugin(root: string, logger?: SpyLogger): Promise<VitePlugin> {
 	const vite = vitePlugin();
 	await vite.config({ root });
@@ -304,13 +363,66 @@ export async function configuredPlugin(root: string, logger?: SpyLogger): Promis
 	return vite;
 }
 
+/** A dev server that has served its entry stylesheet. */
+export interface ServedEntry {
+	readonly server: FakeServer;
+	readonly vite: VitePlugin;
+	/** The entry's absolute path: `index.css` under the server's root. */
+	readonly entry: string;
+}
+
+/**
+ * A dev server on `root`, listening, the plugin started on it, that has
+ * transformed `css` as its `index.css` — the state a page load leaves a dev
+ * server in. The file on disk is the test's to write.
+ */
+export async function servedEntry(root: string, css: string): Promise<ServedEntry> {
+	const server = fakeServer(root);
+	const vite = await startedPlugin(server, { listening: true });
+	const entry = join(root, "index.css");
+	await vite.transform(css, entry);
+	return { server, vite, entry };
+}
+
+/** The snapshot module a dev server on `root` serves once it has transformed `css` as its `index.css` ({@link servedEntry}). */
+export async function viteSnapshot(root: string, css: string): Promise<string> {
+	return (await servedEntry(root, css)).vite.snapshot();
+}
+
 /** Every message `logger` was handed to warn with, in order. */
 export function warned(logger: SpyLogger): string[] {
 	return logger.warn.mock.calls.map(([message]) => message);
 }
 
+/**
+ * Vite tags a PostCSS warning with the plugins it passed through,
+ * `[vite:css][postcss] [RI-1615] …`; the code is what follows the tags. The
+ * tags are read once the message's color codes are gone: Vite colors the
+ * warning whenever picocolors thinks the terminal takes color, which `CI` in
+ * the environment is enough for, so on a CI runner the message opens with an
+ * escape sequence rather than a tag.
+ */
+const VITE_TAGS = /^(?:\[(?!RI-)[^\]]*\]\s*)+/;
+
+/**
+ * Every message `logger` was handed to warn or error with — `warnOnce`
+ * included — in the order they were logged, each as Vite's own build reports
+ * it, its color codes and the tags Vite put ahead of its code taken off.
+ */
+export function logged(logger: SpyLogger): string[] {
+	return [logger.warn, logger.warnOnce, logger.error]
+		.flatMap((spy) =>
+			spy.mock.calls.map(([message], index) => ({
+				message,
+				at: spy.mock.invocationCallOrder[index],
+			})),
+		)
+		.sort((a, b) => a.at - b.at)
+		.map(({ message }) => stripVTControlCharacters(message).replace(VITE_TAGS, ""));
+}
+
 /** The PostCSS plugins a `config` patch injects, or none. */
-export function injectedPostcss(patch: Omit<UserConfig, "plugins"> | undefined): AcceptedPlugin[] {
+export function injectedPostcss(patch: ConfigPatch | undefined): AcceptedPlugin[] {
 	const options = patch?.css?.postcss;
 	return typeof options === "object" ? [...(options.plugins ?? [])] : [];
 }
@@ -320,3 +432,39 @@ export function injectedPostcss(patch: Omit<UserConfig, "plugins"> | undefined):
  * `\0` Vite writes as `__x00__`, under `/@id/`.
  */
 export const SNAPSHOT_URL = `/@id/${SNAPSHOT_IDS.vite.resolvedId.replace("\0", "__x00__")}`;
+
+/**
+ * The unplugin adapter's snapshot module for `root`, loaded as a bundler loads
+ * it, and the files it declared. `options` are the adapter's own, rooted at
+ * `root` unless they say otherwise.
+ */
+export async function unpluginSnapshot(
+	root: string,
+	options: RainbowIndexUnpluginOptions = { cwd: root },
+): Promise<{ code: string; watched: string[] }> {
+	const adapter = unpluginFactory(options, { framework: "esbuild", versions: {} });
+	if (Array.isArray(adapter)) throw new Error("the adapter is one plugin");
+	const load = hookHandler(adapter.load);
+	if (load === undefined) throw new Error("the adapter has no load hook");
+	const watched: string[] = [];
+	// The bundler's plugin context, as far as the hook may reach into it.
+	const context: UnpluginBuildContext & UnpluginContext = {
+		addWatchFile: (file) => {
+			watched.push(file);
+		},
+		getWatchFiles: () => watched,
+		emitFile: () => {
+			throw new Error("the snapshot module emits no file");
+		},
+		parse: () => {
+			throw new Error("the snapshot module parses nothing");
+		},
+		error: (message) => {
+			throw new Error(String(message));
+		},
+		warn: () => {},
+	};
+	const code = answerCode(await load.call(context, SNAPSHOT_IDS.unplugin.resolvedId));
+	if (code === null) throw new Error("the adapter loaded no snapshot module");
+	return { code, watched };
+}

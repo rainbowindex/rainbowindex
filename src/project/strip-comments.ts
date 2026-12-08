@@ -39,8 +39,7 @@ const NO_JOIN_NEEDED = new Set([";", ",", "(", ")", "{", "}", ":"]);
  */
 export function stripCSSComments(css: string): string {
 	if (!css.includes("/*")) return css;
-	const stripped = replaceTrivia(css, {
-		...VALUE_TEXT,
+	const stripped = replaceTrivia(css, VALUE_TEXT, {
 		comment: (start, end) => {
 			if (css.startsWith("/*!", start)) return undefined;
 			const before = css[start - 1];

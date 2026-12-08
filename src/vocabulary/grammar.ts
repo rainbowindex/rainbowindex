@@ -10,19 +10,18 @@
  * one unknown name to one of them. Every reading below is one walk,
  * {@link walkClass}, so escapes, quotes and depth are read the same way by
  * each; the variant-group expander walks group text through it too
- * (directives/variant-groups.ts). The parts those cuts make — variants, `!`,
+ * (vocabulary/groups.ts). The parts those cuts make — variants, `!`,
  * sign, an arbitrary property — are vocabulary/class-parts.ts.
  *
  * Browser-safe, importing nothing but the CSS leaves — the escape terminator,
- * the shared name class and the lexer's visitor type — the character codes and
- * the marker grammar, because `ri()` ships to the browser and this is the part
- * of the grammar it runs.
+ * the shared name class and the lexer's visitor type — and the character codes,
+ * because `ri()` ships to the browser and this is the part of the grammar it
+ * runs.
  */
 
 import { escapeEnd } from "../css/escape.js";
 import type { Visit } from "../css/lexer.js";
-import { CSS_NAME_CHARS, CSS_NAME_CLASS } from "../css/names.js";
-import { RELATIONAL_NAME_SRC } from "./markers.js";
+import { CSS_NAME_CLASS } from "../css/names.js";
 import {
 	CC_BACKSLASH,
 	CC_BRACE_CLOSE,
@@ -105,7 +104,7 @@ export function walkClass(
 /**
  * {@link walkClass} over the group text `input[from, to)`. A bracket there is a
  * value, which opens and closes no group, so each one is skipped whole where
- * {@link endOfBracket} closes it — the quotes, parens and braces inside it with
+ * {@link bracketClose} closes it — the quotes, parens and braces inside it with
  * it — and one that does not close before `to` holds the rest, as it does to the
  * class walk. A quote outside every bracket is an ordinary character: group text
  * is markup and code as much as classes. `visit` never sees an opening bracket,
@@ -177,7 +176,7 @@ function walkClassText(
 			}
 		}
 		if (kind === BRACKET_OPEN && skipBrackets) {
-			const close = endOfBracket(input, i);
+			const close = bracketClose(input, i);
 			i = close === -1 || close >= to ? to : close + 1;
 			continue;
 		}
@@ -205,17 +204,14 @@ const closesOpeningBracket: Visit = (code, _i, _parens, brackets) =>
 	code === CC_BRACKET_CLOSE && brackets === 1;
 
 /**
- * Index of the `]` closing the bracket opened at `start`, matched by bracket
- * depth alone, or -1 when it never closes. An escape and a closed quoted span
- * are skipped whole: `content-['\]']` closes after the quote, and
- * `has-[[data-x]]` after its second `]`. A paren is not counted, so
- * `p-[calc(1px]` closes, and the value reader refuses what it holds.
- *
- * The parser's arbitrary value, the variant split below and the group walk all
- * end a bracket here.
+ * The `]` that closes the `[` at `open`, or -1 when none does, matched by
+ * bracket depth alone: an escape and a closed quoted span are skipped whole, so
+ * `content-['\]']` closes after its quote, and `has-[[data-x]]` after its second
+ * `]`. A paren is not counted, so `p-[calc(1px]` closes, and the value reader
+ * refuses what it holds.
  */
-export function endOfBracket(s: string, start: number): number {
-	return walkClass(s, closesOpeningBracket, "always", start);
+export function bracketClose(text: string, open: number): number {
+	return walkClass(text, closesOpeningBracket, "always", open);
 }
 
 /**
@@ -337,7 +333,7 @@ export function splitModifier(input: string): { base: string; modifier: string |
  * it, and for the arbitrary-property validator. Compile with the `u` flag.
  *
  * The name characters are {@link CSS_NAME_CLASS}, the set the token-reference
- * reader splices too (theme/token-refs.ts `varReference`), so `p-(--café)` reads
+ * reader splices too (theme/tokens/token-refs.ts `varReference`), so `p-(--café)` reads
  * a variable whose `var(--café)` keeps its token in `:root`. It stays here
  * rather than beside that reader because the vocabulary reads only the leaves.
  */
@@ -360,57 +356,6 @@ export function varShorthand(token: string): string | null {
 // ---------------------------------------------------------------------------
 
 /**
- * The name before a variant's bracket: `data`, `group-hover`, `nth-last`.
- *
- * Its characters are {@link CSS_NAME_CLASS}, the one name set, because two
- * directives name a variant rather than a class family: an `@breakpoint` key and
- * an `@custom` name. Every name those directives accept — `café`, and the `a_b`
- * RI-1017 allows — is then a variant a class can reach. A leading `-` is out,
- * so a negative utility is never read as a variant name.
- */
-const VARIANT_NAME_RE = new RegExp(`^[\\w${CSS_NAME_CHARS}]${CSS_NAME_CLASS}*$`, "u");
-
-/** The `/name` suffix of a named group (`group-hover/item`, `group-[[x]]/item`): the anchor a marker names. */
-const VARIANT_MODIFIER_RE = new RegExp(`^/${RELATIONAL_NAME_SRC}$`, "u");
-
-/**
- * Whether `s` is spelled as a variant can be: arbitrary (one bracket, closed at
- * its end), `@`-prefixed, `*`/`**`, or a name with an optional bracket and an
- * optional named-group suffix.
- *
- * The class grammar cuts a variant at its colon however it is spelled
- * ({@link findVariantColon}); this is what the variant resolver holds the
- * variant to before it reads it (cascade/variants.ts). So `group-*`,
- * `group-hover/` and a bracket that never closes resolve to nothing, and the
- * class is reported for its unknown variant (RI-1004) instead of vanishing as
- * one unknown utility.
- */
-export function isVariantSpelling(s: string): boolean {
-	if (!s) return false;
-	if (s.charCodeAt(0) === CC_BRACKET_OPEN) return endOfBracket(s, 0) === s.length - 1;
-	if (s.startsWith("@")) return true;
-	if (s === "*" || s === "**") return true;
-	let name = s;
-	let tail = "";
-	const bracketStart = s.indexOf("[");
-	if (bracketStart !== -1) {
-		const bracketEnd = endOfBracket(s, bracketStart);
-		if (bracketEnd === -1) return false;
-		name = s.slice(0, bracketStart);
-		tail = s.slice(bracketEnd + 1);
-	} else {
-		// No bracket: the only tail a variant may carry is a named group's
-		// `/item`, which the name pattern alone would reject.
-		const slash = s.indexOf("/");
-		if (slash !== -1) {
-			name = s.slice(0, slash);
-			tail = s.slice(slash);
-		}
-	}
-	return VARIANT_NAME_RE.test(name) && (tail === "" || VARIANT_MODIFIER_RE.test(tail));
-}
-
-/**
  * Index of the colon ending the variant that starts at `from`, or -1 when
  * `input` has no variant there. A colon inside brackets, parens, an escape or a
  * closed quote is part of the variant or the value, so `data-[state=open]:` is
@@ -421,12 +366,12 @@ export function isVariantSpelling(s: string): boolean {
  *
  * Any other colon ends a variant, however what stands before it is spelled, as
  * long as something does: `group-*:p-1` is the variant `group-*` on `p-1`,
- * which the resolver refuses ({@link isVariantSpelling}), so a malformed
- * variant is reported as one rather than read into a utility nothing has. For
- * the same reason a bracket that never closes ({@link endOfBracket}) holds no
- * colon here, although the walk reads it as holding the rest of the class:
- * the split reads the class again from past its opener, so `has-[[data-x]:flex`
- * is the variant `has-[[data-x]`, its opener an ordinary character.
+ * which the variant resolver refuses, so a malformed variant is reported as one
+ * rather than read into a utility nothing has. For the same reason a bracket
+ * that never closes ({@link bracketClose}) holds no colon here, although the
+ * walk reads it as holding the rest of the class: the split reads the class
+ * again from past its opener, so `has-[[data-x]:flex` is the variant
+ * `has-[[data-x]`, its opener an ordinary character.
  */
 export function findVariantColon(input: string, from = 0): number {
 	for (let start = from; ; ) {
@@ -443,7 +388,7 @@ export function findVariantColon(input: string, from = 0): number {
 			start,
 		);
 		if (colon !== -1) return colon > from ? colon : -1;
-		if (opener === -1 || endOfBracket(input, opener) !== -1) return -1;
+		if (opener === -1 || bracketClose(input, opener) !== -1) return -1;
 		start = opener + 1;
 	}
 }

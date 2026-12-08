@@ -20,7 +20,7 @@
  * function of the parts it reads, giving back what it makes — the `@utility`
  * bodies (`utility.ts`), the theme with its per-token modifiers on
  * (`modifiers.ts`) and its animations joined to their keyframes, and where each
- * keyframes goes (`keyframes.ts`), each `@theme` block as what it carries
+ * keyframes goes (`keyframes.ts`), with each `@theme` block as what it carries
  * through (`theme-place.ts`), the custom variants a built-in answers
  * (`variants.ts`) — so the order they run in is the order their arguments are
  * made in, and `assemble.ts` puts the result together, printed by `print.ts`.
@@ -39,7 +39,7 @@ import { foldOutputs } from "./model.js";
 import { applyModifiers } from "./modifiers.js";
 import { readTailwindEntry } from "./read.js";
 import type { ManualStep } from "./steps.js";
-import { reportFontFamilies, themeBlockSplices } from "./theme-place.js";
+import { reportFontFamilies } from "./theme-place.js";
 import { settleUtilities } from "./utility.js";
 import { settleCustomVariants } from "./variants.js";
 
@@ -126,11 +126,8 @@ export function migrateTailwindCSS(input: string, options: MigrationOptions = {}
 		animations.joined,
 		options.usesKeyframesElsewhere,
 	);
-	const blocks = {
-		splices: themeBlockSplices(model.themeBlocks, sofar.handedBack, keyframes.stays),
-	};
 	const variants = settleCustomVariants(model.variants, theme, model.dark);
-	const { steps: manual, splices } = foldOutputs(sofar, blocks, keyframes, variants);
+	const { steps: manual, splices } = foldOutputs(sofar, keyframes, variants);
 
 	const customs = variants.settled.filter(({ isCustom }) => isCustom).length;
 	return {

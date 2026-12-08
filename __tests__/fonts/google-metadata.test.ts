@@ -1,5 +1,7 @@
 /**
- * The Google Fonts metadata, from the response to the URL a build emits.
+ * The Google Fonts metadata as a whole build meets it: the stylesheet URLs one
+ * build emits for the families it narrowed, and what the load reports in the
+ * build's own warning stream — in order, and within reach of `ri-disable`.
  *
  * The fixture is the shape `https://fonts.google.com/metadata/fonts` sends:
  * axes without an `ital` axis, and every file of a family listed under `fonts`
@@ -7,23 +9,17 @@
  * family has italics, and which weights a static family has.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { compileProject } from "../../src/compile/index.js";
 import type { GoogleFontResolver } from "../../src/fonts/google/index.js";
 import { consoleFromHere } from "../helpers/console.js";
-import { codesOf } from "../helpers/diagnostics.js";
-import { freshGoogleFontResolver } from "../helpers/fonts.js";
 import {
-	ALL_WEIGHTS,
+	ALL_WEIGHT_FILES,
 	type FontLoad,
 	isolatedFontLoad,
 	metadataFamily,
 	serveMetadata,
-	writeFontCache,
 } from "../helpers/google-fonts.js";
-import { ACTIVATE } from "../helpers/test-project.js";
-
-/** The files of a family with every weight, as the endpoint lists them: `100` to `900`. */
-const WEIGHTS = ALL_WEIGHTS.map(String);
+import { compileStylesheet } from "../helpers/stylesheet.js";
+import { entry } from "../helpers/test-project.js";
 
 const FAMILIES = [
 	metadataFamily(
@@ -32,7 +28,7 @@ const FAMILIES = [
 			["opsz", 14, 32],
 			["wght", 100, 900],
 		],
-		[...WEIGHTS, ...WEIGHTS.map((w) => `${w}i`)],
+		[...ALL_WEIGHT_FILES, ...ALL_WEIGHT_FILES.map((w) => `${w}i`)],
 	),
 	metadataFamily(
 		"Lato",
@@ -48,20 +44,13 @@ beforeEach(() => {
 	fonts = isolatedFontLoad();
 });
 
-/**
- * The resolver every build runs, as a new process has it, loading from the
- * test's folder: it holds the metadata for the whole process, and each test
- * here wants to load it afresh under the environment it set.
- */
-const resolver = (): Promise<GoogleFontResolver> => freshGoogleFontResolver(fonts.cwd);
+/** The classes that read every slot {@link SLOTS} declares. */
+const SLOT_CLASSES = ["font-sans", "font-serif", "font-display", "font-script"];
 
-/** Compile a stylesheet using every slot, through {@link resolver} unless the test hands one. */
+/** Build `css` as an entry, its fonts resolved by a new process's resolver unless the test hands one. */
 async function compile(css: string, resolveFonts?: GoogleFontResolver) {
-	return compileProject({
-		css: ACTIVATE + css,
-		classNames: ["font-sans", "font-serif", "font-display", "font-script"],
-		resolveImport: null,
-		resolveFonts: resolveFonts ?? (await resolver()),
+	return compileStylesheet(entry(css), SLOT_CLASSES, {
+		resolveFonts: resolveFonts ?? (await fonts.resolver()),
 	});
 }
 
@@ -77,52 +66,25 @@ const SLOTS = `@font {
 	script { family: "Molle"; from: google; }
 }`;
 
-describe("narrowing a Google slot to what its family ships", () => {
-	it("keeps the italics and lists a static family's weights", async () => {
-		serveMetadata(FAMILIES);
-		const result = await compile(SLOTS);
-		expect(codesOf(result)).toEqual([]);
-		expect(importedFamilies(result.css)).toEqual([
+describe("the URLs a build emits", () => {
+	it("keep the italics and list a static family's weights, from the network and from the cache alike", async () => {
+		const { calls } = serveMetadata(FAMILIES);
+		const online = await compile(SLOTS);
+		expect(online.codes).toEqual([]);
+		expect(importedFamilies(online.css)).toEqual([
 			"Inter:ital,wght@0,100..900;1,100..900",
 			"Lato:ital,wght@0,100;1,100;0,300;1,300;0,400;1,400;0,700;1,700;0,900;1,900",
 			"Lobster:wght@400",
 			"Molle:ital,wght@0,400;1,400",
 		]);
-	});
-
-	it("emits the same URLs from the cache as from the network", async () => {
-		const { calls } = serveMetadata(FAMILIES);
-		const online = importedFamilies((await compile(SLOTS)).css);
 		expect(calls()).toBe(1);
 
-		// A second resolver, as a second process would have: it reads the cache
-		// the first one wrote.
+		// A second process, offline: it reads the cache the first one wrote.
 		vi.stubEnv("RI_OFFLINE", "1");
 		const offline = await compile(SLOTS);
-		expect(codesOf(offline)).toEqual([]);
-		expect(importedFamilies(offline.css)).toEqual(online);
+		expect(offline.codes).toEqual([]);
+		expect(importedFamilies(offline.css)).toEqual(importedFamilies(online.css));
 		expect(calls()).toBe(1);
-	});
-
-	it("loads the metadata once per resolver, and every build reads it", async () => {
-		const { calls } = serveMetadata(FAMILIES);
-		const shared = await resolver();
-		const first = await compile(SLOTS, shared);
-		const second = await compile(SLOTS, shared);
-		expect(calls()).toBe(1);
-		expect(second.css).toBe(first.css);
-		expect(codesOf(second)).toEqual([]);
-	});
-
-	it("reads a cache written before it held weight lists as no cache", async () => {
-		// Such a cache cannot say whether a family has italics, and narrowing on
-		// it would drop them again, so the defaults stand and RI-1206 says why.
-		writeFontCache(fonts, [{ family: "Inter", variable: true, category: "sans-serif", axes: [] }]);
-		vi.stubEnv("RI_OFFLINE", "1");
-
-		const result = await compile('@font { sans { family: "Inter"; from: google; } }');
-		expect(importedFamilies(result.css)).toEqual(["Inter:ital,wght@0,100..900;1,100..900"]);
-		expect(codesOf(result)).toEqual(["RI-1206"]);
 	});
 });
 
@@ -133,27 +95,17 @@ describe("font metadata warnings in the build's warning stream", () => {
 		const css = '@font { sans { family: "Inter"; from: google; } }';
 
 		const loud = await compile(css);
-		expect(codesOf(loud)).toEqual(["RI-1206"]);
+		expect(loud.codes).toEqual(["RI-1206"]);
 
 		const quiet = await compile(`/* ri-disable RI-1206 */\n${css}`);
-		expect(codesOf(quiet)).toEqual([]);
+		expect(quiet.codes).toEqual([]);
 		expect(out.warns).toEqual([]);
 	});
 
-	it("turns the cache off for an absolute RI_CACHE_DIR, and says so offline", async () => {
+	it("says the cache is off for an absolute RI_CACHE_DIR before it says nothing was cached", async () => {
 		vi.stubEnv("RI_CACHE_DIR", `${fonts.cwd}/abs`);
 		vi.stubEnv("RI_OFFLINE", "1");
 		const result = await compile(SLOTS);
-		expect(codesOf(result)).toEqual(["RI-1208", "RI-1206"]);
-	});
-
-	it("turns the cache off for a traversing RI_CACHE_DIR, and still loads the metadata online", async () => {
-		// The metadata loads; nothing claims the fetch failed or that defaults apply.
-		const { calls } = serveMetadata(FAMILIES);
-		vi.stubEnv("RI_CACHE_DIR", "../outside");
-		const result = await compile(SLOTS);
-		expect(calls()).toBe(1);
-		expect(codesOf(result)).toEqual(["RI-1209"]);
-		expect(importedFamilies(result.css)[1]).toMatch(/^Lato:ital,wght@0,100;/);
+		expect(result.codes).toEqual(["RI-1208", "RI-1206"]);
 	});
 });

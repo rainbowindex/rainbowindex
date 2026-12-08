@@ -1,8 +1,9 @@
 import { join } from "node:path";
+import type { AcceptedPlugin } from "postcss";
 import { describe, expect, it } from "vitest";
 import { BRAND_COLOR } from "./fixture-css.js";
-import { runPostcss, runPostcssFile } from "./postcss.js";
-import { ACTIVATE, testProject } from "./test-project.js";
+import { postcssSession, runPostcss, runPostcssFile } from "./postcss.js";
+import { entry, testProject } from "./test-project.js";
 import { throwsDiagnostic } from "../helpers/diagnostics.js";
 
 describe("runPostcss", () => {
@@ -13,7 +14,7 @@ describe("runPostcss", () => {
 	});
 
 	it("compiles a stylesheet and reads back its CSS", async () => {
-		const { css, warnings, codes } = await runPostcss(`${ACTIVATE}.a {\n\t@apply px-4;\n}\n`, {
+		const { css, warnings, codes } = await runPostcss(entry(".a {\n\t@apply px-4;\n}\n"), {
 			cwd,
 		});
 		expect(css).toContain("padding-inline:");
@@ -22,7 +23,7 @@ describe("runPostcss", () => {
 	});
 
 	it("reads each warning as its text, its code and where PostCSS placed it", async () => {
-		const { warnings, codes, diagnostics } = await runPostcss(`${ACTIVATE}@slot;\n`, { cwd });
+		const { warnings, codes, diagnostics } = await runPostcss(entry("@slot;\n"), { cwd });
 		expect(codes).toEqual(["RI-1037"]);
 		expect(diagnostics).toEqual([{ code: "RI-1037", message: warnings[0], line: 2, column: 1 }]);
 	});
@@ -37,7 +38,7 @@ describe("runPostcss", () => {
 	});
 
 	it("rejects with the plugin's own error for an option it refuses", async () => {
-		await expect(runPostcss(ACTIVATE, { cwd: "relative/dir" })).rejects.toThrow(
+		await expect(runPostcss(entry(), { cwd: "/tmp/no\0pe" })).rejects.toThrow(
 			throwsDiagnostic("RI-0002"),
 		);
 	});
@@ -52,5 +53,35 @@ describe("runPostcssFile", () => {
 		const { css, dependencies } = await runPostcssFile(cwd, "src/styles.css");
 		expect(css).toContain("--color-brand-500");
 		expect(dependencies).toContain(join(cwd, "src/tokens.css"));
+	});
+});
+
+describe("postcssSession", () => {
+	it("runs one processor as often as asked, each run read as runPostcss reads one", async () => {
+		const cwd = testProject({ "src/tokens.css": BRAND_COLOR });
+		const run = postcssSession({ cwd, sources: [] }, { from: "src/styles.css" });
+		const css = '@import "./tokens.css";\n.card {\n\t@apply bg-brand-500;\n}\n';
+		const first = await run(css);
+		expect(first.css).toContain("--color-brand-500");
+		expect(first.dependencies).toContain(join(cwd, "src/tokens.css"));
+		const again = await run(css);
+		expect(again.css).toBe(first.css);
+		expect(again.codes).toEqual(first.codes);
+	});
+
+	it("takes the PostCSS plugins given, and names a relative file under `cwd`", async () => {
+		const cwd = testProject();
+		const files: (string | undefined)[] = [];
+		const seen: AcceptedPlugin = {
+			postcssPlugin: "seen",
+			Once(_root, { result }) {
+				files.push(result.opts.from);
+			},
+		};
+		const run = postcssSession([seen], { cwd });
+		const { css, codes } = await run(".a { color: red; }", "a.css");
+		expect(css).toBe(".a { color: red; }");
+		expect(codes).toEqual([]);
+		expect(files).toEqual([join(cwd, "a.css")]);
 	});
 });

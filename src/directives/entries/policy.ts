@@ -1,7 +1,9 @@
 /**
  * What a reader makes of the entries it does not take: {@link wellFormed} is
  * where a reader says it, each stating a {@link MalformedPolicy} and looping
- * over the two shapes it does take, and the policies the bodies share.
+ * over the two shapes it does take; {@link namedEntries} and
+ * {@link keyedEntries} are the loops a body of names reads its entries by; and
+ * the policies the bodies share.
  */
 
 import { type Diagnostic, diagnostic } from "../../diagnostics.js";
@@ -18,6 +20,7 @@ import type {
 	ScannedEntry,
 	EntrySpan,
 } from "./scan.js";
+import { nameOf } from "./scan.js";
 
 /**
  * RI-1054 for a `name: initial` where nothing can be removed: a body of
@@ -208,6 +211,30 @@ export function nestedBodyPolicy(report: BodyReport): MalformedPolicy {
 	};
 }
 
+/** An entry of a body of names, with its name and the report scoped to it. */
+export interface NamedEntry {
+	readonly entry: DeclarationEntry | BlockEntry;
+	readonly name: string;
+	readonly about: BodyReport;
+}
+
+/**
+ * The well-formed entries of a body of names — `@color`'s, `@font`'s,
+ * `@animate`'s — each yielded only once its name is one the theme can hold
+ * (RI-1035), so an entry's name is judged before its body is read.
+ */
+export function* namedEntries(
+	entries: Iterable<ScannedEntry>,
+	policy: MalformedPolicy,
+	report: BodyReport,
+): Generator<NamedEntry> {
+	for (const entry of wellFormed(entries, policy, report)) {
+		const about = atEntry(report, entry.at);
+		const name = nameOf(entry);
+		if (acceptsKey(about, name)) yield { entry, name, about };
+	}
+}
+
 /**
  * The `key: value` entries of a body, filtered to those a flat body can hold.
  * It is the grammar behind every scale, and behind every body of options.
@@ -226,11 +253,25 @@ export function keyValueEntries(
 	report: BodyReport,
 	own?: Partial<MalformedPolicy>,
 ): DeclarationEntry[] {
-	const out: DeclarationEntry[] = [];
+	return keyedEntries(entries, report, own).map(({ entry }) => entry);
+}
+
+/**
+ * {@link keyValueEntries}, each with the report scoped to it, for a reader
+ * that says more of an entry's value. Read whole before it is handed over, so
+ * what the flat body says of every entry comes before what a reader says of
+ * any value.
+ */
+export function keyedEntries(
+	entries: Iterable<ScannedEntry>,
+	report: BodyReport,
+	own?: Partial<MalformedPolicy>,
+): { readonly entry: DeclarationEntry; readonly about: BodyReport }[] {
+	const out: { readonly entry: DeclarationEntry; readonly about: BodyReport }[] = [];
 	for (const entry of wellFormed(entries, { ...flatPolicy(report), ...own }, report)) {
 		const about = atEntry(report, entry.at);
 		if (entry.kind === "block") about.report(leftoverBlock(report.directive, entry));
-		else if (acceptsKey(about, entry.key)) out.push(entry);
+		else if (acceptsKey(about, entry.key)) out.push({ entry, about });
 	}
 	return out;
 }

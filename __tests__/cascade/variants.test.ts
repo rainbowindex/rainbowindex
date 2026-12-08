@@ -13,13 +13,16 @@
 
 import { describe, expect, it } from "vitest";
 import { resolveVariant, resolveVariantStack } from "../../src/cascade/variants.js";
-import { relationalOf, wrapperSelector } from "../helpers/cascade.js";
 import { FIXED_VARIANTS } from "../../src/cascade/variants/fixed.js";
+import { printDeclaration } from "../../src/css/print.js";
+import { relationalOf, wrapperSelector } from "../helpers/cascade.js";
+import { spacing } from "../helpers/emitted.js";
 import { rows } from "../helpers/rows.js";
-import { compileClasses, expectRefused, ruleOf, selectorOf } from "../helpers/rules.js";
-import { defaultTheme, themeOf, withFixtures } from "../helpers/theme.js";
+import { compileClasses, expectRefused, ruleShape, selectorOf } from "../helpers/rules.js";
+import { shippedDefaults, themeOf, withFixtures } from "../helpers/theme.js";
+import { writes } from "./writes.js";
 
-const theme = defaultTheme();
+const theme = shippedDefaults();
 
 describe("a wrapper is a template, and says what it is", () => {
 	it("writes every selector against `&`, the fixed ones included", () => {
@@ -92,45 +95,45 @@ describe("a wrapper is a template, and says what it is", () => {
 });
 
 describe("the selector or at-rule each variant writes", () => {
-	it.each([
-		// pseudo-classes
-		["target:flex", ":target"],
-		["only-of-type:flex", ":only-of-type"],
-		["read-only:flex", ":read-only"],
-		["placeholder-shown:flex", ":placeholder-shown"],
-		["autofill:flex", ":autofill"],
-		["in-range:flex", ":in-range"],
-		["user-valid:flex", ":user-valid"],
-		// media
-		["light:flex", "@media (prefers-color-scheme: light)"],
-		["contrast-more:flex", "@media (prefers-contrast: more)"],
-		["contrast-less:flex", "@media (prefers-contrast: less)"],
-		["forced-colors:flex", "@media (forced-colors: active)"],
-		["inverted-colors:flex", "@media (inverted-colors: inverted)"],
-		["pointer-fine:flex", "@media (pointer: fine)"],
-		["any-pointer-coarse:flex", "@media (any-pointer: coarse)"],
-		["noscript:flex", "@media (scripting: none)"],
-		// special selectors
-		["rtl:flex", ':where(:dir(rtl), [dir="rtl"], [dir="rtl"] *)'],
-		["ltr:flex", ':where(:dir(ltr), [dir="ltr"], [dir="ltr"] *)'],
-		["open:flex", ":is([open], :popover-open, :open)"],
-		["inert:flex", ":is([inert], [inert] *)"],
-		["*:flex", ":is(.\\*\\:flex > *)"],
-		["**:flex", ":is(.\\*\\*\\:flex *)"],
-		// a bracket or a suffix
-		["peer-checked:flex", ".peer:checked ~ "],
-		["peer-[:disabled]:flex", ".peer:is(:disabled) ~ "],
-		["group-[.foo]:flex", ".group:is(.foo) "],
-		["supports-[display:grid]:flex", "@supports (display:grid)"],
-		["nth-[2n]:flex", ":nth-child(2n)"],
-		["nth-last-[1]:flex", ":nth-last-child(1)"],
-		["nth-of-type-[3]:flex", ":nth-of-type(3)"],
-		["nth-last-of-type-[2]:flex", ":nth-last-of-type(2)"],
-		["min-[600px]:flex", "@media (width >= 600px)"],
-		["max-[40rem]:flex", "@media (width < 40rem)"],
-		["in-[.parent]:flex", ":where(.parent) "],
-	])("%s writes %s", (cls, expected) => {
-		expect(ruleOf(cls)).toContain(expected);
+	writes({
+		"a pseudo-class": [
+			["target:flex", ":target"],
+			["only-of-type:flex", ":only-of-type"],
+			["read-only:flex", ":read-only"],
+			["placeholder-shown:flex", ":placeholder-shown"],
+			["autofill:flex", ":autofill"],
+			["in-range:flex", ":in-range"],
+			["user-valid:flex", ":user-valid"],
+		],
+		"a media query": [
+			["light:flex", "@media (prefers-color-scheme: light)"],
+			["contrast-more:flex", "@media (prefers-contrast: more)"],
+			["contrast-less:flex", "@media (prefers-contrast: less)"],
+			["forced-colors:flex", "@media (forced-colors: active)"],
+			["inverted-colors:flex", "@media (inverted-colors: inverted)"],
+			["pointer-fine:flex", "@media (pointer: fine)"],
+			["any-pointer-coarse:flex", "@media (any-pointer: coarse)"],
+			["noscript:flex", "@media (scripting: none)"],
+		],
+		"a special selector": [
+			["rtl:flex", ':where(:dir(rtl), [dir="rtl"], [dir="rtl"] *)'],
+			["ltr:flex", ':where(:dir(ltr), [dir="ltr"], [dir="ltr"] *)'],
+			["open:flex", ":is([open], :popover-open, :open)"],
+			["inert:flex", ":is([inert], [inert] *)"],
+			["*:flex", ":is(.\\*\\:flex > *)"],
+			["**:flex", ":is(.\\*\\*\\:flex *)"],
+		],
+		"a bracket or a suffix": [
+			["peer-checked:flex", ".peer:checked ~ "],
+			["peer-[:disabled]:flex", ".peer:is(:disabled) ~ "],
+			["supports-[display:grid]:flex", "@supports (display:grid)"],
+			["nth-[2n]:flex", ":nth-child(2n)"],
+			["nth-last-[1]:flex", ":nth-last-child(1)"],
+			["nth-of-type-[3]:flex", ":nth-of-type(3)"],
+			["nth-last-of-type-[2]:flex", ":nth-last-of-type(2)"],
+			["max-[40rem]:flex", "@media (width < 40rem)"],
+			["in-[.parent]:flex", ":where(.parent) "],
+		],
 	});
 
 	it("reads a fixed name before a prefix family", () => {
@@ -144,10 +147,6 @@ describe("the selector or at-rule each variant writes", () => {
 		rows(FIXED_VARIANTS, (name, { wrapper }) => {
 			expect(resolveVariant(name, theme)).toEqual(wrapper);
 		});
-	});
-
-	it("matches a plain arbitrary variant on the element itself, with no descendant space", () => {
-		expect(selectorOf("[p]:p-4")).toBe(".\\[p\\]\\:p-4:is(p)");
 	});
 
 	it("negates the states it names, and refuses a not- of a name it does not know", () => {
@@ -166,6 +165,41 @@ describe("the selector or at-rule each variant writes", () => {
 		// and reported as unknown, as every other one is.
 		expectRefused("nth-[2n);x{color:red}]:flex");
 	});
+});
+
+describe("an arbitrary variant", () => {
+	const MT_4 = printDeclaration("margin-block-start", spacing("4"));
+	it.each([
+		// `&` stands for the class's own selector; `_` is the descendant space.
+		["[&_p]:mt-4", [], ".\\[\\&_p\\]\\:mt-4 p", MT_4],
+		["[&>*]:flex", [], ".\\[\\&\\>\\*\\]\\:flex>*", "display: flex;"],
+		["[&:hover]:flex", [], ".\\[\\&\\:hover\\]\\:flex:hover", "display: flex;"],
+		[
+			"[@media(width>=123px)]:flex",
+			["@media(width>=123px)"],
+			".\\[\\@media\\(width\\>\\=123px\\)\\]\\:flex",
+			"display: flex;",
+		],
+		[
+			"[@supports(display:flex)]:grid",
+			["@supports(display:flex)"],
+			".\\[\\@supports\\(display\\:flex\\)\\]\\:grid",
+			"display: grid;",
+		],
+		// With no `&`, the selector matches the element itself, not a descendant.
+		["[p]:mt-4", [], ".\\[p\\]\\:mt-4:is(p)", MT_4],
+		// A selector that opens with a combinator is relative to the element.
+		["[>div]:flex", [], ".\\[\\>div\\]\\:flex >div", "display: flex;"],
+	])("compiles %s", (cls, wrappers, selector, declaration) => {
+		expect(ruleShape(cls)).toEqual({ wrappers, selector, declarations: [declaration] });
+	});
+
+	it.each(["[&{color:red}]:flex", "[@import_url(evil.css)]:flex"])(
+		"refuses %s, which would write a rule of its own, with RI-1004",
+		(cls) => {
+			expectRefused(cls, ["RI-1004"]);
+		},
+	);
 });
 
 describe("a bracket's underscores", () => {

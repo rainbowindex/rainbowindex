@@ -1,7 +1,7 @@
 // `rainbowindex/oxlint` — the lint rules as an oxlint JS plugin. See
-// `src/integrations/oxlint.ts`.
+// `src/integrations/lint/index.ts`.
 
-import plugin from "../integrations/oxlint.js";
+import plugin from "../integrations/lint/index.js";
 
-export * from "../integrations/oxlint.js";
+export * from "../integrations/lint/index.js";
 export default plugin;

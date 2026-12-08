@@ -1,0 +1,245 @@
+/*
+ * Fields: the box a field is drawn as, each of its states as a utility, and
+ * the field controls that bind those states — on a field, and on a box that
+ * holds one — with what sits beside the value, the sizes, and the looks with no
+ * box.
+ */
+
+/* Nested fields let the composite host own every edge and focus state. */
+@utility bare-field {
+	@a control-base;
+	min-width: 0;
+	width: 100%;
+	background-color: transparent;
+	color: inherit;
+	caret-color: inherit;
+	box-shadow: none;
+	outline: none;
+}
+
+/* A field at rest: a raised white control, lifted by the default shadow, with
+   a 0.5px inset edge that is clear until something colours it. Under the
+   pointer it takes `field-hover`; focused, `field-focus` rings it in the
+   accent, inside and out. */
+@utility field-box {
+	@a control-base paint-transition shadow-default inset-ring-[0.5px] inset-ring-transparent;
+	width: 100%;
+	min-width: 0;
+	background-color: var(--color-component-on-container-strong);
+	color: var(--color-primary-foreground);
+	caret-color: var(--color-secondary-foreground);
+	font-family: var(--font-sans);
+	font-weight: var(--weight-normal);
+	outline: none;
+
+	@media (forced-colors: active) {
+		forced-color-adjust: none;
+		/* biome-ignore-start lint/complexity/noImportantStyles: host hover and validation rules must keep the system palette */
+		background-color: Canvas !important;
+		color: CanvasText !important;
+		/* biome-ignore-end lint/complexity/noImportantStyles: the system palette, above */
+		@a inset-ring inset-ring-[CanvasText];
+	}
+}
+
+@utility field-hover {
+	background-color: var(--color-component-on-container-strong-hover);
+}
+
+@utility field-focus {
+	@a ring-1 ring-accent-border-focus inset-ring-accent-border-focus;
+	background-color: var(--color-component-on-container-subtle-hover);
+
+	@media (forced-colors: active) {
+		background-color: Canvas;
+		@a ring-[Highlight] inset-ring-[Highlight];
+	}
+}
+
+/* Validation tints the field and edges it in critical, and drops the lift;
+   what the field says quietly (`field-quiet-ink`) takes the critical
+   placeholder. A component applies `field-invalid-focus` after this state, so
+   a focused invalid field keeps its critical colour and gains the outer
+   ring. */
+@utility field-invalid {
+	@a shadow-none inset-ring-[0.5px] inset-ring-critical-border-subtle;
+	background-color: var(--color-critical-subtle);
+	color: var(--color-on-critical-subtle-foreground);
+	caret-color: var(--color-on-critical-subtle-foreground);
+	--field-quiet-ink: var(--color-critical-placeholder-foreground);
+
+	@media (forced-colors: active) {
+		forced-color-adjust: none;
+		@a inset-ring-2 inset-ring-[Highlight];
+	}
+}
+
+@utility field-invalid-hover {
+	background-color: var(--color-critical-subtle-hover);
+}
+
+@utility field-invalid-focus {
+	@a ring-1 ring-critical-border-subtle inset-ring-critical-border-default;
+	background-color: var(--color-critical-subtle-hover);
+}
+
+/* A field that refuses input: its own fill and ink, and the disabled ink for
+   what it says quietly too, no lift, no pointer. */
+@utility field-disabled {
+	@a shadow-none inset-ring-transparent;
+	background-color: var(--color-field-disabled);
+	color: var(--color-disabled-foreground);
+	caret-color: var(--color-disabled-foreground);
+	cursor: not-allowed;
+	user-select: none;
+	--field-quiet-ink: var(--color-disabled-foreground);
+}
+
+/* A field drawn as its own box: an `input`, a `textarea`, or the button of a
+   `select`. `field-box`, with each state applied when the control says so:
+   the hover of a field that takes input, or of a button that takes a press,
+   which an open list holds (`field-held`); the accent ring of keyboard
+   focus, which an open list drops (`field-focused`); the critical tint of
+   `aria-invalid="true"`; the grey of `:disabled`. A hover sits under
+   `:where()`, so it never outweighs focus. The placeholder takes the field's
+   quiet ink (`field-quiet-ink`), which each state sets.
+
+   `field-host` below is the same ladder, read from the field inside a box:
+   a state added to one is added to the other, in the same place, because the
+   order of the `@a` lines is the order the states win in. */
+@utility field-control {
+	@a field-box;
+	--field-quiet-ink: var(--color-tertiary-foreground);
+	@a placeholder:[color:var(--field-quiet-ink)];
+	@a field-held:field-hover;
+	@a field-focused:field-focus;
+	@a aria-invalid:field-invalid;
+	@a aria-invalid:field-held:field-invalid-hover;
+	@a aria-invalid:field-focused:field-invalid-focus;
+	@a disabled:field-disabled;
+}
+
+/* A box that holds its field beside marks or buttons of its own, such as an
+   affix, a toggle or the button of a list: the same states, read from the
+   `input` or `textarea` inside it (`host-field`). Only the field rings the
+   box, so a button in it keeps its own focus edge, and a box that refuses
+   input as a whole says so with `data-disabled`. Each line is the
+   `field-control` line above it, under the host's name for the state. */
+@utility field-host {
+	@a field-box;
+	--field-quiet-ink: var(--color-tertiary-foreground);
+	@a host-field:placeholder:[color:var(--field-quiet-ink)];
+	@a host-held:field-hover;
+	@a host-focused:field-focus;
+	@a host-invalid:field-invalid;
+	@a host-invalid:host-held:field-invalid-hover;
+	@a host-invalid:host-focused:field-invalid-focus;
+	@a host-refused:field-disabled;
+}
+
+/* The ink of what a field says quietly beside its value: a unit, a sign, the
+   value a select shows before one is chosen. It follows the field's state,
+   tertiary at rest, then the critical placeholder, then the disabled ink, inside
+   a `field-control` or a `field-host`. */
+@utility field-quiet-ink {
+	color: var(--field-quiet-ink, var(--color-tertiary-foreground));
+}
+
+/* What a field holds beside its value in its own box: a unit, a sign or a
+   currency, in the quiet ink, as wide as it is written, and out of the
+   pointer's way, so a press on it reaches the field. */
+@utility field-affix {
+	@a field-quiet-ink flex-none whitespace-pre pointer-events-none;
+}
+
+/* A control inside a field's box, such as the button that shows a password or
+   opens a list: the box's height less 4px above and below, and the box's
+   corner less the same 4px, both read from `field-size`, so a small field
+   holds a smaller control on a tighter corner. A mark inside it reads
+   `--field-inset-mark`, 16px and 12px in a small field. */
+@utility field-inset-control {
+	inline-size: calc(var(--field-height) - 8px);
+	block-size: calc(var(--field-height) - 8px);
+	border-radius: var(--field-inset-corner);
+}
+
+/* The design's four field heights, read from `data-size` on the field, or on
+   the field a box holds, the `input` or `textarea` inside it at any depth, as
+   `field-host` reads its states: `sm`, `md`, `lg` with no attribute, and `xl`,
+   the control heights of `page.css` (`--control-height-sm` and the rest), each
+   with its inset, corner and type. A finger gets the touch height
+   (`--touch-height`) at the default size, and type large enough that a phone
+   does not zoom into the field. The size lives in variables, so a box pads
+   itself or the field inside it, and a button inside it is 8px less than
+   `--field-height` (`field-inset-control`). The field a box holds counts under
+   `:where()`, so a size weighs one attribute either way. */
+@utility field-size {
+	--field-height: var(--control-height-lg);
+	--field-inline-start: 10px;
+	--field-inline-end: 8px;
+	--field-inset-corner: var(--rounded-sm);
+	--field-inset-mark: 16px;
+	@a rounded-lg text-body-sm;
+	height: var(--field-height);
+	padding-inline: var(--field-inline-start) var(--field-inline-end);
+
+	&:is([data-size="sm"], :has(:where(input, textarea)[data-size="sm"])) {
+		--field-height: var(--control-height-sm);
+		--field-inline-start: 6px;
+		--field-inline-end: 4px;
+		--field-inset-corner: var(--rounded-xs);
+		--field-inset-mark: 12px;
+		@a rounded-md text-caption-lg;
+	}
+
+	&:is([data-size="md"], :has(:where(input, textarea)[data-size="md"])) {
+		--field-height: var(--control-height-md);
+		--field-inline-start: 8px;
+		--field-inline-end: 6px;
+	}
+
+	&:is([data-size="xl"], :has(:where(input, textarea)[data-size="xl"])) {
+		--field-height: var(--control-height-xl);
+		--field-inline-start: 12px;
+		--field-inline-end: 10px;
+	}
+
+	@media (pointer: coarse) {
+		@a text-body-lg;
+
+		&:not(
+				[data-size="sm"],
+				[data-size="md"],
+				[data-size="xl"],
+				:has(:where(input, textarea):is([data-size="sm"], [data-size="md"], [data-size="xl"]))
+			) {
+			--field-height: var(--touch-height);
+		}
+	}
+}
+
+/* A field with no box at rest, for a toolbar, a table cell or a sentence that
+   is already the surface: the `ghost` look. Focus draws a 1px ring in the
+   accent, or in critical while the field is invalid, which also says so in its
+   ink; an open list draws none, as on `field-control` (`field-focused`). Apply
+   it after `field-control`. */
+@utility field-ghost {
+	@a shadow-none inset-ring-transparent bg-transparent;
+	@a hover:(bg-transparent inset-ring-transparent);
+	@a field-focused:(bg-transparent inset-ring-transparent ring-1 ring-accent-border-focus);
+	@a aria-invalid:text-on-critical-subtle-foreground;
+	@a aria-invalid:field-focused:ring-critical-border-subtle;
+	@a disabled:bg-transparent;
+}
+
+/* `field-ghost` that fills under the pointer and while it holds focus: the
+   `inline` look. The fill is one rule for both, which no named state covers,
+   so it is a nested rule. */
+@utility field-inline {
+	@a field-ghost;
+
+	&:hover:where(:read-write, button:enabled),
+	&:is(:focus-visible, [data-state="open"]) {
+		@a bg-transparent-hover;
+	}
+}

@@ -29,6 +29,20 @@ const interUrl = (values: string): string =>
 	`https://fonts.googleapis.com/css2?family=Inter:wght@${values}&display=swap`;
 
 describe("the weights a face's weight covers", () => {
+	it("keeps the descriptor as written beside the weights it covers", () => {
+		expect(readFaceWeight("400, 700")).toEqual({
+			text: "400, 700",
+			spans: [
+				{ min: 400, max: 400 },
+				{ min: 700, max: 700 },
+			],
+		});
+		expect(readFaceWeight("--theme(--weight-book inline)")).toEqual({
+			text: "--theme(--weight-book inline)",
+			spans: [],
+		});
+	});
+
 	it("reads a range either way round, a list, and one weight", () => {
 		expect(spansOf("300 900")).toEqual([{ min: 300, max: 900 }]);
 		expect(spansOf("900 300")).toEqual([{ min: 300, max: 900 }]);
@@ -47,6 +61,7 @@ describe("the weights a face's weight covers", () => {
 			{ min: 700, max: 700 },
 		]);
 		expect(readFaceWeight("heavy")).toBeNull();
+		expect(readFaceWeight("")).toBeNull();
 	});
 
 	it("reads no span from a weight that holds a call, wherever it stands", () => {

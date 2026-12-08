@@ -153,6 +153,10 @@ describe("fluid spacing", () => {
 					margin: `calc(${spaceRamp("var(--x)", "var(--x)", "calc(var(--x) * 1)", "calc(var(--x) * 2)")} * -1)`,
 				},
 			],
+			[
+				"-m-fluid-[10px]",
+				{ margin: `calc(${spaceRamp("10px", "10px", "calc(10px * 1)", "calc(10px * 2)")} * -1)` },
+			],
 			// A pair ramps between both stated steps; descending, the bounds stay in order.
 			["p-fluid-4/8", { padding: spaceRamp("1rem", "1rem", "1rem", "2rem") }],
 			["p-fluid-8/4", { padding: spaceRamp("1rem", "2rem", "-1rem", "2rem") }],
@@ -276,14 +280,14 @@ describe("every fluid family ramps across a range by one rule", () => {
 		});
 		emits(
 			[
-				"text-fluid-lg",
-				"p-fluid-4",
-				"p-fluid-4/8",
-				"p-fluid-[10px]",
-				"p-fluid-(--x)",
-				"p-fluid-4/[2rem]",
-				"m-fluid-[1rem]/[2rem]",
-			].map((cls) => [cls, null] as const),
+				["text-fluid-lg", null],
+				["p-fluid-4", null],
+				["p-fluid-4/8", null],
+				["p-fluid-[10px]", null],
+				["p-fluid-(--x)", null],
+				["p-fluid-4/[2rem]", null],
+				["m-fluid-[1rem]/[2rem]", null],
+			],
 			inverted.theme,
 		);
 	});
@@ -317,4 +321,10 @@ describe("fluid range scopes", () => {
 
 	// A scope naming no range resolves nothing, and RI-1503.
 	emits([["fluid-nope", null]], ranges, { codes: ["RI-1503"] });
+
+	it("names the range it looked for, and how to declare one", () => {
+		expect(resolveClass("fluid-nope", ranges).warnings).toEqual([
+			'[RI-1503] fluid-nope: no @fluid range named "nope". Define one with @fluid nope { min: …; max: …; }.',
+		]);
+	});
 });

@@ -5,12 +5,14 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { expectRules } from "../helpers/compiled-css.js";
 import { parsed } from "../helpers/css-parse.js";
 import { withCode } from "../helpers/diagnostics.js";
 import { parseAnimateBody } from "../helpers/directive-bodies.js";
 import { compileStylesheet } from "../helpers/stylesheet.js";
+import { entry } from "../helpers/test-project.js";
 import { readTheme } from "../helpers/theme.js";
-import { ACTIVATE } from "../helpers/test-project.js";
+import { ownEntries } from "./kit.js";
 
 /** One canonical `@animate` entry named `spin`. */
 const SPIN = `@animate {
@@ -23,7 +25,7 @@ const SPIN = `@animate {
 }`;
 
 /** One entry named `name` with `animation: <value>` and a keyframes rule called `keyframes`. */
-const entry = (name: string, value: string, keyframes = name) =>
+const animation = (name: string, value: string, keyframes = name) =>
 	`@animate {\n\t${name} {\n\t\tanimation: ${value};\n\t\t@keyframes ${keyframes} { to { opacity: 1; } }\n\t}\n}`;
 
 describe("an @animate entry", () => {
@@ -81,15 +83,15 @@ describe("an @animate entry", () => {
 		const only = readTheme(
 			"@animate {\n\tspin { animation: 1s linear infinite; &:hover { @keyframes spin { to { rotate: 1turn; } } } }\n}",
 		);
-		expect(only.theme.animations).toEqual({});
+		expect(ownEntries(only.theme, "animations")).toEqual({});
 		expect(only.theme.customUtilities.map((u) => u.name)).toEqual(["animate-spin"]);
 		expect(only.codes).toEqual(["RI-1047"]);
 	});
 
 	it("refuses keyframes named after something else (RI-1048)", () => {
-		const { theme, codes } = readTheme(entry("shimmer", "shimmer 2s linear", "shimmy"));
+		const { theme, codes } = readTheme(animation("shimmer", "shimmer 2s linear", "shimmy"));
 		expect(codes).toEqual(["RI-1048"]);
-		expect(theme.animations).toEqual({});
+		expect(ownEntries(theme, "animations")).toEqual({});
 	});
 
 	it("compiles keyframes with no name, and says Biome cannot read them (RI-1050)", async () => {
@@ -117,7 +119,7 @@ describe("an @animate entry", () => {
 		"1s steps( 4 , end ) infinite",
 		"-0.2s 1s linear(0, 0.25 75%, 1) alternate-reverse",
 	])("takes nothing in a keyword or a function call for a name: %s", (value) => {
-		const { theme, codes } = readTheme(entry("pop", value));
+		const { theme, codes } = readTheme(animation("pop", value));
 		expect(codes).toEqual([]);
 		expect(theme.animations.pop.shorthand).toBe(`pop ${value}`);
 	});
@@ -130,7 +132,7 @@ describe("an @animate entry", () => {
 		(value, other) => {
 			// A typo is valid CSS: the class resolves and never runs the entry's own
 			// keyframes.
-			const read = readTheme(entry("loading", value, "loading"));
+			const read = readTheme(animation("loading", value, "loading"));
 			expect(read.codes).toEqual(["RI-1049"]);
 			expect(withCode(read, "RI-1049")).toEqual([expect.stringContaining(`names "${other}"`)]);
 			expect(read.theme.animations.loading.shorthand).toBe(value);
@@ -198,13 +200,15 @@ describe("an @animate name", () => {
 
 		// Through a whole build: the token, the keyframes and the class.
 		const compiled = await compileStylesheet(
-			`${ACTIVATE}@animate {\n\tふわっ { animation: ふわっ 1s ease; @keyframes ふわっ { from { opacity: 0; } to { opacity: 1; } } }\n}\n`,
+			entry(
+				"@animate {\n\tふわっ { animation: ふわっ 1s ease; @keyframes ふわっ { from { opacity: 0; } to { opacity: 1; } } }\n}\n",
+			),
 			["animate-ふわっ"],
 		);
 		expect(compiled.codes).toEqual([]);
 		expect(compiled.css).toContain("--animate-ふわっ: ふわっ 1s ease;");
 		expect(compiled.css).toContain("@keyframes ふわっ");
-		expect(compiled.css).toContain(".animate-ふわっ");
+		expectRules(compiled.css, ["animate-ふわっ"]);
 		// And it is CSS a parser accepts, not just text written: lightningcss
 		// throws on a rule it cannot parse, and keeps the name it read.
 		expect(parsed(compiled.css)).toContain("@keyframes ふわっ");

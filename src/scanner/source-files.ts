@@ -37,6 +37,14 @@ export const DEFAULT_PATTERNS = Object.freeze([
 	`src/**/*.{${DEFAULT_EXTENSIONS.join(",")}}`,
 ]);
 
+/** Characters that make a path segment a pattern rather than a folder name. */
+export const GLOB_MAGIC_RE = /[*?[\]{}()!]/;
+
+/** The glob that names everything under `folder`, at the root: how a scan excludes it. */
+export function folderGlob(folder: string): string {
+	return `${folder}/**`;
+}
+
 export function isSourceFile(file: string): boolean {
 	return sourceFileExtension(file) !== null;
 }

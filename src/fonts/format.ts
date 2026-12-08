@@ -1,7 +1,6 @@
 /**
  * A font file's format, by its URL: what a file face's `format()` hint says
- * (fonts/emit.ts) and what its preload link's `type` is (fonts/preload.ts).
- * Pure: strings in, strings out.
+ * and what its preload link's `type` is. Pure: strings in, strings out.
  */
 
 import { asciiLowercase } from "../chars.js";

@@ -1,17 +1,17 @@
 /**
  * One text, one theme: the identity contract every theme-keyed cache rests on
- * (compile/analyze.ts, above `analyzeProjectCSSMemo`). An entry's compile and a
+ * (compile/analyze.ts, above `keptThemeAnalysis`). An entry's compile and a
  * module that references the same text — the entry's own inlined CSS, most of
  * the time — must hold the same object, whichever asked first.
  */
 
 import { describe, expect, it } from "vitest";
-import { analyzeEntryMemo, referencedThemeOf } from "../../src/compile/analyze.js";
-import { stylesheetOf } from "../../src/project/stylesheet.js";
+import { referencedThemeOf } from "../../src/compile/analyze.js";
 import { BRAND_COLOR } from "../helpers/fixture-css.js";
+import { keptEntryAnalysis } from "./compiled.js";
 
-/** The theme an entry's build compiles against: its analysis through the entry memo, as `compileEntry` reads it. */
-const entryTheme = (css: string) => analyzeEntryMemo(stylesheetOf(css, undefined, null)).theme;
+/** The theme an entry's build compiles against: its analysis through the entry memo. */
+const entryTheme = (css: string) => keptEntryAnalysis(css).theme;
 
 describe("a text's theme", () => {
 	it("is the entry's object when a module references it after the entry compiled", () => {

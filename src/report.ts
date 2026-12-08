@@ -6,33 +6,31 @@
  * find a problem takes a `report: Report` and calls `report.report(diagnostic(…))`.
  * A caller that wants silence passes {@link DISCARD}, one that wants to hold what
  * a call reported passes {@link collect}'s, and the console is {@link DEV_CONSOLE}
- * or {@link CONSOLE}. A compile's Report is the sink (`DiagnosticSink`, sink.ts),
- * which alone has a policy. Internally the Report is required; the public
- * functions a host calls with nothing — the editor's class extractors and
- * `expandVariantGroups` — take it optionally, and an absent one is {@link DISCARD}.
- * No signature takes a `string[]`, and no code is read back out of text.
+ * or {@link CONSOLE}. A compile's Report is the sink (`DiagnosticSink`), which
+ * alone has a policy. Internally the Report is required; a public function a
+ * host may call without one takes it optionally, and an absent one is
+ * {@link DISCARD}. No signature takes a `string[]`, and no code is read back
+ * out of text.
  */
 
 import type { DevOnlyCode, RiCode } from "./diagnostic-codes.generated.js";
 import type { Diagnostic } from "./diagnostics.js";
 import { devWarn } from "./runtime.js";
 
-/** Where a diagnostic is reported. What happens to it is the Report's policy. */
-export interface Report {
-	readonly report: (diagnostic: Diagnostic) => void;
-}
-
 /**
  * A Report that hears only the codes `C`. A function that says nothing else
  * takes one, so the console ({@link DEV_CONSOLE}) can be handed to it exactly
  * when every code it says is one the console takes. Any {@link Report} is one.
- * Both are a property, not a method, so the code is checked where a Report is
- * handed on, not only where one is called: the console handed to a function
- * that may say anything does not compile.
+ * `report` is a property, not a method, so the code is checked where a Report
+ * is handed on, not only where one is called: the console handed to a
+ * function that may say anything does not compile.
  */
 export interface ReportOf<C extends RiCode> {
 	readonly report: (diagnostic: Diagnostic<C>) => void;
 }
+
+/** Where a diagnostic of any code is reported. What happens to it is the Report's policy. */
+export type Report = ReportOf<RiCode>;
 
 /** A Report that drops everything: what a caller passes when it wants silence. */
 export const DISCARD: Report = Object.freeze({ report: () => undefined });
@@ -46,7 +44,7 @@ export interface Collector extends Report {
 /**
  * A Report that keeps every diagnostic it hears, in order: what one call
  * reported, held to be replayed or read. No dedupe, budget or `ri-disable`,
- * which are a sink's (`DiagnosticSink`, sink.ts).
+ * which are a sink's (`DiagnosticSink`).
  */
 export function collect(): Collector {
 	const found: Diagnostic[] = [];
@@ -63,21 +61,20 @@ export function collect(): Collector {
  * {@link devWarn}, so printed in development and dropped in production. No
  * dedupe, budget or `ri-disable` reaches it.
  *
- * Where a diagnostic has no build to report to: a call made at runtime
- * (`registerCustomUtility`, `recipe()`, a snapshot module), or a disk walk a
- * Node surface makes before any compile has a sink. It takes only the codes
- * docs/diagnostics.md lists as said only here ({@link DevOnlyCode}), so a code
- * the reference does not list does not compile, reported here or handed on.
+ * Where a diagnostic has no build to report to: a call made at runtime, or a
+ * disk walk a Node surface makes before any compile has a sink. It takes only
+ * the codes docs/diagnostics.md lists as said only here ({@link DevOnlyCode}),
+ * so a code the reference does not list does not compile, reported here or
+ * handed on.
  */
 export const DEV_CONSOLE: ReportOf<DevOnlyCode> = Object.freeze({
 	report: (found: Diagnostic) => devWarn(found.message),
 });
 
 /**
- * The console as a Report in every environment, production included: for the
- * `ri()` runtime's warnings (merge/inputs.ts), each of which names an answer
- * that is wrong or a class that was dropped. How often one repeats is the
- * caller's, through {@link throttled}.
+ * The console as a Report in every environment, production included: for a
+ * runtime warning that names an answer that is wrong or a class that was
+ * dropped. How often one repeats is the caller's, through {@link throttled}.
  */
 export const CONSOLE: Report = Object.freeze({
 	report: (found: Diagnostic) => console.warn(found.message),

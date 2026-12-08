@@ -1,9 +1,9 @@
 // @ts-check
 
 /**
- * What the bench's entry points share: reading their options, the sizes and
- * engines among them, and running a child process to completion. What they
- * write into `results/` is `results.mjs`'s.
+ * What the bench's entry points share: reading their options, each kind of
+ * option parsing its own value, the sizes and engines among them, and running a
+ * child process to completion.
  *
  * Every entry point is a module like any other: it exports what it computes,
  * and its command line is a `main()` that runs only when `node` was started
@@ -15,69 +15,77 @@ import { parseArgs } from "node:util";
 import { ENGINE_IDS } from "./engines/index.mjs";
 import { DEFAULT_SIZES, SIZE_IDS } from "./tree.mjs";
 
-/** @typedef {import("./engines/index.mjs").EngineId} EngineId */
-/** @typedef {import("./tree.mjs").SizeId} SizeId */
-
 /**
- * An option an entry point declares: `node:util`'s descriptor, for one value,
- * and whether the command line has to give it.
+ * An option an entry point declares, with a value: how what `node:util` read
+ * becomes the value the entry point is handed. `parse` is given undefined when
+ * the command line left the option out, and the option's name, for its errors.
  *
- * @typedef {Omit<import("node:util").ParseArgsOptionDescriptor, "multiple"> & { required?: boolean }} Option
+ * @template T
+ * @typedef {{ type: "string"; parse(value: string | undefined, name: string): T }} Option
  */
 
 /**
- * The values `readOptions` reads for `T`, by option: a boolean or a string as
- * its type says, and undefined only for an option with no default that is not
- * required.
+ * An option an entry point declares as a switch, `--name` or `--no-name`.
  *
- * @template {Record<string, Option>} T
- * @typedef {{
- *   [K in keyof T]:
- *     | (T[K]["type"] extends "boolean" ? boolean : string)
- *     | (T[K] extends { required: true } | { default: string | boolean } ? never : undefined);
- * }} Values
+ * @typedef {{ type: "boolean"; parse(value: boolean | undefined): boolean }} Flag
  */
 
 /**
  * The command line, read strictly: an option the script does not declare, or a
- * positional it does not take, throws — so a typo stops the run rather than
- * measuring the default — and so does a required option it does not give. A
- * leading `--`, which `pnpm run <script> -- …` passes through, is skipped. A
- * boolean option also takes its `--no-` spelling.
+ * positional, throws — so a typo stops the run rather than measuring the
+ * default — and so does a value its option refuses. A leading `--`, which
+ * `pnpm run <script> -- …` passes through, is skipped. A boolean option also
+ * takes its `--no-` spelling.
  *
- * @template {Record<string, Option>} T
+ * @template {Record<string, Option<unknown> | Flag>} T
  * @param {T} options
- * @param {{ positionals?: boolean; args?: readonly string[] }} [config] Whether
- *   positionals are taken, and the arguments to read, `process.argv`'s unless
- *   given.
- * @returns {{ values: Values<T>; positionals: string[] }}
+ * @param {readonly string[]} [args] The arguments to read, `process.argv`'s
+ *   unless given.
+ * @returns {{ [K in keyof T]: ReturnType<T[K]["parse"]> }} Each option's value.
  */
-export function readOptions(options, { positionals = false, args = process.argv.slice(2) } = {}) {
-	const parsed = parseArgs({
-		args: args[0] === "--" ? args.slice(1) : args,
-		options,
+export function readArgs(options, args = process.argv.slice(2)) {
+	const { values } = parseArgs({
+		args: args[0] === "--" ? args.slice(1) : [...args],
+		options: Object.fromEntries(
+			Object.entries(options).map(([name, { type }]) => [name, { type }]),
+		),
 		strict: true,
-		allowPositionals: positionals,
+		allowPositionals: false,
 		allowNegative: true,
 	});
-	const values = /** @type {Record<string, unknown>} */ (parsed.values);
-	const missing = Object.keys(options).filter(
-		(name) => options[name].required && values[name] === undefined,
+	// `node:util` read each value as its option's `type` says.
+	const read = /** @type {Record<string, any>} */ (values);
+	return /** @type {{ [K in keyof T]: ReturnType<T[K]["parse"]> }} */ (
+		Object.fromEntries(
+			Object.entries(options).map(([name, option]) => [name, option.parse(read[name], name)]),
+		)
 	);
-	if (missing.length > 0) {
-		throw new Error(`${missing.map((name) => `--${name}`).join(" and ")} must be given`);
-	}
-	return { values: /** @type {Values<T>} */ (values), positionals: parsed.positionals };
 }
 
 /**
- * An option's value as a number, which `node:util` reads as a string.
+ * A switch, `fallback` when it is left out.
  *
+ * @param {boolean} fallback
+ * @returns {Flag}
+ */
+export function flag(fallback) {
+	return { type: "boolean", parse: (value) => value ?? fallback };
+}
+
+/**
+ * A string, undefined when it is left out.
+ *
+ * @returns {Option<string | undefined>}
+ */
+export function text() {
+	return { type: "string", parse: (value) => value };
+}
+
+/**
  * @param {string} value
  * @param {string} name
- * @returns {number}
  */
-export function numberOption(value, name) {
+function toNumber(value, name) {
 	const number = Number(value);
 	if (value.trim() === "" || !Number.isFinite(number)) {
 		throw new Error(`--${name} needs a number, got ${JSON.stringify(value)}`);
@@ -86,31 +94,48 @@ export function numberOption(value, name) {
 }
 
 /**
- * An option's value as a whole number above zero: a count of runs, or of
- * milliseconds to spend, where none would measure nothing.
+ * A number, `fallback` when it is left out.
  *
- * @param {string} value
- * @param {string} name
- * @returns {number}
+ * @template {number | undefined} F
+ * @param {F} fallback
+ * @returns {Option<number | F>}
  */
-export function positiveOption(value, name) {
-	const number = numberOption(value, name);
-	if (!Number.isInteger(number) || number <= 0) {
-		throw new Error(`--${name} needs a whole number above zero, got ${JSON.stringify(value)}`);
-	}
-	return number;
+export function number(fallback) {
+	return {
+		type: "string",
+		parse: (value, name) => (value === undefined ? fallback : toNumber(value, name)),
+	};
 }
 
 /**
- * An option's value, which has to be one of `allowed`.
+ * A whole number above zero, `fallback` when it is left out: a count of runs,
+ * or of milliseconds to spend, where none would measure nothing.
  *
+ * @param {number} fallback
+ * @returns {Option<number>}
+ */
+export function positive(fallback) {
+	return {
+		type: "string",
+		parse(value, name) {
+			if (value === undefined) return fallback;
+			const number = toNumber(value, name);
+			if (!Number.isInteger(number) || number <= 0) {
+				throw new Error(`--${name} needs a whole number above zero, got ${JSON.stringify(value)}`);
+			}
+			return number;
+		},
+	};
+}
+
+/**
  * @template {string} T
  * @param {string} value
  * @param {string} name What the value is, for the error.
  * @param {readonly T[]} allowed
  * @returns {T}
  */
-export function choiceOption(value, name, allowed) {
+function oneOf(value, name, allowed) {
 	if (!allowed.includes(/** @type {T} */ (value))) {
 		throw new Error(
 			`unknown ${name} ${JSON.stringify(value)} — expected one of ${allowed.join(", ")}`,
@@ -120,45 +145,55 @@ export function choiceOption(value, name, allowed) {
 }
 
 /**
- * A comma-separated option as its items, each one of `allowed`, and at least
- * one of them.
+ * One of `allowed`, `fallback` when it is left out, and required when there is
+ * no fallback.
  *
  * @template {string} T
- * @param {string} value
- * @param {string} name What an item is, for the error.
  * @param {readonly T[]} allowed
- * @returns {T[]}
+ * @param {NoInfer<T>} [fallback]
+ * @returns {Option<T>}
  */
-export function listOption(value, name, allowed) {
-	const items = value
-		.split(",")
-		.map((item) => item.trim())
-		.filter(Boolean);
-	if (items.length === 0) throw new Error(`no ${name} given — expected ${allowed.join(", ")}`);
-	return items.map((item) => choiceOption(item, name, allowed));
+export function choice(allowed, fallback) {
+	return {
+		type: "string",
+		parse(value, name) {
+			if (value !== undefined) return oneOf(value, name, allowed);
+			if (fallback === undefined) throw new Error(`--${name} must be given`);
+			return fallback;
+		},
+	};
 }
 
 /**
- * `--sizes`: the trees to measure, comma-separated, and `DEFAULT_SIZES` when
- * the option is not given.
+ * A comma-separated list, each item one of `allowed` and at least one of them,
+ * and `fallback` when it is left out.
  *
- * @param {string | undefined} value
- * @returns {SizeId[]}
+ * @template {string} T
+ * @param {string} item What an item is, for the error.
+ * @param {readonly T[]} allowed
+ * @param {readonly NoInfer<T>[]} fallback
+ * @returns {Option<T[]>}
  */
-export function sizesOption(value) {
-	return value === undefined ? [...DEFAULT_SIZES] : listOption(value, "size", SIZE_IDS);
+function listOf(item, allowed, fallback) {
+	return {
+		type: "string",
+		parse(value) {
+			if (value === undefined) return [...fallback];
+			const items = value
+				.split(",")
+				.map((entry) => entry.trim())
+				.filter(Boolean);
+			if (items.length === 0) throw new Error(`no ${item} given — expected ${allowed.join(", ")}`);
+			return items.map((entry) => oneOf(entry, item, allowed));
+		},
+	};
 }
 
-/**
- * `--engines`: the engines to measure, comma-separated, and every engine when
- * the option is not given.
- *
- * @param {string | undefined} value
- * @returns {EngineId[]}
- */
-export function enginesOption(value) {
-	return value === undefined ? [...ENGINE_IDS] : listOption(value, "engine", ENGINE_IDS);
-}
+/** `--sizes`: the trees to measure, and `DEFAULT_SIZES` when it is left out. */
+export const sizes = () => listOf("size", SIZE_IDS, DEFAULT_SIZES);
+
+/** `--engines`: the engines to measure, and every engine when it is left out. */
+export const engines = () => listOf("engine", ENGINE_IDS, ENGINE_IDS);
 
 /**
  * Runs a command to completion: its stdout, and how long it took from spawn to

@@ -19,7 +19,7 @@ import {
 } from "../fonts/model.js";
 import type { Report } from "../report.js";
 import type { Preamble } from "./font-family.js";
-import type { SlotBody } from "./font-slot-body.js";
+import { optionIgnored, type SlotBody, WEIGHT_WORDS } from "./font-slot-body.js";
 import type { BodyReport } from "./report.js";
 
 /**
@@ -141,9 +141,10 @@ function googleDescriptors(
 	if (weight === undefined) return rest;
 	if (isSpanned(weight)) return { ...rest, weight };
 	report.report(
-		diagnostic(
-			"RI-1217",
-			`@font option "weight" in slot "${slot}" has the value "${weight.text}", which holds a call. A Google font's weight goes into its URL, where no call is compiled. Write a number, \`normal\` or \`bold\`, a range such as \`300 900\` or a list such as \`400, 700\`. The entry was ignored.`,
+		optionIgnored(
+			"weight",
+			slot,
+			`has the value "${weight.text}", which holds a call. A Google font's weight goes into its URL, where no call is compiled. ${WEIGHT_WORDS}`,
 		),
 	);
 	return rest;
@@ -234,7 +235,7 @@ function reportIgnored(
 		);
 	}
 	if (ignored.localOnly === undefined) return;
-	if (body.stated.has("preload")) {
+	if (body.preloadStated) {
 		report.report(preloadIgnored(slot, ignored.localOnly));
 	}
 	if (defaults.unicodeRange !== undefined) {

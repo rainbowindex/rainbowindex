@@ -10,35 +10,21 @@ pnpm bench --sizes=1k,10k,50k     # add the large tree (slow; see below)
 pnpm bench --engines=rainbowindex # one engine, for a before/after
 pnpm bench:cli --sizes=1k         # the shipped CLIs, end to end
 pnpm bench:profile                # where a watched rebuild's time goes
-pnpm bench:record                 # every committed table is what its rows render to
 ```
 
 Results land in `results/<date>.jsonl` (one row per line, appended, each saying
-what it was measured under), `results/<date>.md` (the table, from the last row of
-each engine and size) and `results/latest.md`. The table is also printed to
-stdout. A scenario that fails stops the run with its error, and records nothing.
-
-Every table in `results/` is what the current renderer makes of the rows beside
-it, and `pnpm bench:record` fails if one is not: a table with no rows, or one an
-older renderer wrote. After a change to how a column is *described*, `pnpm
-bench:record --write` renders them again; a change to how one is *measured*
-starts new rows instead.
-
-`results/archive/` holds the documents from before this format, as they were
-recorded, and nothing reads them. Two of them, `2026-09-07.json` and
-`2026-09-08.json`, are the rows of `results/2026-09-07.jsonl` and
-`2026-09-08.jsonl`, converted field for field; the conversion left out the
-fields the protocol no longer has (`phase`, `candidates`, `warmMaxRssKb`), whose
-values are still in the archive. The rest cannot be expressed as rows:
-`2026-09-06.json` predates the watched scenario, and the `.cli.json` documents
-record no version or environment.
+what it was measured under) and `results/<date>.md` (the table, from the last row
+of each engine and size). The table is also printed to stdout. A scenario that
+fails stops the run with its error, and records nothing. `results/` is what a run
+on your machine wrote, not part of the repository: the numbers it holds are that
+machine's.
 
 ## What is measured
 
 A cold build, three rebuild scenarios, extraction alone, the output's size, peak
-memory and class coverage. The Method section at the end of
-[results/latest.md](results/latest.md) says how each column is measured. It is
-written by the code that measures it, from the rows of the run it shows.
+memory and class coverage. The Method section at the end of each table says how
+each column is measured. It is written by the code that measures it, from the
+rows of the run it shows.
 
 ## Why it is built this way
 
@@ -189,29 +175,31 @@ here:
 ## Layout
 
 ```
-src/prng.mjs        seeded PRNG and the Zipf draw
-src/vocabulary.mjs  the utility vocabulary the fixtures are built from
-src/fixtures.mjs    the generator, its cache, and the ground-truth manifest
-src/tree.mjs        a tree once it exists: sizes, the glob, the edit target, loading it into memory
-src/engines/        the engine registry (index.mjs), one adapter per engine, and UnoCSS's configuration
-src/harness.mjs     opening an engine over a tree: the session, on either tier, proven before it is timed
-src/mutate.mjs      the edits both rebuild scenarios make
-src/protocol.mjs    the measurement record and the scenarios, shared by measure, run and table
-src/tasks.mjs       configuring tinybench and reading its results
-src/cli.mjs         options, the sizes and engines among them, and child processes
-src/results.mjs     results/: what each file is named, rows appended and read back, tables written
-src/record.mjs      the committed tables, checked against the rows they render from
-src/measure.mjs     one (engine, size, phase), in a process of its own
-src/run.mjs         orchestrator: spawns measurements, writes results
-src/table.mjs       markdown rendering, and how each column is measured
-src/cli-bench.mjs   the CLI tier
-src/parity.mjs      the Tailwind class-surface sweep
-src/profile.mjs     self time per function inside a watched rebuild
+src/vocabulary.mjs   the utility vocabulary the fixtures are built from
+src/edit-target.mjs  the file both rebuild scenarios edit: its baseline, its edits, putting it back
+src/fixtures.mjs     the generator and its cache, drawing with the seeded PRNG (../scripts/lib/prng.mjs)
+src/tree.mjs         a tree once it exists: sizes, the glob, the ground-truth manifest, loading it into memory
+src/engines/         the engine registry (index.mjs), one adapter per engine, and UnoCSS's configuration
+src/harness.mjs      opening an engine over a tree: the session, on either tier, proven before it is timed
+src/protocol.mjs     the scenarios, each on its tier, and the measurement record
+src/tasks.mjs        configuring tinybench and reading its results
+src/cli.mjs          options, each parsing its own value, and child processes
+src/format.mjs       how a duration, a size, a count and a share are written, and JSON on disk
+src/results.mjs      results/: what each file is named, rows appended and read back, the day's table
+src/measure.mjs      one (engine, size, phase), in a process of its own
+src/run.mjs          orchestrator: spawns measurements, writes results
+src/table.mjs        markdown rendering, and how each column is measured
+src/cli-bench.mjs    the CLI tier
+src/parity.mjs       the Tailwind class-surface sweep
+src/profile.mjs      self time per function inside a rebuild
 ```
 
-The entry points — `fixtures`, `measure`, `run`, `record`, `cli-bench`,
-`parity` and `profile` — export what they compute and run their command line
-only when `node` is started with them, so importing one runs nothing.
+A phase is what one measurement process runs: the cold build, or one tier's
+scenarios, so `measure.mjs --phase` takes `cold`, `library` or `watched`.
+
+The entry points — `fixtures`, `measure`, `run`, `cli-bench`, `parity` and
+`profile` — export what they compute and run their command line only when
+`node` is started with them, so importing one runs nothing.
 
 Adding an engine is an entry in `src/engines/index.mjs` — its label and package,
 the file that points it at the tree, how its watch path is reached, its CLI and,
@@ -235,7 +223,6 @@ engine pays once nor the edit is folded into the shares, and the numbers are
 **self** time — the question is which function is burning CPU, and an inclusive
 column would put the plugin's entry point on top every time and say nothing.
 
-This is the measurement that redirected Phase 8 of the plan: a 3.3× gap looked
-like a scanner problem, and the profile showed the class extractor at 0.0% of a
-watched rebuild. It is checked in so the next such question costs one command
-rather than an afternoon.
+A 3.3× gap on the watched rebuild once looked like a scanner problem, and this
+profile showed the class extractor at 0.0% of it. It is checked in so the next
+such question costs one command rather than an afternoon.

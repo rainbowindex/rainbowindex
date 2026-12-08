@@ -6,7 +6,7 @@
 import { describe, expect, it, test } from "vitest";
 import { FRACTIONAL } from "../../../src/utilities/values.js";
 import { TRANSFORMS } from "../../../src/utilities/effects/transforms.js";
-import { compileClasses } from "../../helpers/rules.js";
+import { expectEmittedInOrder } from "../../helpers/cascade.js";
 import { declsOf } from "../../helpers/resolve.js";
 import { emits, everyStatic } from "../../helpers/rows.js";
 
@@ -158,22 +158,13 @@ describe("transform statics and the whole-property values", () => {
 });
 
 describe("cascade order", () => {
-	const order = (classes: string[]) => compileClasses(classes).rules.map((rule) => rule.selector);
-
 	it("sorts the whole-property translate utilities after the axis ones", () => {
 		// `translate-none` and `translate-3d` write the `translate` shorthand as
 		// their only declaration, an axis utility as its second; sorted first, the
 		// reset would reset nothing and `translate-3d` could not add the Z axis.
 		// Tailwind's order agrees: translate-x-4, translate-z-4, translate-3d, translate-none.
-		expect(order(["translate-3d", "translate-x-4", "translate-z-4"])).toEqual([
-			".translate-x-4",
-			".translate-z-4",
-			".translate-3d",
-		]);
-		expect(order(["translate-none", "translate-x-4"])).toEqual([
-			".translate-x-4",
-			".translate-none",
-		]);
+		expectEmittedInOrder(["translate-x-4", "translate-z-4", "translate-3d"]);
+		expectEmittedInOrder(["translate-x-4", "translate-none"]);
 	});
 
 	test.each([
@@ -181,6 +172,6 @@ describe("cascade order", () => {
 		["scale-none", "scale-110"],
 		["transform-none", "skew-x-3"],
 	])("sorts %s after %s", (reset, value) => {
-		expect(order([reset, value])).toEqual([`.${value}`, `.${reset}`]);
+		expectEmittedInOrder([value, reset]);
 	});
 });

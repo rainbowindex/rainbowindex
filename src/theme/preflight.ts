@@ -7,8 +7,6 @@
  *   @preflight off;               → disable entirely
  */
 
-import { wrapBlock } from "../css/print.js";
-
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -37,7 +35,10 @@ export function perPreflightCategory<T>(value: T): Record<PreflightCategory, T> 
 	>;
 }
 
-export const DEFAULT_PREFLIGHT: PreflightConfig = perPreflightCategory(true);
+/** Every preflight category on, as a theme starts. Frozen: every theme copies it. */
+export const DEFAULT_PREFLIGHT: Readonly<PreflightConfig> = Object.freeze(
+	perPreflightCategory(true),
+);
 
 // ---------------------------------------------------------------------------
 // Module Definitions
@@ -309,16 +310,8 @@ export function preflightModules(
 
 /**
  * The preflight sheet: each module under a comment naming it, or nothing for
- * no module.
- *
- * It sits in the `base` layer, so everything else on the page outranks a reset
- * whatever its specificity: an unlayered rule of the app's, a utility, and a
- * skin in a `components` layer, which an unlayered `button { padding: 0 }` would
- * otherwise beat. `layered` false leaves the layer to `@cascade`, which already
- * puts the base sections in one.
+ * no module. Printed bare: the compile decides the layer it stands in.
  */
-export function printPreflight(enabled: readonly PreflightModule[], layered = true): string {
-	if (enabled.length === 0) return "";
-	const css = enabled.map((m) => `/* preflight: ${m.name} */\n${m.css}`).join("\n\n");
-	return layered ? wrapBlock("@layer base", css) : css;
+export function printPreflight(enabled: readonly PreflightModule[]): string {
+	return enabled.map((m) => `/* preflight: ${m.name} */\n${m.css}`).join("\n\n");
 }

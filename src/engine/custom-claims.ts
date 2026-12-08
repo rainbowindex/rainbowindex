@@ -14,7 +14,7 @@ import type { ResolvedTheme } from "../theme/resolved-theme.js";
 import { resolvePropsWith } from "../merge/resolve.js";
 import { type CompilationSnapshot, DEFER, type UtilityClaim } from "../merge/snapshot.js";
 import { weakMemo } from "../memo.js";
-import { MAX_CUSTOM_APPLY_DEPTH } from "../utilities/custom.js";
+import { APPLY_ROOT, type ApplyPath, type ApplyStep, enterApply } from "../utilities/custom.js";
 import { matchCustomUtility, parsedBody } from "../utilities/custom-index.js";
 import { resolveUtility } from "../utilities/index.js";
 import { parseUtility } from "../utilities/parser.js";
@@ -131,11 +131,11 @@ const NOTHING_APPLIED: AppliedClaim = () => [];
  * it reads, a space between claims the children's margins. A class this theme
  * emits nothing for claims nothing, whatever a table says of its name.
  *
- * The walk reads each body along its own path, as the resolver expands it
- * (utilities/custom.ts), so a claim agrees with the emitted CSS where the
- * resolver cuts: a utility met again is a cycle, whose class adds nothing, and a
- * body at {@link MAX_CUSTOM_APPLY_DEPTH} keeps its own declarations and applies
- * nothing. Both cuts bound the walk.
+ * The walk enters each body by the resolver's own cut policy ({@link enterApply}),
+ * so a claim agrees with the emitted CSS where the resolver cuts: a utility met
+ * again is a cycle, whose class adds nothing, and a body past the depth the
+ * resolver allows keeps its own declarations and applies nothing. Both cuts
+ * bound the walk.
  *
  * `builtins` is the snapshot of the theme's names with no project claim in it:
  * the built-in claims, read with this theme's colours and sizes.
@@ -147,23 +147,22 @@ export function customClaims(
 	const emits = weakMemo(
 		(parsed: ParsedUtility) => resolveUtility(parsed, theme, DISCARD) !== null,
 	);
-	const reading = new Set<CustomUtility>();
-	const appliedClaim: AppliedClaim = (parsed) => {
-		if (!emits(parsed)) return [];
-		const match = matchCustomUtility(parsed, theme);
-		if (match !== null) {
-			if (reading.has(match.cu)) return [];
-			const claim = claimOf(match.cu);
-			if (claim.kind === "props") return claim.props;
-		}
-		return resolvePropsWith(parsed.base, builtins);
-	};
-	const claimOf = (cu: CustomUtility): UtilityClaim => {
-		const applied = reading.size < MAX_CUSTOM_APPLY_DEPTH ? appliedClaim : NOTHING_APPLIED;
-		reading.add(cu);
-		const claim = customUtilityClaim(cu, theme, applied);
-		reading.delete(cu);
-		return claim;
-	};
-	return claimOf;
+	/** What a class applied at `path` claims. */
+	const appliedAt =
+		(path: ApplyPath): AppliedClaim =>
+		(parsed) => {
+			if (!emits(parsed)) return [];
+			const match = matchCustomUtility(parsed, theme);
+			if (match !== null) {
+				const step = enterApply(path, match.cu);
+				if (step.kind === "cycle") return [];
+				const claim = claimAt(match.cu, step);
+				if (claim.kind === "props") return claim.props;
+			}
+			return resolvePropsWith(parsed.base, builtins);
+		};
+	/** `cu`'s claim, its body entered by `step`: a cut body applies nothing. */
+	const claimAt = (cu: CustomUtility, step: ApplyStep): UtilityClaim =>
+		customUtilityClaim(cu, theme, step.kind === "entered" ? appliedAt(step.path) : NOTHING_APPLIED);
+	return (cu) => claimAt(cu, enterApply(APPLY_ROOT, cu));
 }

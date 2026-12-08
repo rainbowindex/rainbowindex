@@ -1,22 +1,27 @@
 // @ts-check
 
 /**
- * The claim tables' model: how the engine is read for what a class emits, what
- * a ledger entry does to a claim, how a stale entry is caught, and how a table
- * is written out. `generate-claims.mjs` derives both tables through it, and
- * `__tests__/merge/merge-parity-props.test.ts` reads what an entry allows from
- * the same {@link applyOverrides} the tables are written with.
+ * The claim tables' model: how the engine is read for what a class emits, the
+ * surface it is probed on, what a ledger entry does to a claim, how a stale
+ * entry is caught, and how a table is written out. `generate-claims.mjs`
+ * derives both tables through it, and the slot readers are read off the same
+ * probe surface. What an entry allows a claim to differ by is
+ * {@link allowanceOf}, read off the same effects the tables are written with.
  */
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 // The engine's own modules, read where `ri()` and the build read them. A script
 // that imports this runs with `./engine.mjs` preloaded, which resolves them.
 import { analyzeProjectCSS } from "../../src/compile/analyze.js";
 import { encodeClaimGroup, namespacedClaim, readPrefixKey } from "../../src/merge/claim-codec.js";
 import { DISCARD } from "../../src/report.js";
+import { BARE_VALUE, joinRoot } from "../../src/utilities/build.js";
+import { FAMILY_PROBE_VALUES } from "../../src/utilities/custom-probes.js";
 import { resolveUtility } from "../../src/utilities/index.js";
 import { parseUtility } from "../../src/utilities/parser.js";
-import { moduleDoc } from "./generated.mjs";
 import { wrapComment, wrapDocComment } from "./layout.mjs";
+import { ROOT } from "./repo.mjs";
 
 /**
  * What an override does to the properties a class emits.
@@ -85,6 +90,63 @@ export function overridesFor(ledger, key) {
  * @param {string} themeCss
  */
 export const claimTheme = (themeCss) => analyzeProjectCSS(themeCss).theme;
+
+/**
+ * The theme every root is probed under: the Tailwind preset, which names every
+ * scale a reading can need — sizes, weights, shadows and radii with a DEFAULT,
+ * colours — plus a fluid range, so the fluid roots emit. Read when asked, so
+ * importing this reads nothing.
+ */
+export const probeTheme = () =>
+	claimTheme(`${readFileSync(join(ROOT, "src/styles/tailwind.css"), "utf8")}
+@fluid { min: 20rem; max: 80rem; }
+@fluid card { min: 20rem; max: 60rem; }
+`);
+
+/**
+ * The arbitrary values every root is probed with, besides the engine's own
+ * family probes: each spelling of an arbitrary value a family reads, and a
+ * reading can be told apart by. None carries a `/modifier`, which changes what
+ * a value emits (an alpha slot beside a shadow), not what it is claimed by: a
+ * generator that reads one adds it.
+ */
+const ARBITRARY_SHAPES = [
+	"[3px]",
+	"[50%]",
+	"[1.5]",
+	"[45deg]",
+	"[red]",
+	"[#fff]",
+	"[rgb(0_0_0)]",
+	"[var(--x)]",
+	"(--x)",
+	"[color:var(--x)]",
+	"(color:--x)",
+	"[length:var(--x)]",
+	"(length:--x)",
+	"[number:2]",
+	"[percentage:50%]",
+	"[url(/a.png)]",
+	"[image:url(/a.png)]",
+	"[linear-gradient(red,blue)]",
+	"[family-name:Inter]",
+	"['Inter',_serif]",
+	"[0_1px_2px_red]",
+	"[circle_at_top]",
+	"[50%_30%]",
+	"[to_bottom]",
+	"[auto]",
+];
+
+/**
+ * The classes a root is probed by: the bare root, and the root under each family
+ * probe and each arbitrary shape. A generator adds its own spellings on top.
+ *
+ * @param {string} root
+ * @returns {string[]}
+ */
+export const rootProbes = (root) =>
+	[BARE_VALUE, ...FAMILY_PROBE_VALUES, ...ARBITRARY_SHAPES].map((value) => joinRoot(root, value));
 
 /**
  * The properties a class emits, in emission order, without repeats; null when
@@ -271,18 +333,28 @@ export function groupByClaim(claims) {
 }
 
 /**
- * A table's groups as the generated module exports them: `export const <name>`,
- * then one string per group in the engine's encoding (`encodeClaimGroup`),
- * under the reasons the ledger gives for its keys as comments. A reason is
- * written once in the table, above the first key it is for.
+ * A claim table as the generated module exports it: its doc comment, which
+ * states the encoding, then `export const <name>`, one string per group in the
+ * engine's encoding (`encodeClaimGroup`, merge/claim-codec.ts, which
+ * merge/claim-tables.ts decodes), under the reasons the ledger gives for its
+ * keys as comments. A reason is written once in the table, above the first key
+ * it is for.
  *
- * @param {string} name
+ * @param {string} name The exported table's name.
  * @param {readonly { claim: readonly string[]; keys: readonly string[] }[]} groups
  * @param {readonly LedgerEntry[]} ledger
+ * @param {string} keyedBy What a key is, as the encoding paragraph names it.
  * @returns {string[]} Lines.
  */
-function renderClaimGroups(name, groups, ledger) {
-	const out = [`export const ${name}: readonly string[] = [`];
+export function claimTableLines(name, groups, ledger, keyedBy) {
+	const out = [
+		"/**",
+		...wrapDocComment(
+			`One entry per distinct claim, in the encoding \`encodeClaimGroup\` (merge/claim-codec.ts) writes and merge/claim-tables.ts decodes: the properties, \`|\`, then every ${keyedBy} that claims exactly those, so each name is still a literal string in this file, which is what a grep for a class has to find. A \`~family:\` prefix on a property scopes the claim to that family's merge key, partitioning the property instead of renaming it: two families that write one property on different elements must not annihilate each other.`,
+		),
+		" */",
+		`export const ${name}: readonly string[] = [`,
+	];
 	/** @type {Set<LedgerEntry>} */
 	const written = new Set();
 	for (const { claim, keys } of groups) {
@@ -297,57 +369,4 @@ function renderClaimGroups(name, groups, ledger) {
 	}
 	out.push("];");
 	return out;
-}
-
-/**
- * A claim table's generated module: its header, what it holds `before` the
- * table, the table, and what it holds `after`. Both tables are written here, so
- * the contract a header states and the encoding the table is in are worded once:
- * the encoding is `encodeClaimGroup`'s (merge/claim-codec.ts), which
- * merge/claim-tables.ts decodes.
- *
- * @param {object} table
- * @param {string} table.url The generator's `import.meta.url`.
- * @param {readonly string[]} table.lead The header's first lines: what the table is.
- * @param {string} table.emitter What emits the properties a claim is: "the resolvers", "the generators".
- * @param {string} table.of What one claim is for: "that class", "the probes of that reading".
- * @param {string} table.keyedBy What a key is, as the encoding paragraph names it.
- * @param {readonly string[]} [table.tail] The header's last lines.
- * @param {string} table.name The exported table's name.
- * @param {readonly { claim: readonly string[]; keys: readonly string[] }[]} table.groups
- * @param {readonly LedgerEntry[]} table.ledger
- * @param {readonly string[]} [table.before] Lines between the header and the table.
- * @param {readonly string[]} [table.after] Lines after the table.
- * @returns {string}
- */
-export function renderClaimTable({
-	url,
-	lead,
-	emitter,
-	of,
-	keyedBy,
-	tail = [],
-	name,
-	groups,
-	ledger,
-	before = [],
-	after = [],
-}) {
-	return [
-		...moduleDoc(url, {
-			lead,
-			why: `every claim below is the set of properties ${emitter} emit for ${of}, so the engine and its claim cannot drift apart. The deliberate exceptions, and the reason each one exists, live in \`scripts/claims/ledgers.mjs\`.`,
-			tail,
-		}),
-		"",
-		...before,
-		"/**",
-		...wrapDocComment(
-			`One entry per distinct claim, in the encoding \`encodeClaimGroup\` (merge/claim-codec.ts) writes and merge/claim-tables.ts decodes: the properties, \`|\`, then every ${keyedBy} that claims exactly those, so each name is still a literal string in this file, which is what a grep for a class has to find. A \`~family:\` prefix on a property scopes the claim to that family's merge key, partitioning the property instead of renaming it: two families that write one property on different elements must not annihilate each other.`,
-		),
-		" */",
-		...renderClaimGroups(name, groups, ledger),
-		"",
-		...after,
-	].join("\n");
 }

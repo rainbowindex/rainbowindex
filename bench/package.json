@@ -9,8 +9,7 @@
 		"bench:fixtures": "node src/fixtures.mjs",
 		"bench:cli": "node src/cli-bench.mjs",
 		"bench:parity": "node src/parity.mjs",
-		"bench:profile": "node src/profile.mjs",
-		"bench:record": "node src/record.mjs"
+		"bench:profile": "node src/profile.mjs"
 	},
 	"engines": {
 		"node": "^20.19.0 || >=22.12.0"

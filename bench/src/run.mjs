@@ -5,8 +5,8 @@
  *
  * Spawns `measure.mjs` once per (engine, size, phase) so no engine is timed in
  * a process another has already warmed, collects the record each run emits,
- * appends a row per pair to the day's results and writes the day's table from
- * them (`results.mjs`).
+ * appends a row per pair to the day's rows and writes the day's table from
+ * them.
  *
  *   pnpm bench                          # 1k and 10k, all three engines
  *   pnpm bench --sizes=1k,10k,50k       # add the large tree
@@ -16,11 +16,19 @@
 
 import { fileURLToPath } from "node:url";
 import { isMain } from "../../scripts/lib/repo.mjs";
-import { enginesOption, positiveOption, readOptions, sizesOption, spawnCollect } from "./cli.mjs";
-import { ensureFixtures } from "./fixtures.mjs";
-import { readResult, rowTasks, TIMED_PHASES } from "./protocol.mjs";
-import { appendRows, environment, rowsFile, today, writeDayTable } from "./results.mjs";
-import { ms } from "./table.mjs";
+import { engines, positive, readArgs, sizes, spawnCollect } from "./cli.mjs";
+import { prepareSizes } from "./fixtures.mjs";
+import { ms } from "./format.mjs";
+import { readResult, rowTasks, TIMED_TIERS } from "./protocol.mjs";
+import {
+	appendRows,
+	dayTable,
+	environment,
+	rowsFile,
+	tableFile,
+	today,
+	writeResults,
+} from "./results.mjs";
 import { BENCH_ROOT } from "./tree.mjs";
 
 /** @typedef {import("./engines/index.mjs").EngineId} EngineId */
@@ -55,7 +63,7 @@ export function fastestCold(samples) {
  *
  * @template {Phase} P
  * @param {{ engine: EngineId; size: SizeId; phase: P }} measurement
- * @param {number} benchMs How long a timed phase runs each task for.
+ * @param {number} benchMs How long a tier's measurement runs each task for.
  * @returns {Promise<MeasureResult & { phase: P }>}
  */
 async function spawnMeasure({ engine, size, phase }, benchMs) {
@@ -80,33 +88,23 @@ function printTasks(tasks) {
 }
 
 async function main() {
-	const { values } = readOptions({
-		sizes: { type: "string" },
-		engines: { type: "string" },
-		"cold-runs": { type: "string", default: "3" },
-		"bench-ms": { type: "string", default: "1500" },
+	const options = readArgs({
+		sizes: sizes(),
+		engines: engines(),
+		"cold-runs": positive(3),
+		"bench-ms": positive(1500),
 	});
-	const sizes = sizesOption(values.sizes);
-	const engines = enginesOption(values.engines);
-	const coldRuns = positiveOption(values["cold-runs"], "cold-runs");
-	const benchMs = positiveOption(values["bench-ms"], "bench-ms");
-
-	// Generate every tree up front, so the first measurement of a size is not the
-	// one that reports generating it.
-	for (const size of sizes) {
-		const fixture = await ensureFixtures(size);
-		console.log(
-			`fixtures ${size}: ${fixture.files.toLocaleString("en-US")} files ${fixture.generated ? "generated" : "cached"}`,
-		);
-	}
+	const coldRuns = options["cold-runs"];
+	const benchMs = options["bench-ms"];
+	await prepareSizes(options.sizes);
 
 	const date = today();
 	const env = environment();
 	/** @type {BenchRow[]} */
 	const rows = [];
 
-	for (const size of sizes) {
-		for (const engine of engines) {
+	for (const size of options.sizes) {
+		for (const engine of options.engines) {
 			process.stdout.write(`  ${size} ${engine} cold`);
 			/** @type {ColdResult[]} */
 			const samples = [];
@@ -116,13 +114,13 @@ async function main() {
 				samples.push(sample);
 			}
 
-			// One child per timed phase, in the order the scenarios name them, and the
-			// row holds exactly every scenario's task (`rowTasks`).
+			// One child per tier, in the order the scenarios name them, and the row
+			// holds exactly every scenario's task (`rowTasks`).
 			/** @type {Record<string, TaskResult>} */
 			const tasks = {};
-			for (const phase of TIMED_PHASES) {
-				process.stdout.write(` | ${phase}`);
-				const measured = await spawnMeasure({ engine, size, phase }, benchMs);
+			for (const tier of TIMED_TIERS) {
+				process.stdout.write(` | ${tier}`);
+				const measured = await spawnMeasure({ engine, size, phase: tier }, benchMs);
 				printTasks(measured.tasks);
 				Object.assign(tasks, measured.tasks);
 			}
@@ -135,7 +133,8 @@ async function main() {
 	// Rows are the record: a partial run adds to the day's, and the table shows the
 	// last row of each (size, engine) pair.
 	const appended = await appendRows(rowsFile(date), rows);
-	const { table, written } = await writeDayTable(date);
+	const table = await dayTable(date);
+	const written = await writeResults({ [tableFile(date)]: table });
 
 	console.log("");
 	console.log(table);

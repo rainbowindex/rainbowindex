@@ -29,7 +29,7 @@
  *
  * Without the set — one open document, a `postcss.process()` with no `from` —
  * the answer is a guess from one file ({@link isEntry}).
- * `__tests__/project/entry-model.test.ts` is the table of shapes. IO-free: the
+ * `__tests__/project/entry/model.test.ts` is the table of shapes. IO-free: the
  * caller passes the resolver.
  */
 

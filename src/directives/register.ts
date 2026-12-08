@@ -1,10 +1,10 @@
 /** `@register`: custom-property registrations, which the build emits as `@property` rules. */
 
-import { trimCSSWhitespace } from "../chars.js";
+import { trimCSSWhitespace } from "../css/whitespace.js";
 import { unquote } from "../css/escape.js";
 import { commaList } from "../css/top-level.js";
 import { type Diagnostic, diagnostic } from "../diagnostics.js";
-import type { PropertyRegistration } from "../theme/resolved-theme.js";
+import type { PropertyRegistration } from "../css/print.js";
 import { emptyEntry, keyValueEntries, splitDashed } from "./entries/policy.js";
 import type { ResolveContext } from "./foundation.js";
 import {
@@ -14,7 +14,7 @@ import {
 	type OptionSchema,
 	option,
 	readOptions,
-	writtenKeys,
+	unknownKey,
 } from "./options.js";
 
 /** A registration's descriptors, as `@property` names them. */
@@ -24,28 +24,26 @@ interface Descriptors {
 	"initial-value"?: string;
 }
 
-const DESCRIPTORS: OptionSchema<Descriptors>["options"] = {
-	syntax: option(anyValue),
-	inherits: option(aFlag, (key, value) =>
-		diagnostic(
-			"RI-1031",
-			`Invalid @register ${key} "${value}". Use ${FLAG_WORDS}. The entry was ignored.`,
-		),
-	),
-	"initial-value": option(anyValue),
-};
-
 /**
  * A registration's descriptors. Any key starting with `--` is a property of
  * its own instead, whose value is its `initial-value`; the schema never sees
  * those.
  */
 const REGISTER_OPTIONS: OptionSchema<Descriptors> = {
-	options: DESCRIPTORS,
-	unknown: (key) =>
+	options: {
+		syntax: option(anyValue),
+		inherits: option(aFlag, (key, value) =>
+			diagnostic(
+				"RI-1031",
+				`Invalid @register ${key} "${value}". Use ${FLAG_WORDS}. The entry was ignored.`,
+			),
+		),
+		"initial-value": option(anyValue),
+	},
+	unknown: (key, _value, _about, takes) =>
 		diagnostic(
 			"RI-1031",
-			`Unknown @register entry "${key}". Use ${writtenKeys(DESCRIPTORS).join(", ")} or a "--custom-property: <initial>" entry.`,
+			`Unknown @register entry "${key}". Use ${takes("or", ['a "--custom-property: <initial>" entry'])}.`,
 		),
 };
 
@@ -93,7 +91,7 @@ export function readRegister({ prelude, entries, report }: ResolveContext): Prop
 	// the shared definition.
 	const [bodyNames, descriptorEntries] = splitDashed(
 		keyValueEntries(entries, report, {
-			stray: ({ text }) => ({ say: REGISTER_OPTIONS.unknown(text, "", report.directive) }),
+			stray: ({ text }) => ({ say: unknownKey(REGISTER_OPTIONS, text, "", report.directive) }),
 			empty: (entry) =>
 				entry.key.startsWith("--")
 					? { read: entry }

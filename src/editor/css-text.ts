@@ -5,12 +5,19 @@
  *
  * Each is the lexer's own reading (css/lexer.ts), under the stylesheet rule: a
  * string ends at its line, `//` is a comment only where a statement could
- * start, and a backslash escapes what follows it.
+ * start, and a backslash escapes what follows it. An editor reader that reads
+ * its text under another of the lexer's presets blanks it with
+ * {@link blankTriviaUnder}, naming the preset.
  */
 
 import { CC_STAR, isCSSLineBreak } from "../chars.js";
 import { blankSpan, replaceTrivia } from "../css/comments.js";
-import { closingBrace as closingBraceIn, eachTrivia, STYLESHEET } from "../css/lexer.js";
+import {
+	closingBrace as closingBraceIn,
+	eachTrivia,
+	type LexOptions,
+	STYLESHEET,
+} from "../css/lexer.js";
 
 /** A comment or a string in a stylesheet, delimiters included. */
 export interface CssTrivia {
@@ -61,8 +68,17 @@ export interface BlankTriviaOptions {
  * `@apply` in a comment, the `}` in `content: "}"`.
  */
 export function blankTrivia(css: string, options: BlankTriviaOptions = {}): string {
+	return blankTriviaUnder(css, STYLESHEET, options);
+}
+
+/** {@link blankTrivia}, with comments and strings found as `preset` finds them. */
+export function blankTriviaUnder(
+	css: string,
+	preset: LexOptions,
+	options: BlankTriviaOptions = {},
+): string {
 	const blank = blankSpan(css, options);
-	return replaceTrivia(css, { ...STYLESHEET, comment: blank, string: blank });
+	return replaceTrivia(css, preset, { comment: blank, string: blank });
 }
 
 /**

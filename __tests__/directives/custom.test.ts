@@ -8,8 +8,8 @@ import { parseCustomVariantDirective } from "../../src/directives/custom.js";
 import { hearing } from "../helpers/diagnostics.js";
 import { readTheme, themeOf } from "../helpers/theme.js";
 
-/** `@custom <prelude> { <body> }` as its parser reads it, and what it reported. */
-function variantOf(body: string, prelude: string | undefined = "v") {
+/** `@custom <prelude> { <body> }` as its parser reads it, and what it reported; no prelude is `undefined`. */
+function variantOf(body: string, prelude: string | undefined) {
 	const {
 		value: parsed,
 		warnings,
@@ -28,13 +28,11 @@ describe("an @custom variant", () => {
 
 	it("is refused without a name, and says so (RI-1017)", () => {
 		// It used to be dropped without a word: a directive the author can see in
-		// the file and the theme does not hold. (This test passed `undefined` to
-		// `variantOf`, whose default prelude then named the variant `v`.)
-		const read = hearing((report) =>
-			parseCustomVariantDirective("&:hover { @slot; }", undefined, report),
-		);
-		expect(read.value).toBeNull();
-		expect(read.codes).toEqual(["RI-1017"]);
+		// the file and the theme does not hold.
+		expect(variantOf("&:hover { @slot; }", undefined)).toMatchObject({
+			parsed: null,
+			codes: ["RI-1017"],
+		});
 	});
 
 	it.each([
@@ -103,7 +101,7 @@ describe("an @custom block: one at-rule around one selector list", () => {
 			},
 		],
 	])("reads %s", (_label, body, expected) => {
-		expect(variantOf(body)).toEqual({ parsed: expected, warnings: [], codes: [] });
+		expect(variantOf(body, "v")).toEqual({ parsed: expected, warnings: [], codes: [] });
 	});
 
 	it.each([
@@ -114,12 +112,13 @@ describe("an @custom block: one at-rule around one selector list", () => {
 		["text after the block", "&:hover { @slot; } color: red;"],
 		["a bare @slot with nothing around it", "@slot;"],
 	])("refuses %s (RI-1052)", (_label, body) => {
-		expect(variantOf(body)).toMatchObject({ parsed: null, codes: ["RI-1052"] });
+		expect(variantOf(body, "v")).toMatchObject({ parsed: null, codes: ["RI-1052"] });
 	});
 
 	it("counts the at-rule against the selector limit (RI-1016)", () => {
 		const { parsed, codes } = variantOf(
 			`@media (min-width: 1px) {\n\t&:is(${".x".repeat(1_000)}) { @slot; }\n}`,
+			"v",
 		);
 		expect(parsed).toBeNull();
 		expect(codes).toEqual(["RI-1016"]);

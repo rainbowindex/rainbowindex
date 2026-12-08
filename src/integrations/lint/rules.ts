@@ -19,10 +19,15 @@
  * them, and ignored where it does not.
  */
 
-import type { ClassCheckOptions } from "../../editor/class-checks.js";
+import type { ClassCheckOptions, ClassProblem } from "../../editor/class-checks.js";
 import type { ClassCandidate } from "../../scanner/sinks.js";
 import { isSourceFile } from "../../scanner/source-files.js";
-import { type OptionFields, optionSchema, readOptions } from "../options.js";
+import {
+	type OptionFields,
+	optionSchema,
+	projectRoot,
+	readIntegrationOptions,
+} from "../options.js";
 import type { EditorSession } from "../../editor/session.js";
 import { getProjectTheme, type ThemeSourceOptions } from "./theme.js";
 
@@ -116,15 +121,16 @@ interface ThemeRuleOptions extends ThemeSourceOptions, ClassCheckOptions {}
  * a rule's options against its schema before `create` runs; Oxlint hands them over
  * as written. So the option is read key by key (integrations/options.ts), and a key
  * the schema does not name, or a value of another type, is RI-0002 naming it —
- * what a host shows when a rule's `create` throws.
+ * what a host shows when a rule's `create` throws. The project is the folder
+ * `cwd` names, or the linter's own.
  */
-function optionsOf(context: LintContext): ThemeRuleOptions {
-	const options = readOptions<ThemeRuleOptions>(
+function optionsOf(context: LintContext): ThemeRuleOptions & { readonly cwd: string } {
+	const options = readIntegrationOptions<ThemeRuleOptions>(
 		context.options?.[0],
 		THEME_OPTION_FIELDS,
 		"rainbowindex rule option",
 	);
-	return { ...options, cwd: options.cwd ?? context.cwd ?? process.cwd() };
+	return { ...options, cwd: projectRoot(options.cwd, context.cwd) };
 }
 
 function locOf(sourceCode: LintSourceCode, candidate: ClassCandidate): LintLoc {
@@ -137,7 +143,7 @@ function locOf(sourceCode: LintSourceCode, candidate: ClassCandidate): LintLoc {
 /** The shared `{ css, cwd, ignore }` option, field by field: what {@link THEME_OPTION_SCHEMA} and {@link optionsOf} are both made from. */
 const THEME_OPTION_FIELDS: OptionFields<ThemeRuleOptions> = {
 	css: "string",
-	cwd: "string",
+	cwd: "project folder",
 	ignore: "string[]",
 };
 
@@ -162,19 +168,14 @@ interface ThemeRuleFile {
  * A rule over the project's theme: the prologue both theme rules share — the
  * option and the project, or nothing to do with no project to read — and one
  * `Program` visit over the file. The rule says only which of the session's answers
- * it prints.
+ * it prints, and whether it offers suggestions.
  */
 function themeRule(
-	meta: { description: string; hasSuggestions?: boolean },
+	meta: Pick<LintRule["meta"], "docs" | "hasSuggestions">,
 	visit: (file: ThemeRuleFile, node: unknown) => void,
 ): LintRule {
 	return {
-		meta: {
-			type: "problem",
-			docs: { description: meta.description },
-			...(meta.hasSuggestions === true ? { hasSuggestions: true } : {}),
-			schema: THEME_OPTION_SCHEMA,
-		},
+		meta: { type: "problem", ...meta, schema: THEME_OPTION_SCHEMA },
 		create(context) {
 			const { sourceCode } = context;
 			const checks = optionsOf(context);
@@ -194,28 +195,29 @@ function themeRule(
 // no-unknown-class
 // ---------------------------------------------------------------------------
 
+/** The one suggestion a problem offers: its rename, when it has one the source can take. */
+function suggestionsFor({ fix, offender }: ClassProblem): LintSuggestion[] | undefined {
+	if (fix === null) return undefined;
+	const replace = (fixer: LintFixer) =>
+		fixer.replaceTextRange([fix.span[0], fix.span[1]], fix.text);
+	return [{ desc: `Replace "${offender}" with "${fix.text}"`, fix: replace }];
+}
+
 export const noUnknownClassRule: LintRule = themeRule(
 	{
-		description:
-			"Every class in a class position must compile against the project theme, or be styled by the project's own CSS.",
+		docs: {
+			description:
+				"Every class in a class position must compile against the project theme, or be styled by the project's own CSS.",
+		},
 		hasSuggestions: true,
 	},
 	({ context, sourceCode, text, path, session, checks }, node) => {
 		for (const problem of session.classProblems(text, path, checks)) {
-			const { fix } = problem;
 			context.report({
 				message: problem.message,
 				node,
 				loc: locOf(sourceCode, problem.candidate),
-				suggest:
-					fix === null
-						? undefined
-						: [
-								{
-									desc: `Replace "${problem.offender}" with "${fix.text}"`,
-									fix: (fixer) => fixer.replaceTextRange([fix.span[0], fix.span[1]], fix.text),
-								},
-							],
+				suggest: suggestionsFor(problem),
 			});
 		}
 	},
@@ -226,7 +228,7 @@ export const noUnknownClassRule: LintRule = themeRule(
 // ---------------------------------------------------------------------------
 
 export const noConflictingClassesRule: LintRule = themeRule(
-	{ description: "One class string must not contain classes that override each other." },
+	{ docs: { description: "One class string must not contain classes that override each other." } },
 	({ context, sourceCode, text, path, session, checks }, node) => {
 		for (const conflict of session.classConflicts(text, path, checks)) {
 			context.report({

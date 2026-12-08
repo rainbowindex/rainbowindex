@@ -97,7 +97,7 @@ Watch behavior:
 The command does these steps:
 
 1. Detects your package manager from the lockfile, then from `package.json#packageManager`, then from the npm user agent. The fallback is `npm`.
-2. Adds `rainbowindex()` from `rainbowindex/vite` to the `plugins` array of your Vite configuration. If no configuration file exists, it creates one: `vite.config.ts` in a TypeScript project, otherwise `vite.config.js` or `vite.config.mjs`. If the patch fails, the command stops with `[RI-1623]` and prints a snippet to paste by hand.
+2. Adds `rainbowindex()` from `rainbowindex/vite` to the `plugins` array of your Vite configuration. If no configuration file exists, it creates one: `vite.config.ts` in a TypeScript project (a `tsconfig.json` or `tsconfig.app.json`, a `typescript` dependency, or a `main.ts` or `main.tsx` entry file, under `src/` or at the root), otherwise `vite.config.js` or `vite.config.mjs`. If the patch fails, the command stops with `[RI-1623]` and prints a snippet to paste by hand.
 3. Finds your stylesheet and adds `@import "rainbowindex";` at the top, unless it already imports the package in any spelling: `"rainbowindex"`, `"rainbowindex/index.css"`, `url(rainbowindex)`. An import inside a comment doesn't count. A byte-order mark and a `@charset` rule stay ahead of the import, and the rest of your stylesheet stays as it is.
 4. Installs `rainbowindex` as a dev dependency if it's absent. With `RI_OFFLINE=1` it prints the install command instead of running it.
 
@@ -448,7 +448,7 @@ The CLI reads the same environment variables as the rest of the package. See [en
 | `RI-1043` | An `@import` chain nests more than 8 deep. |
 | `RI-1044` | The inlined `@import` files exceed 5 MB. |
 | `RI-1401` | `scan`'s files and globs match no file. |
-| `RI-1404` | A glob or `@source` pattern was rejected, or a candidate CSS file was unreadable. |
+| `RI-1404` | A glob or `@source` pattern was rejected, or a candidate CSS file was unreadable. A rejected glob is a build warning like any other: the entry's `ri-disable` silences it. |
 | `RI-1601` | The lookup's scan for a stylesheet couldn't read a folder. Dev only. |
 | `RI-1603` | Zero utility classes compiled. |
 | `RI-1604` | An existing hand-written `rainbowindex-env.d.ts`, a hand-written file where `generate-tokens` or `generate-snapshot` writes its module or `tokens.json`, or one where `migrate` writes its preview or `migration-report.md`, was saved as `.bak`. Or a `.bak` is already there, as is `migrate --write`'s `.css.tailwind.bak`, and nothing was written. |

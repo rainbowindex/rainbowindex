@@ -5,9 +5,9 @@
  */
 
 import { CC_BRACE_OPEN } from "../chars.js";
-import { blankSpan, replaceTrivia } from "../css/comments.js";
 import { stopsAt, VALUE_TEXT, walk } from "../css/lexer.js";
 import { CSS_NAME_CLASS, CSS_NAME_START_CLASS } from "../css/names.js";
+import { blankTriviaUnder } from "./css-text.js";
 
 /** A class in a selector: `.card`, `.is-open`, `.ふわっ`. An escaped one
  *  (`.w-\[3px\]`) stops at the backslash, and is a utility the inspector already
@@ -41,9 +41,9 @@ const SELECTOR_ENDS = stopsAt("{};");
  */
 export function styledClassNames(css: string): Set<string> {
 	// Comments and strings as spaces, so a class-shaped token inside one is not
-	// read, while every offset stays where it was.
-	const spaces = blankSpan(css);
-	const code = replaceTrivia(css, { ...VALUE_TEXT, comment: spaces, string: spaces });
+	// read, while every offset stays where it was. Found under the preset the walk
+	// below reads with, so the two agree on what a comment is.
+	const code = blankTriviaUnder(css, VALUE_TEXT);
 
 	const names = new Set<string>();
 	let from = 0;
@@ -56,7 +56,8 @@ export function styledClassNames(css: string): Set<string> {
 			}
 			from = i + 1;
 		},
-		{ ...VALUE_TEXT, stops: SELECTOR_ENDS },
+		VALUE_TEXT,
+		{ stops: SELECTOR_ENDS },
 	);
 	return names;
 }

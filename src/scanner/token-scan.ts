@@ -20,12 +20,7 @@ import {
 } from "../chars.js";
 import { diagnostic } from "../diagnostics.js";
 import { walkGroupText } from "../vocabulary/grammar.js";
-import {
-	expandGroups,
-	groupCloser,
-	pastGroup,
-	readGroupPrefix,
-} from "../directives/variant-groups.js";
+import { expandGroups, groupCloser, pastGroup, readGroupPrefix } from "../vocabulary/groups.js";
 import { forEachMatch } from "./regex-drive.js";
 import { dropLongLines, type ScannedLines } from "./long-lines.js";
 import type { CandidateSink } from "./sinks.js";
@@ -34,8 +29,7 @@ import { CLASS_RE, notAClass, type ScannedAs } from "./token-grammar.js";
 /**
  * Whitespace inside an arbitrary value makes a class unreachable, not merely
  * unusual: `class`, `@a`/`@apply`, and `safelist()` all split their input on
- * whitespace — a class list's, HTML's and CSS's ASCII set (`classTokens`,
- * chars.ts) — so `bg-[url('a b')]` reaches the browser as the two tokens
+ * whitespace — a class list's, HTML's and CSS's ASCII set (`cssWords`) — so `bg-[url('a b')]` reaches the browser as the two tokens
  * `bg-[url('a` and `b')]` and matches nothing. The scanner has always dropped
  * these, silently, which leaves the author with no CSS and no reason why.
  */

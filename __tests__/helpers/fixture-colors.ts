@@ -12,23 +12,22 @@
  *
  * Its `theme` entry is the one that is not the shipped one: it is flat
  * (`parabolic: false`), an achromatic ramp without the reference bell, where
- * the shipped `DEFAULT_COLORS.theme` is {@link NEUTRAL}, which theme.test.ts
- * holds. A suite that means the shipped neutral reads {@link NEUTRAL}.
+ * the shipped `DEFAULT_COLORS.theme` is {@link NEUTRAL}. A suite that means
+ * the shipped neutral reads {@link NEUTRAL}.
  *
  * Beside it: the shipped neutral, one vivid ramp, and the matrix of entry
- * shapes that the emitter (theme/emit.test.ts) and the shape reader
- * (theme/colors.test.ts) are both held to — two halves of one contract, which
- * two copies of the matrix could let drift.
+ * shapes that the emitter and the shape reader are both held to — two halves
+ * of one contract, which two copies of the matrix could let drift.
  */
 
 import type {
 	ColorDefinition,
 	ColorVariableShape,
 	GenerativeColor,
-} from "../../src/theme/colors.js";
+} from "../../src/theme/color/colors.js";
 import type { TokenDeclaration } from "../../src/css/print.js";
 import { type DarkModeConfig, DEFAULT_DARK_CONFIG } from "../../src/theme/dark-mode.js";
-import { colorDeclarations } from "../../src/theme/emit.js";
+import { colorDeclarations } from "../../src/theme/color/declarations.js";
 
 /** The former default palette (see the module doc): every entry generative. */
 export const FIXTURE_COLORS: Record<string, Extract<ColorDefinition, { type: "generative" }>> = {

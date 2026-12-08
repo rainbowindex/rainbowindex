@@ -50,7 +50,7 @@ export const BORDER_SIDE_ROOTS: readonly string[] = Object.freeze(wordList(BORDE
 export const MASK_STOP_ROOTS: readonly string[] = Object.freeze(wordList(MASK_STOP_ROOT_NAMES));
 
 /**
- * What the rows say each root takes (utilities/roots/types.ts, `RowValues`),
+ * What the rows say each root takes (utilities/roots/types.ts, `RootFacts`),
  * generated beside the root list: a leading `-`, a `/modifier` with no value in
  * front of it, a `/modifier` of its own past a value, a `color` hint. Each set
  * is read by both layers that cut a class — the dispatch and `ri()` — so

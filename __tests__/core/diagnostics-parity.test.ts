@@ -8,46 +8,32 @@
  * needs no test: the `RiCode` generator turns it into `DevOnlyCode`, which the
  * console channel takes (report.ts, `DEV_CONSOLE`), so a code reported there,
  * or handed on to a function that says it, that the list lacks does not
- * compile.
+ * compile. The count of codes the other pages quote is docs-figures.test.ts'.
  */
 
 import { describe, expect, it } from "vitest";
 import { diagnosticRows } from "../../scripts/lib/diagnostics-reference.mjs";
 import { severityForCode } from "../../src/diagnostics.js";
-import { commentsBlanked, readRepoFile, sourceFiles, stringsOf } from "../helpers/repo.js";
+import { literalsOf } from "../helpers/module-source.js";
+import { holdKnown } from "../helpers/policy.js";
+import { readRepoFile, sourceFiles } from "../helpers/repo.js";
 
 const DIAGNOSTICS = readRepoFile("docs/diagnostics.md");
-const WHY = readRepoFile("docs/why.md");
-
-/**
- * Every module under `src/` but the `RiCode` union, by its path under `src/`,
- * with its text and its code: read once. The union is generated from the very
- * table these tests hold `src/` to, so it would make every row look emitted.
- */
-const SOURCES: ReadonlyArray<{
-	readonly file: string;
-	readonly text: string;
-	readonly code: string;
-}> = sourceFiles()
-	.filter((path) => path !== "src/diagnostic-codes.generated.ts")
-	.map((path) => {
-		const text = readRepoFile(path);
-		return { file: path.slice("src/".length), text, code: commentsBlanked(text, path) };
-	});
 
 describe("docs/diagnostics.md publishes every RI-NNNN code, and only those", () => {
 	/**
 	 * Every code `src/` writes: in a string, a template or a literal type,
 	 * whether it is handed to `diagnostic()`, carried by a union of codes, or
-	 * written into a message as `[RI-NNNN]`. A code no
-	 * string spells cannot be emitted; a comment spells nothing.
+	 * written into a message as `[RI-NNNN]`. A code no string spells cannot be
+	 * emitted; a comment spells nothing. The `RiCode` union is left out: it is
+	 * generated from the very table these tests hold `src/` to, so it would make
+	 * every row look emitted.
 	 */
 	const emitted = new Set(
-		SOURCES.flatMap(({ file, text }) =>
-			stringsOf(text, file).flatMap((string) =>
-				[...string.matchAll(/\bRI-\d{4}(?!\d)/g)].map((match) => match[0]),
-			),
-		),
+		sourceFiles()
+			.filter((path) => path !== "src/diagnostic-codes.generated.ts")
+			.flatMap((path) => literalsOf(readRepoFile(path), path))
+			.flatMap(({ text }) => text.match(/\bRI-\d{4}(?!\d)/g) ?? []),
 	);
 	/**
 	 * The table, which is also the source the site generates a page per code
@@ -56,15 +42,13 @@ describe("docs/diagnostics.md publishes every RI-NNNN code, and only those", () 
 	 * which, so nothing here has to.
 	 */
 	const rows = diagnosticRows(DIAGNOSTICS);
-	const published = new Set(rows.map((row) => row.code));
 	const live = new Set(rows.filter((row) => row.emitted).map((row) => row.code));
 
-	it("reads codes from what code writes, never from a comment", () => {
+	it("reads codes from what code writes", () => {
 		// A reader that found nothing would pass both rules below. The variant
-		// expander hands RI-1407 to `diagnostic()` as a string, and its doc
-		// comment spells `[RI-1407]` too: only the first may count.
-		expect(emitted.has("RI-1407")).toBe(true);
-		expect(stringsOf("/** `[RI-1407]` */\nconst a = 1;")).toEqual([]);
+		// expander hands RI-1407 to `diagnostic()` as a string; that a comment
+		// spells nothing is the reader's own suite's (helpers/module-source.ts).
+		holdKnown(emitted, ["RI-1407"]);
 	});
 
 	it("refuses a range heading it cannot read, rather than filing its rows under the one before", () => {
@@ -110,17 +94,7 @@ describe("docs/diagnostics.md publishes every RI-NNNN code, and only those", () 
 					(ranges.has(`${code.slice(0, 4)}xxx`) ? "error" : "warning") !== severityForCode(code),
 			)
 			.map(({ code }) => code);
-		expect(ranges.size).toBeGreaterThan(0);
+		holdKnown(ranges, ["RI-0xxx", "RI-2xxx"]);
 		expect(disagree).toEqual([]);
-	});
-
-	it("the count docs/why.md quotes is the size of that list", () => {
-		// The figure is quoted twice — once in the comparison table, once in the
-		// prose under it — and it had drifted twice by the time this guard was
-		// written (134 against 137, then against 138). Reading both occurrences
-		// here means the next code added fails a test instead of publishing a
-		// number that is one too small.
-		const quoted = [...WHY.matchAll(/(\d+) numbered/g)].map((match) => Number(match[1]));
-		expect(quoted).toEqual([published.size, published.size]);
 	});
 });

@@ -11,8 +11,10 @@
  */
 
 import { existsSync } from "node:fs";
+import { posix } from "node:path";
 import { describe, expect, it } from "vitest";
-import { readRepoFile, repoPath } from "../helpers/repo.js";
+import { holdKnown } from "../helpers/policy.js";
+import { readRepoJSON, readRepoYAML, repoFiles, repoPath } from "../helpers/repo.js";
 
 interface Manifest {
 	name: string;
@@ -22,8 +24,7 @@ interface Manifest {
 }
 
 /** The manifest of the package in `dir`, relative to the checkout's root. */
-const readManifest = (dir: string): Manifest =>
-	JSON.parse(readRepoFile(`${dir}/package.json`)) as Manifest;
+const readManifest = (dir: string): Manifest => readRepoJSON<Manifest>(`${dir}/package.json`);
 
 type Version = readonly [number, number, number];
 
@@ -62,28 +63,35 @@ const NODE_VERSIONS: Version[] = Array.from({ length: 21 }, (_, i) => i + 10).fl
 	Array.from({ length: 41 }, (_, minor): Version => [major, minor, 0]),
 );
 
-/** The published packages, by directory relative to the repository root. */
+/** The published packages, by directory relative to the repository root: each declares a range. */
 const PUBLISHED = ["."];
 
+/** Every workspace package, by directory relative to the root, as `pnpm-workspace.yaml` lists them. */
+const WORKSPACE: readonly string[] = readRepoYAML<{ packages: string[] }>(
+	"pnpm-workspace.yaml",
+).packages.flatMap((pattern) =>
+	repoFiles(posix.join(pattern, "package.json")).map((manifest) => posix.dirname(manifest)),
+);
+
 /**
- * The private workspace packages that declare a range.
+ * Every workspace package that declares `engines.node`, published or not.
  *
  * `bench/` is never published, but it is installed by the same
  * `pnpm install --frozen-lockfile` as the packages above, so a range it gets
  * wrong is a contributor's install that claims to work on a Node the harness
  * cannot run on. It sat at `>=20.19` after the published packages had narrowed
- * to `^20.19.0 || >=22.12.0`, which is the drift the second test now catches.
+ * to `^20.19.0 || >=22.12.0`, which is the drift the third test now catches.
  */
-const PRIVATE = ["bench"];
-
-/** Every workspace package that declares `engines.node`. */
-const DECLARING = [...PUBLISHED, ...PRIVATE];
+const DECLARING = WORKSPACE.filter((dir) => readManifest(dir).engines?.node !== undefined);
 
 describe("engines.node", () => {
+	it("is declared by every published package", () => {
+		holdKnown(DECLARING, PUBLISHED);
+	});
+
 	it.each(DECLARING)("%s admits only versions its runtime dependencies support", (relative) => {
 		const manifest = readManifest(relative);
-		const range = manifest.engines?.node;
-		if (range === undefined) throw new Error(`${manifest.name} declares no engines.node`);
+		const range = manifest.engines?.node ?? "";
 
 		// Not vacuous: the supported lines are admitted.
 		for (const supported of ["20.19.0", "22.12.0", "24.0.0"]) {

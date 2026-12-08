@@ -6,7 +6,7 @@
 
 import type { ModuleNode, ViteDevServer } from "vite";
 import { clientTheme } from "../../compile/client-theme.js";
-import { CSS_FILE_RE } from "../../project/css-entry.js";
+import { CSS_FILE_RE } from "../../project/folders.js";
 import { SNAPSHOT_IDS, serializedSnapshot } from "../snapshot-module.js";
 import type { PluginState } from "./state.js";
 

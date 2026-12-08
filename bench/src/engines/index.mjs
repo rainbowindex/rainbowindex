@@ -2,14 +2,11 @@
 
 /**
  * The engines under test: everything the harness knows about each one, in one
- * place.
- *
- * Each script reaches an engine through here — the fixture generator for the
- * file that points the engine at the tree, the CLI tier for its command, the
- * library and watched tiers for its adapter (`../harness.mjs`), the results'
- * Method section for how it is watched, and all of them for its version. Adding
- * an engine is an entry here, an adapter module beside this one and its pinned
- * dependencies in `bench/package.json`; no other module has to learn its name.
+ * place. Its label, the package whose version a record names, the file that
+ * points it at the tree, how the watched tier reaches its watch path, its
+ * command-line tool, its adapter and its known hot spots. Adding an engine is
+ * an entry here, an adapter module beside this one and its pinned dependencies
+ * in `bench/package.json`; no other module has to learn its name.
  */
 
 import { createRequire } from "node:module";
@@ -135,8 +132,10 @@ export const ENGINES = Object.freeze({
 			args: (glob, config, out) => [glob, "--css", config, "-o", out],
 		},
 		adapter: () => import("./rainbowindex.mjs"),
-		// PostCSS's AST work on the watched path: the costs the 2026-09-07 scanner
-		// decision (`results/2026-09-07.scanner-decision.md`) named.
+		// PostCSS's AST work on the watched path. A watched rebuild scans one file,
+		// so what it pays for is PostCSS re-parsing and re-assembling the generated
+		// stylesheet, which these do; a profile of one put the class extractor at
+		// 0.0%.
 		hotSpots: ["prepend", "removeChild", "parse", "stringify"],
 	},
 	tailwind: {
@@ -174,4 +173,16 @@ export const ENGINE_IDS = /** @type {EngineId[]} */ (Object.keys(ENGINES));
  */
 export function engineVersion(id) {
 	return require(`${ENGINES[id].package}/package.json`).version;
+}
+
+/**
+ * What every record and row names: which engine, at which version, over which
+ * tree.
+ *
+ * @param {EngineId} id
+ * @param {import("../tree.mjs").SizeId} size
+ * @returns {import("../protocol.mjs").Subject}
+ */
+export function engineSubject(id, size) {
+	return { engine: id, label: ENGINES[id].label, version: engineVersion(id), size };
 }

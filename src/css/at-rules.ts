@@ -1,36 +1,40 @@
 /**
- * The at-rules in CSS as written, over the walk (css/lexer.ts): where one may
- * begin, its name (css/names.ts), and its prelude and body.
+ * The at-rules in CSS as written, over the walk: where one may begin, its
+ * name, and its prelude and body.
  *
  * The case of an at-rule's name, one policy for the engine:
  *
  * - A CSS at-rule — `@import`, `@media`, `@layer`, `@charset`, … — is named
  *   ASCII case-insensitively, as CSS names it: `@IMPORT "rainbowindex"` is an
- *   `@import`, to the activation check, the text strippers, the import
- *   inliner, the PostCSS plugin and the CLI alike. Every reader asks
- *   {@link isCSSAtRuleNamed}, never `name === "import"`.
+ *   `@import` to every reader, each of which asks {@link isCSSAtRuleNamed},
+ *   never `name === "import"`.
  * - A Rainbow Index directive — `@color`, `@apply`, `@reference`, … — is
- *   named as written. `@Color` is no directive to the parser, the activation
- *   check, the strippers or the plugin: it is an unknown at-rule, which a
- *   browser drops, and which every other tool reads as one too. A reader
- *   compares a directive's name with `===` (or a set of names).
- * - The Tailwind migrator (migrate/) reads a Tailwind stylesheet's at-rules
- *   as Tailwind does, as written, but for the inliner output it reads back
- *   (migrate/imports.ts), which it folds as the inliner does.
+ *   named as written. `@Color` is no directive to any reader: it is an
+ *   unknown at-rule, which a browser drops, and which every other tool reads
+ *   as one too. A reader compares a directive's name with `===` (or a set of
+ *   names).
  */
 
 import {
+	asciiLowercase,
 	CC_BRACE_CLOSE,
 	CC_BRACE_OPEN,
 	CC_SEMICOLON,
 	CC_SLASH,
 	CC_STAR,
 	isUnicodeSpaceCode,
-	trimCSSWhitespace,
 } from "../chars.js";
+import { trimCSSWhitespace } from "./whitespace.js";
 import { withoutComments } from "./comments.js";
-import { keyword } from "./keywords.js";
-import { closingBrace, preludeEnd, stopsAt, STYLESHEET, walk, type WalkOptions } from "./lexer.js";
+import {
+	closingBrace,
+	type LexOptions,
+	preludeEnd,
+	stopsAt,
+	STYLESHEET,
+	walk,
+	type WalkHooks,
+} from "./lexer.js";
 import { nameEnd } from "./names.js";
 
 const AT = stopsAt("@");
@@ -41,7 +45,7 @@ const AT = stopsAt("@");
  * only; a directive's name is compared as written (the policy above).
  */
 export function isCSSAtRuleNamed(written: string, name: string): boolean {
-	return keyword(written) === name;
+	return asciiLowercase(written) === name;
 }
 
 export interface AtRule {
@@ -80,19 +84,24 @@ function isAtRuleBoundary(css: string, idx: number): boolean {
 	return prev === CC_SLASH && idx >= 2 && css.charCodeAt(idx - 2) === CC_STAR;
 }
 
+/** What {@link atRules} hands each at-rule: return `true` to stop, a number to resume there. */
+type OnAtRule = (name: string, start: number, afterName: number) => boolean | number | undefined;
+
 /**
- * Every at-rule in `css` from `from`, in source order, each handed to
- * `onAtRule` with its name, where its `@` is and where its name ends. It
- * returns `true` to stop the walk (the result is then true), a number to
- * resume past what it read, or nothing to go on from the end of the name —
+ * Every at-rule in `css` from `from`, read in the mode `lex`, in source order,
+ * each handed to `onAtRule` with its name, where its `@` is and where its name
+ * ends. It returns `true` to stop the walk (the result is then true), a number
+ * to resume past what it read, or nothing to go on from the end of the name —
  * which reads a block at-rule's body for more at-rules, as a directive nested
- * in `@media` wants.
+ * in `@media` wants. `hooks` hears the comments and strings walked over; `lex`
+ * is read as `walk` reads it.
  */
 export function atRules(
 	css: string,
-	onAtRule: (name: string, start: number, afterName: number) => boolean | number | undefined,
-	options: WalkOptions,
+	onAtRule: OnAtRule,
+	lex: LexOptions,
 	from = 0,
+	hooks: Pick<WalkHooks, "comment" | "string"> = {},
 ): boolean {
 	let found = false;
 	walk(
@@ -109,7 +118,8 @@ export function atRules(
 			}
 			return typeof result === "number" ? result : end;
 		},
-		{ ...options, stops: AT },
+		lex,
+		{ comment: hooks.comment, string: hooks.string, stops: AT },
 	);
 	return found;
 }

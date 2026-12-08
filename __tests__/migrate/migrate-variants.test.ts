@@ -8,9 +8,9 @@ import { describe, expect, test } from "vitest";
 import { detectTailwind } from "../../src/migrate/detect.js";
 import { buildReport } from "../../src/migrate/report.js";
 import type { ManualStepKind } from "../../src/migrate/steps.js";
-import type { MigrationResult } from "../../src/migrate/tailwind.js";
-import { compiled, expectMigrated, inspectorFor, migrate, expectStep } from "./helpers.js";
-import { ACTIVATE } from "../helpers/test-project.js";
+import { entry } from "../helpers/test-project.js";
+import { occurrences } from "../helpers/text.js";
+import { compiled, expectMigrated, expectSteps, migrate } from "./helpers.js";
 
 describe("a custom variant", () => {
 	test("a dark custom variant becomes the theme's dark strategy", () => {
@@ -47,189 +47,173 @@ describe("a custom variant", () => {
  * A Tailwind `@custom-variant` may take over a built-in's name — Tailwind's
  * own docs override `hover` that way — where a built-in here is asked first,
  * so a `@custom` of that name never applies ([RI-1017]) and the class silently
- * means the built-in. The translation decides by what the variant says.
+ * means the built-in. The translation decides by what the variant says, and
+ * the decision is one of four outcomes:
+ *
+ * - `same`: it says what the built-in says, so its declaration is dropped,
+ *   with a note, and its classes mean the built-in.
+ * - `renamed`: it says something else, so it is kept as `@custom
+ *   custom-<name>`, and a step says which classes to change, since the
+ *   migration rewrites no markup.
+ * - `kept`: no built-in answers its name after all, so it stays as written.
+ * - `taken`: it says something else, and `custom-<name>` is the file's own
+ *   already, so it is left out, and a step says to name it.
  */
-interface ShadowRow {
-	readonly case: string;
-	readonly input: string;
-	/** The variant's name. */
-	readonly name: string;
-	/**
-	 * Which of `name` and `custom-<name>` the migrated file declares as `@custom`:
-	 * `name` when no built-in answers it after all, `custom-<name>` when it says
-	 * something else than the built-in and is renamed — or when that name was the
-	 * file's own already — and neither when the built-in says the same.
-	 */
+type Outcome = "same" | "renamed" | "kept" | "taken";
+
+/** What an outcome makes of the variant `name`. */
+interface Decided {
+	/** Which of `name` and `custom-<name>` the migrated file declares as `@custom`. */
 	readonly declares: readonly string[];
-	/**
-	 * The manual step about its declaration, or null when a person has nothing
-	 * to do: its kind, and the classes it says to change, since the migration
-	 * rewrites no markup.
-	 */
+	/** The manual step about its declaration, or null: its kind, and the classes its action names. */
 	readonly step: { readonly kind: ManualStepKind; readonly says: readonly string[] } | null;
 	/** Whether the file says the declaration was dropped because the built-in does the same. */
 	readonly note: boolean;
-	/** The name its classes now carry it under, and what one of them compiles to. */
-	readonly meaning?: { readonly variant: string; readonly emits: string };
+	/** The name its classes carry it under now, or null when it was left out. */
+	readonly variant: string | null;
 }
 
+const OUTCOMES: Readonly<Record<Outcome, (name: string) => Decided>> = {
+	same: (name) => ({ declares: [], step: null, note: true, variant: name }),
+	renamed: (name) => ({
+		declares: [`custom-${name}`],
+		step: { kind: "variant/built-in-renamed", says: [`\`${name}:\``, `\`custom-${name}:\``] },
+		note: false,
+		variant: `custom-${name}`,
+	}),
+	kept: (name) => ({ declares: [name], step: null, note: false, variant: name }),
+	taken: (name) => ({
+		declares: [`custom-${name}`],
+		step: { kind: "variant/built-in-taken", says: [`\`${name}:\``] },
+		note: false,
+		variant: null,
+	}),
+};
+
+/** A case: the file, the variant's name, its outcome, and what a class of it compiles to, when it has one. */
+type ShadowRow = [what: string, input: string, name: string, outcome: Outcome, emits?: string];
+
 const SHADOW_ROWS: readonly ShadowRow[] = [
-	{
-		case: "a built-in's own condition",
-		input: "@custom-variant pointer-fine (@media (pointer: fine));",
-		name: "pointer-fine",
-		declares: [],
-		step: null,
-		note: true,
-		meaning: { variant: "pointer-fine", emits: "@media (pointer: fine)" },
-	},
-	{
-		case: "a built-in's own selector, in the block form",
-		input: "@custom-variant hover {\n\t&:hover {\n\t\t@slot;\n\t}\n}",
-		name: "hover",
-		declares: [],
-		step: null,
-		note: true,
-		meaning: { variant: "hover", emits: ":hover" },
-	},
-	{
-		case: "a condition the built-in does not test",
-		input: "@custom-variant pointer-fine (@media (any-pointer: fine));",
-		name: "pointer-fine",
-		declares: ["custom-pointer-fine"],
-		step: { kind: "variant/built-in-renamed", says: ["`pointer-fine:`", "`custom-pointer-fine:`"] },
-		note: false,
-		meaning: { variant: "custom-pointer-fine", emits: "@media (any-pointer: fine)" },
-	},
-	{
-		case: "Tailwind's hover, which tests hover support as well",
-		input:
-			"@custom-variant hover {\n\t@media (hover: hover) {\n\t\t&:hover {\n\t\t\t@slot;\n\t\t}\n\t}\n}",
-		name: "hover",
-		declares: ["custom-hover"],
-		step: { kind: "variant/built-in-renamed", says: ["`hover:`", "`custom-hover:`"] },
-		note: false,
-		meaning: { variant: "custom-hover", emits: "@media (hover: hover)" },
-	},
-	{
-		case: "a data-* name, which the attribute family answers",
-		input: '@custom-variant data-open (&[data-state="open"]);',
-		name: "data-open",
-		declares: ["custom-data-open"],
-		step: { kind: "variant/built-in-renamed", says: ["`data-open:`", "`custom-data-open:`"] },
-		note: false,
-		meaning: { variant: "custom-data-open", emits: '[data-state="open"]' },
-	},
-	{
-		case: "a data-* name that tests its own attribute",
-		input: "@custom-variant data-open (&[data-open]);",
-		name: "data-open",
-		declares: [],
-		step: null,
-		note: true,
-		meaning: { variant: "data-open", emits: "[data-open]" },
-	},
-	{
-		case: "a breakpoint the migrated theme declares",
-		input:
-			"@theme { --breakpoint-tablet: 40rem; }\n@custom-variant tablet (@media (hover: hover));",
-		name: "tablet",
-		declares: ["custom-tablet"],
-		step: { kind: "variant/built-in-renamed", says: ["`tablet:`", "`custom-tablet:`"] },
-		note: false,
-		meaning: { variant: "custom-tablet", emits: "@media (hover: hover)" },
-	},
-	{
-		case: "a breakpoint, tested at its own length",
-		input:
-			"@theme { --breakpoint-tablet: 40rem; }\n@custom-variant tablet (@media (min-width: 40rem));",
-		name: "tablet",
-		declares: [],
-		step: null,
-		note: true,
-		meaning: { variant: "tablet", emits: "@media (min-width: 40rem)" },
-	},
-	{
-		case: "a breakpoint of the preset, tested at the preset's own length",
-		input: "@custom-variant md (@media (min-width: 48rem));",
-		name: "md",
-		declares: [],
-		step: null,
-		note: true,
-		meaning: { variant: "md", emits: "@media (min-width: 48rem)" },
-	},
-	{
-		case: "a breakpoint of the preset, tested at another length",
-		input: "@custom-variant md (@media (min-width: 50rem));",
-		name: "md",
-		declares: ["custom-md"],
-		step: { kind: "variant/built-in-renamed", says: ["`md:`", "`custom-md:`"] },
-		note: false,
-		meaning: { variant: "custom-md", emits: "@media (min-width: 50rem)" },
-	},
-	{
-		case: "a breakpoint of the preset the file redeclares, at the length the file gives",
-		input: "@theme { --breakpoint-md: 50rem; }\n@custom-variant md (@media (min-width: 50rem));",
-		name: "md",
-		declares: [],
-		step: null,
-		note: true,
-		meaning: { variant: "md", emits: "@media (min-width: 50rem)" },
-	},
-	{
-		case: "a preset breakpoint the file removes, which is no built-in any more",
-		input: "@theme { --breakpoint-md: initial; }\n@custom-variant md (@media (hover: hover));",
-		name: "md",
-		declares: ["md"],
-		step: null,
-		note: false,
-		meaning: { variant: "md", emits: "@media (hover: hover)" },
-	},
-	{
-		case: "a name the built-in group- answers, once its inner variant is the file's own",
-		input: "@custom-variant stylus (&:hover);\n@custom-variant group-stylus (&:focus);",
-		name: "group-stylus",
-		declares: ["custom-group-stylus"],
-		step: { kind: "variant/built-in-renamed", says: ["`group-stylus:`", "`custom-group-stylus:`"] },
-		note: false,
-		meaning: { variant: "custom-group-stylus", emits: ":focus" },
-	},
-	{
-		case: "a variant whose new name the file already declares",
-		input:
-			"@custom-variant hover (&:hover:not(:disabled));\n@custom-variant custom-hover (&:focus);",
-		name: "hover",
-		declares: ["custom-hover"],
-		step: { kind: "variant/built-in-taken", says: ["`hover:`"] },
-		note: false,
-	},
+	[
+		"a built-in's own condition",
+		"@custom-variant pointer-fine (@media (pointer: fine));",
+		"pointer-fine",
+		"same",
+		"@media (pointer: fine)",
+	],
+	[
+		"a built-in's own selector, in the block form",
+		"@custom-variant hover {\n\t&:hover {\n\t\t@slot;\n\t}\n}",
+		"hover",
+		"same",
+		":hover",
+	],
+	[
+		"a condition the built-in does not test",
+		"@custom-variant pointer-fine (@media (any-pointer: fine));",
+		"pointer-fine",
+		"renamed",
+		"@media (any-pointer: fine)",
+	],
+	[
+		"Tailwind's hover, which tests hover support as well",
+		"@custom-variant hover {\n\t@media (hover: hover) {\n\t\t&:hover {\n\t\t\t@slot;\n\t\t}\n\t}\n}",
+		"hover",
+		"renamed",
+		"@media (hover: hover)",
+	],
+	[
+		"a data-* name, which the attribute family answers",
+		'@custom-variant data-open (&[data-state="open"]);',
+		"data-open",
+		"renamed",
+		'[data-state="open"]',
+	],
+	[
+		"a data-* name that tests its own attribute",
+		"@custom-variant data-open (&[data-open]);",
+		"data-open",
+		"same",
+		"[data-open]",
+	],
+	[
+		"a breakpoint the migrated theme declares",
+		"@theme { --breakpoint-tablet: 40rem; }\n@custom-variant tablet (@media (hover: hover));",
+		"tablet",
+		"renamed",
+		"@media (hover: hover)",
+	],
+	[
+		"a breakpoint, tested at its own length",
+		"@theme { --breakpoint-tablet: 40rem; }\n@custom-variant tablet (@media (min-width: 40rem));",
+		"tablet",
+		"same",
+		"@media (min-width: 40rem)",
+	],
+	[
+		"a breakpoint of the preset, tested at the preset's own length",
+		"@custom-variant md (@media (min-width: 48rem));",
+		"md",
+		"same",
+		"@media (min-width: 48rem)",
+	],
+	[
+		"a breakpoint of the preset, tested at another length",
+		"@custom-variant md (@media (min-width: 50rem));",
+		"md",
+		"renamed",
+		"@media (min-width: 50rem)",
+	],
+	[
+		"a breakpoint of the preset the file redeclares, at the length the file gives",
+		"@theme { --breakpoint-md: 50rem; }\n@custom-variant md (@media (min-width: 50rem));",
+		"md",
+		"same",
+		"@media (min-width: 50rem)",
+	],
+	[
+		"a preset breakpoint the file removes, which is no built-in any more",
+		"@theme { --breakpoint-md: initial; }\n@custom-variant md (@media (hover: hover));",
+		"md",
+		"kept",
+		"@media (hover: hover)",
+	],
+	[
+		"a name the built-in group- answers, once its inner variant is the file's own",
+		"@custom-variant stylus (&:hover);\n@custom-variant group-stylus (&:focus);",
+		"group-stylus",
+		"renamed",
+		":focus",
+	],
+	[
+		"a variant whose new name the file already declares",
+		"@custom-variant hover (&:hover:not(:disabled));\n@custom-variant custom-hover (&:focus);",
+		"hover",
+		"taken",
+	],
 ];
 
-/** The manual step about `name`'s declaration, if there is one. */
-const stepFor = (result: MigrationResult, name: string) =>
-	result.manual.find((step) => step.found.startsWith(`@custom-variant ${name} `));
-
 describe("a custom variant named like a built-in", () => {
-	test.each(SHADOW_ROWS)("$case", ({ input, name, declares, step, note, meaning }) => {
+	test.each(SHADOW_ROWS)("%s", (_what, input, name, outcome, emits) => {
+		const { declares, step, note, variant } = OUTCOMES[outcome](name);
 		const result = migrate(input);
 		// Never the declaration RI-1017 skips, which would leave the built-in
 		// answering in silence; the preset is read, so a shadow it makes counts.
 		expect(
-			[name, `custom-${name}`].filter((variant) =>
-				new RegExp(`^@custom ${variant}[ {]`, "m").test(result.css),
+			[name, `custom-${name}`].filter((declared) =>
+				new RegExp(`^@custom ${declared}[ {]`, "m").test(result.css),
 			),
 		).toEqual(declares);
-		expectMigrated(result.css, { preset: true });
-		const said = stepFor(result, name);
-		expect(said?.kind ?? null).toBe(step?.kind ?? null);
-		for (const text of step?.says ?? []) expect(said?.action).toContain(text);
+		expectSteps(
+			result,
+			step === null
+				? []
+				: [{ found: `@custom-variant ${name} `, kind: step.kind, action: step.says }],
+		);
 		expect(result.css.includes(`\`${name}:\` is built in here`)).toBe(note);
-		if (meaning !== undefined) {
-			expectMigrated(result.css, { preset: true, resolves: [`${meaning.variant}:flex`] });
-			expect(compiled(result.css, [`${meaning.variant}:flex`], { preset: true }).css).toContain(
-				meaning.emits,
-			);
-		}
+		const classes = variant === null ? [] : [`${variant}:flex`];
+		const migrated = expectMigrated(result.css, { preset: true, resolves: classes });
+		if (variant !== null) expect(compiled(migrated, classes).css).toContain(emits);
 	});
 
 	test("a renamed variant keeps the comments written above it", () => {
@@ -251,12 +235,12 @@ describe("dark variant", () => {
 		expect(result.dark).toEqual({ kind: "selector", selector: "[data-theme=dark]" });
 		expect(result.css).toContain('variant: selector("[data-theme=dark]");');
 		expect(result.css).not.toContain(".dark");
-		const { analysis } = inspectorFor(result.css);
-		expect(analysis.theme.darkConfig.variant).toEqual({
+		const migrated = expectMigrated(result.css);
+		expect(migrated.analysis.theme.darkConfig.variant).toEqual({
 			kind: "selector",
 			selector: "[data-theme=dark]",
 		});
-		expect(compiled(result.css, ["dark:bg-brand"]).css).toContain(
+		expect(compiled(migrated, ["dark:bg-brand"]).css).toContain(
 			":where([data-theme=dark], [data-theme=dark] *) .dark\\:bg-brand",
 		);
 	});
@@ -286,7 +270,7 @@ describe("dark variant", () => {
 		expect(result.dark).toBeNull();
 		expect(result.css).not.toContain("@color dark");
 		expect(result.css).not.toContain("@custom dark");
-		expectStep(result, "@custom-variant dark", { kind: "variant/dark-shape" });
+		expectSteps(result, [{ found: "@custom-variant dark", kind: "variant/dark-shape" }]);
 	});
 
 	test.each([
@@ -307,17 +291,17 @@ describe("dark variant", () => {
 	test("an existing @color dark block is carried through with every setting", () => {
 		// Re-emitted from one selector-or-media flag, a re-run would drop `mode`,
 		// `chroma-boost` and `hue-shift`.
-		const input = `${ACTIVATE}@color dark {
+		const input = entry(`@color dark {
 	variant: selector([data-theme="dark"]);
 	chroma-boost: 0.02;
 	hue-shift: -4;
 	mode: off;
 }
-`;
+`);
 		const result = migrate(input);
 		expect(result.css).toContain(
 			'@color dark {\n\tvariant: selector([data-theme="dark"]);\n\tchroma-boost: 0.02;\n\thue-shift: -4;\n\tmode: off;\n}',
 		);
-		expect(result.css.match(/@color dark/g)).toHaveLength(1);
+		expect(occurrences(result.css, "@color dark")).toBe(1);
 	});
 });

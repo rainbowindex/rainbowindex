@@ -67,7 +67,7 @@ When no file matches, the build warns `[RI-1401]`. It stays quiet when you gave 
 Pattern rules:
 
 - Patterns are relative to the working directory, not to the stylesheet. Under the Vite plugin that's the Vite root, and under the PostCSS plugin it's the `cwd` option.
-- Absolute paths, empty patterns, null bytes and `..` segments are rejected with warning `[RI-1404]`, so a `@source` pattern can't reach outside the project root. A dependency's `safelistSources` can, since the dependency may be installed above the root or linked in from outside it.
+- Absolute paths, a drive such as `C:` included, empty patterns, null bytes and `..` segments are rejected with warning `[RI-1404]`, so a `@source` pattern can't reach outside the project root. A PostCSS `sources` pattern and a CLI glob are held to the same rules, with the same code. A dependency's `safelistSources` can, since the dependency may be installed above the root or linked in from outside it.
 - `inline(...)` content splits on whitespace. Each token is added verbatim, with no filter and no variant-group expansion.
 - `inline(...)` takes one quoted string. Written without its quotes, as in `inline(underline)`, it warns with `[RI-1055]` and is skipped, rather than read as a file pattern. A `@source` that names nothing warns the same way.
 
@@ -193,14 +193,13 @@ There's no binary detection. The size and line limits are the only guards agains
 | Code | Meaning |
 | --- | --- |
 | `RI-1004` | Unknown variant. The class was dropped. |
-| `RI-1015` | An invalid PostCSS `sources` glob. |
 | `RI-1035` | An invalid name or key in a directive. |
 | `RI-1038` | An uppercase letter in a name that lands in a class. |
 | `RI-1055` | A malformed `@source`. The directive was skipped. |
 | `RI-1401` | No source files matched the globs. |
 | `RI-1402` | A glob failed or timed out. |
 | `RI-1403` | The scanner failed to read a source file. |
-| `RI-1404` | An `@source` or CLI pattern was rejected. |
+| `RI-1404` | An `@source`, PostCSS `sources` or CLI pattern was rejected. |
 | `RI-1405` | A source file is above 1 MB. |
 | `RI-1406` | Inline `@source` content is above 100 KB. |
 | `RI-1410` | A dependency's `safelistSources` entry is invalid. |

@@ -4,7 +4,7 @@
  */
 
 import { isMaskRadialSizeValue } from "../../vocabulary/family-values.js";
-import { type UtilityContext, type UtilityResolver, wholeCSS } from "../context.js";
+import { type UtilityContext, wholeCSS } from "../context.js";
 import {
 	MASK_STOP_POSITION,
 	stopColorSlot,
@@ -15,7 +15,6 @@ import {
 } from "../gradients.js";
 import { multi, single, type UtilityResult } from "../result.js";
 import { ANGLE_SAMPLES, MASK_STOP_SAMPLES, sampled } from "../samples.js";
-import type { ColorTarget } from "../color.js";
 import { layeredSlots, type SlotRegistration } from "../slots.js";
 import type { Ladder } from "../ladder.js";
 import { staticTable } from "../static-table.js";
@@ -178,60 +177,54 @@ const LAYERS_OF: Readonly<Record<string, readonly MaskLayer[]>> = Object.freeze(
 	y: ["top", "bottom"],
 });
 
-/** Every `mask-*-from` / `mask-*-to` root, each family's two in turn. */
-export const MASK_STOP_ROOT_NAMES: readonly string[] = Object.freeze(
-	Object.keys(LAYERS_OF).flatMap((family) => [`mask-${family}-from`, `mask-${family}-to`]),
-);
-
 // ---------------------------------------------------------------------------
 // Resolvers
 // ---------------------------------------------------------------------------
 
-/** The stop at one end of a mask gradient: its position, or its colour. */
-interface MaskStopReadings {
-	/** The position, in Tailwind's mask grammar ({@link MASK_STOP_POSITION}),
-	 *  written to the stop's position slot on each layer the root draws. */
-	readonly position: UtilityResolver;
-	/** The colour, written to the stop's colour slot on each of those layers. */
-	readonly color: ColorTarget;
-}
-
-/** One mask stop root, bound to the layers it draws and the end of the gradient
- *  it sets: the stop var on each layer, then the layers. */
-function maskStop(layers: readonly MaskLayer[], end: "from" | "to"): MaskStopReadings {
+/**
+ * One mask stop root, `mask-<family>-<end>`, bound to the layers it draws and
+ * the end of the gradient it sets: its position, in Tailwind's mask grammar
+ * ({@link MASK_STOP_POSITION}), or its colour, each written to the stop's slot
+ * on every layer the root draws, then the layers. A stop is a spacing step, a
+ * percentage, or a colour: the positions are samples, and the space is every
+ * percentage.
+ *
+ * The colour is asked after the position, which takes every value of its
+ * grammar: what is left is a themed name or an arbitrary colour. A custom
+ * property is the position's, as Tailwind reads it, the same answer `ri()`
+ * gives (`isMaskStopPositionValue`): `own: "any"` leaves the colour only a
+ * value that reads as one, so `mask-linear-from-(--x)/50`, a position with a
+ * modifier no position takes, compiles to nothing, as it does in Tailwind, and
+ * `(color:--x)/50` is the colour.
+ */
+function maskStop(family: string, layers: readonly MaskLayer[], end: "from" | "to"): RootRow {
 	const on = (slot: (prefix: string) => string, value: string) =>
 		maskLayers(
 			layers.map((layer): [string, string] => [slot(`--ri-mask-${layer}`), value]),
 			layers,
 		);
 	return {
-		position: stopPosition(MASK_STOP_POSITION, (at) =>
-			on((prefix) => stopPositionSlot(prefix, end), at),
-		),
-		// Asked after the position, which takes every value of its grammar: what is
-		// left is a themed name or an arbitrary colour. A custom property is the
-		// position's, as Tailwind reads it, the same answer `ri()` gives
-		// (`isMaskStopPositionValue`): `own: "shadow"` leaves the colour only a value
-		// that reads as one, so `mask-linear-from-(--x)/50`, a position with a
-		// modifier no position takes, compiles to nothing, as it does in Tailwind,
-		// and `(color:--x)/50` is the colour.
-		color: {
-			property: (color) => on((prefix) => stopColorSlot(prefix, end), color),
-			own: "shadow",
-		},
+		roots: [`mask-${family}-${end}`],
+		resolvers: [
+			stopPosition(MASK_STOP_POSITION, (at) => on((prefix) => stopPositionSlot(prefix, end), at)),
+			colorReading({
+				property: (color) => on((prefix) => stopColorSlot(prefix, end), color),
+				own: "any",
+			}),
+		],
+		kinds: ["spacing"],
+		samples: MASK_STOP_SAMPLES,
 	};
 }
 
-/**
- * `mask-*-from-*` / `mask-*-to-*`: every `mask-<family>-from` and `-to` root
- * ({@link LAYERS_OF}), each bound to its layers and its end.
- */
-const MASK_STOPS: Readonly<Record<string, MaskStopReadings>> = Object.freeze(
-	Object.fromEntries(
-		Object.entries(LAYERS_OF).flatMap(([family, layers]) =>
-			(["from", "to"] as const).map((end) => [`mask-${family}-${end}`, maskStop(layers, end)]),
-		),
-	),
+/** `mask-*-from-*` / `mask-*-to-*`: every family's two stops ({@link LAYERS_OF}), in turn. */
+const MASK_STOP_ROWS: readonly RootRow[] = Object.entries(LAYERS_OF).flatMap(([family, layers]) =>
+	(["from", "to"] as const).map((end) => maskStop(family, layers, end)),
+);
+
+/** Every `mask-*-from` / `mask-*-to` root, each family's two in turn. */
+export const MASK_STOP_ROOT_NAMES: readonly string[] = Object.freeze(
+	MASK_STOP_ROWS.flatMap(({ roots }) => roots),
 );
 
 /** `mask-radial-[<size>]` sets the size var; `mask-radial-[<value>]` is a full image. */
@@ -265,16 +258,15 @@ export const MASKS: Family = {
 	rows: [
 		...ladderRows(MASK_LADDERS),
 		{ roots: ["mask-radial"], resolvers: [resolveMaskRadial], kinds: STATICS_ONLY },
-		// A mask gradient stop: a spacing step, a percentage, or a colour. The
-		// positions are samples; the space is every percentage.
-		...Object.entries(MASK_STOPS).map(
-			([root, { position, color }]): RootRow => ({
-				roots: [root],
-				resolvers: [position, colorReading(color)],
-				kinds: ["spacing"],
-				samples: MASK_STOP_SAMPLES,
-			}),
-		),
+		...MASK_STOP_ROWS,
 	],
 	statics: MASK_STATICS,
+	support: [
+		{
+			// Any mask slot, the unregistered shape, size and colour stops included:
+			// they are read by the same `mask-image` the registered layers compose.
+			registrations: MASK_SLOTS,
+			test: (css) => css.includes("--ri-mask-"),
+		},
+	],
 };

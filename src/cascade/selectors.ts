@@ -1,36 +1,20 @@
 /**
  * Composing selector text, the cascade's: a template filled with its subject,
- * a state written onto every branch, a chain of nested selectors read as CSS
- * nesting reads it, a relational bracket's `&` as the universal subject — and
- * the `@custom` variant's length policy.
+ * once or under each branch of a list, a state written onto every branch, a
+ * chain of nested selectors read as CSS nesting reads it, and a relational
+ * bracket's `&` as the universal subject.
  *
  * What in selector text is syntax is the vocabulary's one reading of it
  * (vocabulary/selector-text.ts), which the merge shares; this is what only the
  * cascade does with that reading.
  */
 
-import { CC_COLON, CC_COMMA, trimCSSWhitespaceEnd } from "../chars.js";
-import { classTopLevelIndexOf, walkClass } from "../vocabulary/grammar.js";
+import { trimCSSWhitespaceEnd } from "../css/whitespace.js";
 import {
 	hasNestingSelector,
 	nestingSelectors,
 	splitSelectorList,
 } from "../vocabulary/selector-text.js";
-
-/**
- * Maximum length of a `@custom` variant, at-rule included — the limit
- * docs/theming.md states and RI-1016 reports.
- *
- * Longer than the arbitrary-variant cap on purpose. That cap exists because a
- * scanned bracket is anyone's text, repeated in every rule that uses it; a
- * `@custom` selector is the project's own, written once and deliberately, and a
- * list of states under one name is exactly what the directive is for. The
- * length check that reports a `@custom` variant (RI-1016) and the selector
- * policy that judges its text both hold it to this one cap, so a declaration
- * the first accepts is never dropped by the second — silently, with every use
- * of it reported as an unknown variant.
- */
-export const MAX_CUSTOM_VARIANT_LENGTH = 2_000;
 
 /**
  * `template` with every `&` that is the nesting selector replaced by `subject`.
@@ -48,25 +32,16 @@ export function fillTemplate(template: string, subject: string): string {
 	return out + template.slice(at);
 }
 
-/** Whether selector text is a list — holds a `,` outside every paren and bracket — rather than one selector. */
-export function isSelectorList(text: string): boolean {
-	return text.includes(",") && classTopLevelIndexOf(text, CC_COMMA, "always") !== -1;
-}
-
 /**
- * Whether selector text holds a pseudo-element: a `::` that is syntax, at any
- * depth. `::before` and `:not(::before)` do; `[data-x="a::b"]` and `.a\:\:b` do
- * not, because those colons are text the selector compares against.
+ * `template` filled with each branch of `selector`, the results joined as a
+ * list: `:where(& > *)` over `.a, .b` is `:where(.a > *), :where(.b > *)`,
+ * never one `:where()` whose list matches `.a` itself. What a wrapper's
+ * selector does to the rule it wraps.
  */
-export function holdsPseudoElement(text: string): boolean {
-	return (
-		text.includes("::") &&
-		walkClass(
-			text,
-			(code, i) => code === CC_COLON && text.charCodeAt(i + 1) === CC_COLON,
-			"always",
-		) !== -1
-	);
+export function fillEachBranch(template: string, selector: string): string {
+	return splitSelectorList(selector)
+		.map((branch) => fillTemplate(template, branch))
+		.join(", ");
 }
 
 // ---------------------------------------------------------------------------
@@ -91,7 +66,7 @@ export function withState(selector: string, state: string): string {
  * `[".card", ".title"]` is `.card .title`, and `[".card", ".x &"]` is
  * `.x .card`.
  */
-export function nestedSelector(chain: readonly string[]): string {
+export function composeNesting(chain: readonly string[]): string {
 	if (chain.length === 0) return "";
 	let branches = splitSelectorList(chain[0]);
 	for (let level = 1; level < chain.length; level++) {

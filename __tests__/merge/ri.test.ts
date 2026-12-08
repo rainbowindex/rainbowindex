@@ -12,22 +12,16 @@
 
 import { describe, expect, test } from "vitest";
 import type { ClassInput } from "../../src/merge/index.js";
-import { consoleFromHere } from "../helpers/console.js";
-import { calls, merges, riFor } from "../helpers/merge.js";
-import { freshImport } from "../helpers/modules.js";
+import { calls, freshMerge, merges, riFor } from "../helpers/merge.js";
 import { compileClasses } from "../helpers/rules.js";
 
 const ri = riFor();
 
-/** Every falsy value a caller can hand in; `flattenInputs` drops each one. */
-const FALSY: readonly ClassInput[] = [
-	false,
-	null,
-	undefined,
-	"",
-	0 as unknown as ClassInput,
-	Number.NaN as unknown as ClassInput,
-];
+/** A value as untyped JavaScript hands it in, whatever `ClassInput` allows. */
+const untyped = (value: unknown) => value as ClassInput;
+
+/** Every falsy value a caller can hand in, typed or not; `flattenInputs` drops each one. */
+const FALSY: readonly unknown[] = [false, null, undefined, "", 0, Number.NaN];
 
 describe("what ri() takes", () => {
 	calls(
@@ -61,10 +55,10 @@ describe("what ri() takes", () => {
 			["an array beside a string", ["flex", ["p-2", "p-4"]], "flex p-4"],
 			["false inside a nested array", [["flex", [false, "items-center"]]], "flex items-center"],
 			// clsx-style objects and numbers are skipped, never stringified or thrown on.
-			["an object and a zero", ["p-4", { active: true } as never, 0 as never], "p-4"],
-			["a number", ["p-4", 5 as never], "p-4"],
-			["an object", ["flex", { p: 4 } as never], "flex"],
-			["only an object", [{ active: true } as never], ""],
+			["an object and a zero", ["p-4", { active: true }, 0], "p-4"],
+			["a number", ["p-4", 5], "p-4"],
+			["an object", ["flex", { p: 4 }], "flex"],
+			["only an object", [{ active: true }], ""],
 		],
 		ri,
 	);
@@ -115,7 +109,7 @@ describe("what ri() takes", () => {
 		expect(ri("p-2 bg-red-500", "p-4")).toBe(ri(["p-2 bg-red-500"], ["p-4"]));
 		// A falsy value in any position, which the fast path skips and the
 		// flattening drops, contributes nothing.
-		for (const falsy of FALSY) {
+		for (const falsy of FALSY.map(untyped)) {
 			const flattened = ri(["p-2 bg-red-500", "p-4"]);
 			expect(ri(falsy, "p-2 bg-red-500", "p-4")).toBe(flattened);
 			expect(ri("p-2 bg-red-500", falsy, "p-4")).toBe(flattened);
@@ -180,19 +174,10 @@ describe("`!` is a namespace of its own", () => {
  * which reads `NODE_ENV` as it loads.
  */
 describe("ri() given an input that is not a string, an array or falsy", () => {
-	/** The default `ri()` of a module loaded under `NODE_ENV`, read with no type. */
-	async function riUnder(env: string): Promise<(...inputs: unknown[]) => string> {
-		const { ri } = await freshImport(() => import("../../src/merge/index.js"), {
-			env: { NODE_ENV: env },
-		});
-		return ri as (...inputs: unknown[]) => string;
-	}
-
 	test("says RI-2015 in development, throttled, and skips the value", async () => {
-		const ri = await riUnder("development");
-		const out = consoleFromHere();
-		expect(ri("p-4", { active: true })).toBe("p-4");
-		expect(ri("p-4", 5)).toBe("p-4");
+		const { ri, out } = await freshMerge({ env: { NODE_ENV: "development" } });
+		expect(ri("p-4", untyped({ active: true }))).toBe("p-4");
+		expect(ri("p-4", untyped(5))).toBe("p-4");
 		expect(out.warns).toHaveLength(1);
 		expect(out.warns[0]).toMatch(
 			/^\[RI-2015\] ri\(\) inputs must be strings, arrays or falsy, and this one is object\./,
@@ -200,9 +185,8 @@ describe("ri() given an input that is not a string, an array or falsy", () => {
 	});
 
 	test("says nothing under NODE_ENV=production", async () => {
-		const ri = await riUnder("production");
-		const out = consoleFromHere();
-		expect(ri("p-4", { active: true })).toBe("p-4");
+		const { ri, out } = await freshMerge({ env: { NODE_ENV: "production" } });
+		expect(ri("p-4", untyped({ active: true }))).toBe("p-4");
 		expect(out.warns).toEqual([]);
 	});
 });

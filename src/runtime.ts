@@ -36,8 +36,7 @@ export function devWarn(message: string): void {
  * An unnumbered console line — `[RI-DEV] text`, a problem in the developer's
  * setup, or `[RI-DEBUG] text`, an internal trace — as it prints. Neither label
  * has a row in docs/diagnostics.md or ever reaches a sink, so neither is a
- * diagnostic; this is the one place they are spelled, and what the docs check
- * (`__tests__/core/diagnostics-parity.test.ts`) finds them by. The caller decides when
+ * diagnostic; this is the one place they are spelled. The caller decides when
  * its line prints: in development ({@link devWarn}), or under `RI_DEBUG`
  * ({@link isRIDebug}).
  */
@@ -64,8 +63,7 @@ export function envFlag(env: Env, name: string): boolean | undefined {
 
 /**
  * Whether `RI_DEBUG` is set in `env` — to any non-empty value, as the docs
- * state it, not an {@link envFlag} — the process's when none is handed over:
- * the one reading of it across the codebase.
+ * state it, not an {@link envFlag} — the process's when none is handed over.
  */
 export function isRIDebug(env?: Env): boolean {
 	return !!(env === undefined ? readEnv("RI_DEBUG") : env.RI_DEBUG);
@@ -73,9 +71,8 @@ export function isRIDebug(env?: Env): boolean {
 
 /**
  * Whether `RI_OFFLINE` is on in `env` ({@link envFlag}) — so nothing is
- * fetched: the one reading of it, for the CLI and the font loader alike. Takes
- * the environment rather than reading the process's, because both are handed
- * one.
+ * fetched. Takes the environment rather than reading the process's, because
+ * every caller is handed one.
  */
 export function isOffline(env: Env): boolean {
 	return envFlag(env, "RI_OFFLINE") === true;

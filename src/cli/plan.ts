@@ -5,8 +5,9 @@
  * {@link Plan} — the files it writes, the packages it installs, what it has to
  * say — without touching anything, and {@link applyPlan} carries it out: a file
  * that already holds its new text is left alone, a backup already there is never
- * replaced, every write is atomic, installs come last, and a dry run says the
- * same plan in the future tense.
+ * replaced, every write is atomic and none is renamed into place before all are
+ * staged, installs come last, and a dry run says the same plan in the future
+ * tense.
  *
  * Two commands write outside a plan. `build -o` writes its output straight over
  * what is there, as a build does (cli/build-command.ts). `create` runs its scaffold first,
@@ -16,12 +17,12 @@
 
 import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
-import { type Diagnostic, DiagnosticError, stop } from "../diagnostics.js";
-import { folderFor, writeFileAtomic } from "./atomic-write.js";
+import { type Diagnostic, DiagnosticError, diagnostic, stop } from "../diagnostics.js";
+import { type StagedWrite, stageWrite } from "./atomic-write.js";
 import type { CliContext } from "./context.js";
 import { fileStop } from "./file-stop.js";
 import { type Command, commandLine } from "./package-manager.js";
-import { type Said, tell } from "./say.js";
+import { type Said, speak, tell } from "./say.js";
 
 export interface FileEdit {
 	/** The file, absolute. Folders on the way to it are created. */
@@ -38,6 +39,16 @@ export interface FileEdit {
 	 * so the whole plan stops, before anything is written, with `taken` (RI-1604).
 	 */
 	readonly backup?: { readonly path: string; readonly taken: Diagnostic };
+}
+
+/**
+ * `edit`, with what the file holds kept at `backupPath` before it is replaced.
+ * A backup already there may be the only copy of an earlier original, so it
+ * stops the plan with RI-1604: `why` it is taken, then that nothing was written.
+ */
+export function withBackup(edit: FileEdit, backupPath: string, why: string): FileEdit {
+	const taken = `${why} Nothing was written. Move it aside and run again.`;
+	return { ...edit, backup: { path: backupPath, taken: diagnostic("RI-1604", taken) } };
 }
 
 export interface Install extends Command {
@@ -93,10 +104,9 @@ export function plan({ notes = [], edits = [], installs = [], after = [] }: Part
 
 /**
  * `--dry-run`: say the plan in the future tense, and carry out none of it.
- * Every command that plans takes it — the command table gives it them
- * (`planned`, cli/commands.ts) — and it is the runner's to read
- * ({@link runPlan}), never a planner's, so a plan is the same however it is
- * said.
+ * Every command that plans takes it — the command table gives it them — and it
+ * is the runner's to read ({@link runPlan}), never a planner's, so a plan is the
+ * same however it is said.
  */
 export interface DryRun {
 	dryRun: boolean;
@@ -115,11 +125,6 @@ export async function applyPlan(
 	context: CliContext,
 	{ dryRun = false }: Partial<DryRun> = {},
 ): Promise<void> {
-	const speak = (line: Said): void => {
-		if ("diagnostic" in line) context.out.report(line.diagnostic);
-		else context.out.line(dryRun ? line.planned : line.done);
-	};
-
 	const paths = new Set<string>();
 	for (const { path } of plan.edits) {
 		if (paths.has(path)) {
@@ -139,34 +144,62 @@ export async function applyPlan(
 	for (const { backup } of writing) {
 		if (backup !== undefined && existsSync(backup.path)) throw new DiagnosticError(backup.taken);
 	}
-	for (const line of [...plan.notes, ...unchanged]) speak(line);
+	const sayLine = (line: Said): void => speak(context.out, line, dryRun);
+	for (const line of [...plan.notes, ...unchanged]) sayLine(line);
 
-	for (const edit of writing) {
-		for (const line of edit.said) speak(line);
-		if (dryRun) continue;
-		const { backup } = edit;
-		const original = backup === undefined ? null : await context.read(edit.path);
-		if (backup !== undefined && original !== null) {
-			await writeFile(backup.path, original, { flag: "wx" }).catch((err: unknown) => {
-				throw fileStop(backup.path, err);
-			});
+	const staged = dryRun ? [] : await stageEdits(writing, context);
+	try {
+		for (const [index, edit] of writing.entries()) {
+			for (const line of edit.said) sayLine(line);
+			if (!dryRun) await staged[index].commit();
 		}
-		await folderFor(edit.path);
-		await writeFileAtomic(edit.path, edit.content);
+	} catch (err) {
+		// An edit already renamed into place has no temp file left to drop.
+		await Promise.all(staged.map((write) => write.discard()));
+		throw err;
 	}
 
 	for (const install of plan.installs) {
-		speak(install.said);
+		sayLine(install.said);
 		if (!dryRun) await context.runner.run(install.command, install.args, install.cwd);
 	}
-	for (const note of plan.after) speak(note);
+	for (const note of plan.after) sayLine(note);
+}
+
+/**
+ * Every edit staged beside its file, then every backup taken, before any edit
+ * is renamed into place: a plan that cannot write one of its files leaves each
+ * as it was. A failure drops what was staged.
+ */
+async function stageEdits(
+	edits: readonly FileEdit[],
+	context: CliContext,
+): Promise<readonly StagedWrite[]> {
+	const staged: StagedWrite[] = [];
+	try {
+		for (const edit of edits) staged.push(await stageWrite(edit.path, edit.content));
+		for (const edit of edits) await keepBackup(edit, context);
+	} catch (err) {
+		await Promise.all(staged.map((write) => write.discard()));
+		throw err;
+	}
+	return staged;
+}
+
+/** What `edit`'s file holds, kept where its backup goes, when it takes one and the file is there. */
+async function keepBackup({ path, backup }: FileEdit, context: CliContext): Promise<void> {
+	if (backup === undefined) return;
+	const original = await context.read(path);
+	if (original === null) return;
+	await writeFile(backup.path, original, { flag: "wx" }).catch((err: unknown) => {
+		throw fileStop(backup.path, err);
+	});
 }
 
 /**
  * Works out a command's plan and carries it out, or only says it on a dry run
- * (`--dry-run`): what a planned command runs, from the command table
- * (cli/commands.ts). The planner is handed the options it plans from; whether the
- * run is a dry one is read here.
+ * (`--dry-run`): what a planned command runs. The planner is handed the options
+ * it plans from; whether the run is a dry one is read here.
  */
 export async function runPlan<O extends object>(
 	plan: (opts: O, context: CliContext) => Promise<Plan>,

@@ -10,7 +10,7 @@
  * gets: comments are stripped from PACKAGE imports and kept in the project's
  * own files, so the preset's section headings below are here precisely because
  * this import is relative. Through the bare specifier they are gone, and
- * package.test.ts is what asserts it.
+ * `__tests__/artifacts/cli-quickstart.test.ts` is what asserts it.
  */
 @import "rainbowindex";
 @import "../../../../src/styles/tailwind.css";

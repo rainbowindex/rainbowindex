@@ -1,30 +1,42 @@
+/**
+ * The package as a consumer installs it: the manifest's `style`, `exports` and
+ * `bin`, and the built files they name — each entry's module and declarations,
+ * and the stylesheets copied beside them — read after `pnpm build`. One block
+ * per concern: the root's conditions, the subpath map, the copied stylesheets,
+ * the declarations type-checked in a consumer, the preset through the bare
+ * specifier a project writes, and the ESLint plugin through its built entry.
+ */
+
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join, posix } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
-import { compileProject } from "../../src/compile/index.js";
-import { messagesOf } from "../helpers/diagnostics.js";
+import { expectRules } from "../helpers/compiled-css.js";
 import { linkedConsumer } from "../helpers/dist.js";
 import { BRAND_THEME } from "../helpers/fixture-css.js";
-import { readRepoFile, repoPath } from "../helpers/repo.js";
-import { KEEP_FONTS } from "../helpers/stylesheet.js";
+import { readRepoFile, repoFiles, repoPath } from "../helpers/repo.js";
+import { shippedThemes } from "../helpers/shipped-styles.js";
+import { compileStylesheet } from "../helpers/stylesheet.js";
 import { entry, testProject } from "../helpers/test-project.js";
 import { typecheck } from "../helpers/typecheck.js";
-import { shippedThemes } from "../helpers/workspace.js";
 
-/**
- * Every bundler this package ships a plugin entry for.
- *
- * Kept as a list rather than inlined into the assertions so adding a bundler is
- * one edit here and one new file in `src/entries/` — and so the failure when someone
- * forgets the `exports` entry names which bundler.
- */
+/** Every bundler this package ships a plugin entry for, each a thin re-export of the unplugin instance. */
 const BUNDLER_ENTRIES = ["unplugin", "rollup", "webpack", "rspack", "esbuild", "farm"] as const;
 
-/** Every subpath that ships a module and its declarations, each `./dist/<name>.mjs` and `.d.ts`. */
-const TYPED_ENTRIES = ["editor", "vite", "oxlint", "eslint", "recipe", ...BUNDLER_ENTRIES] as const;
+/** The built entries the root and the binary ship: `.` under its conditions, and `bin`. */
+const UNTYPED = new Set(["index", "browser", "cli"]);
 
-/** The package's manifest, as far as these cases read it. */
+/**
+ * Every other entry tsup builds (`src/entries/<name>.ts` → `dist/<name>.mjs`):
+ * each ships at `./<name>`, a module and its declarations. Read off the folder,
+ * so a new entry with no `exports` entry fails here rather than at a user's
+ * install.
+ */
+const TYPED_ENTRIES: readonly string[] = repoFiles("*.ts", { under: "src/entries" })
+	.map((path) => basename(path, ".ts"))
+	.filter((name) => !UNTYPED.has(name));
+
+/** The package's manifest, as far as these cases read it: every field they read, they assert. */
 interface Manifest {
 	readonly style: string;
 	readonly exports: Readonly<Record<string, string | { readonly types?: string }>> & {
@@ -42,7 +54,7 @@ const PKG = JSON.parse(readRepoFile("package.json")) as Manifest;
 /** Whether the build left `rel` in the checkout. */
 const built = (rel: string): boolean => existsSync(repoPath(rel));
 
-describe("package entrypoints", () => {
+describe("the root entry", () => {
 	it("orders the root conditions so types and the browser build are found first", () => {
 		expect(PKG.style).toBe("./dist/index.css");
 		expect(PKG.exports["."].style).toBe("./dist/index.css");
@@ -60,11 +72,17 @@ describe("package entrypoints", () => {
 		expect(built("dist/index.mjs")).toBe(true);
 	});
 
-	// Each typed entry, the bundler adapters among them. An adapter is a thin
-	// re-export of one property of the unplugin instance, so the risk is not
-	// that one is wrong — it is that a new bundler gets a `src/entries/*.ts`
-	// file and no `exports` entry, which fails at a user's install rather
-	// than here.
+	it("runs the CLI from the built bundle", () => {
+		expect(PKG.bin.rainbowindex).toBe("dist/cli.mjs");
+		expect(built("dist/cli.mjs")).toBe(true);
+	});
+});
+
+describe("the subpath map", () => {
+	it("counts every bundler adapter among the typed entries", () => {
+		expect(TYPED_ENTRIES).toEqual(expect.arrayContaining([...BUNDLER_ENTRIES]));
+	});
+
 	it.each(TYPED_ENTRIES)("ships ./%s as a built module and its declarations", (name) => {
 		expect(PKG.exports[`./${name}`]).toEqual({
 			types: `./dist/${name}.d.ts`,
@@ -91,46 +109,50 @@ describe("package entrypoints", () => {
 		);
 		expect(built("dist/index.css")).toBe(true);
 	});
+});
 
-	it("runs the CLI from the built bundle", () => {
-		expect(PKG.bin.rainbowindex).toBe("dist/cli.mjs");
-		expect(built("dist/cli.mjs")).toBe(true);
+/** Every stylesheet the package ships, by its path under `src/styles/`, which tsup copies to `dist/` whole. */
+const STYLESHEETS = repoFiles("**/*.css", { under: "src/styles" }).map((path) =>
+	path.slice("src/styles/".length),
+);
+
+/** The stylesheets `file` (under `src/styles/`) imports by a relative path, and the ones those import. */
+function importedBy(file: string): string[] {
+	return [...readRepoFile(`src/styles/${file}`).matchAll(/^@import "(\.\.?\/[^"]+)";/gm)]
+		.map(([, specifier]) => posix.join(posix.dirname(file), specifier))
+		.flatMap((imported) => [imported, ...importedBy(imported)]);
+}
+
+describe("the copied stylesheets", () => {
+	// Copied, not bundled, so nothing but this compares them with what shipped:
+	// a tsup `onSuccess` that stopped copying one would ship it stale, or not at
+	// all, and every other test reads `src/styles/` directly. No `exports` entry
+	// names the files a theme imports (`controls.css`, `page.css`) or the ones
+	// those import in turn (`controls/*.css`), so a copy that left one behind
+	// would fail only at a user's build, as a theme whose import resolves to
+	// nothing.
+	const reached = [...new Set(shippedThemes().flatMap((name) => importedBy(`themes/${name}`)))];
+
+	it("are the preset, every theme, and every file a theme reaches by import", () => {
+		expect(reached).toEqual(
+			expect.arrayContaining(["controls.css", "page.css", "controls/states.css"]),
+		);
+		expect(STYLESHEETS).toEqual(
+			expect.arrayContaining([
+				"index.css",
+				"tailwind.css",
+				...shippedThemes().map((name) => `themes/${name}`),
+				...reached,
+			]),
+		);
 	});
 
-	it("copies the preset as it is written", () => {
-		// The preset is copied, not bundled, so nothing but this compares the two
-		// files: a tsup `onSuccess` that stops copying would otherwise ship a
-		// stale preset, or none, and every other test reads `src/` directly.
-		expect(readRepoFile("dist/tailwind.css")).toBe(readRepoFile("src/styles/tailwind.css"));
-	});
-
-	// Same reasoning for the themes, which tsup copies as a directory: a theme
-	// added to src/ and not copied would resolve to nothing at a user's
-	// `@import`, and every other test reads `src/styles/themes/` directly.
-	it.each(shippedThemes())("copies the theme %s as it is written", (name) => {
-		expect(readRepoFile(`dist/themes/${name}`)).toBe(readRepoFile(`src/styles/themes/${name}`));
-	});
-
-	// And for the files every theme imports, beside `themes/` rather than in it
-	// (`controls.css`, `page.css`): no `exports` entry names them, so a copy that
-	// left one behind would fail only at a user's build, as a theme whose import
-	// resolves to nothing.
-	const themeImports = [
-		...new Set(
-			shippedThemes().flatMap((name) =>
-				[...readRepoFile(`src/styles/themes/${name}`).matchAll(/^@import "\.\.\/([^"]+)";/gm)].map(
-					([, file]) => file,
-				),
-			),
-		),
-	];
-	it("finds the files the themes import", () => {
-		expect(themeImports).toEqual(expect.arrayContaining(["controls.css", "page.css"]));
-	});
-	it.each(themeImports)("copies %s, which the themes import, as it is written", (file) => {
+	it.each(STYLESHEETS)("ships %s as it is written", (file) => {
 		expect(readRepoFile(`dist/${file}`)).toBe(readRepoFile(`src/styles/${file}`));
 	});
+});
 
+describe("the declarations, in a consumer", () => {
 	/**
 	 * The shipped declarations, the way a consumer that checks them reads them.
 	 *
@@ -182,14 +204,17 @@ describe("package entrypoints", () => {
 		);
 		expect(errors).toEqual([]);
 	});
+});
 
+describe("the preset, through the specifier a project writes", () => {
 	/**
-	 * The specifier a real project writes. It resolves through the package
-	 * `exports` map to `dist/tailwind.css`, so only a suite that builds first can
-	 * exercise it — which is why this lives here and not beside the golden
-	 * fixture, whose `input.css` reaches `src/styles/` by relative path instead.
+	 * `rainbowindex/tailwind.css` resolves through the package `exports` map to
+	 * `dist/tailwind.css`, so only a suite that builds first can exercise it —
+	 * which is why this lives here and not beside the golden fixture, whose
+	 * `input.css` reaches `src/styles/` by relative path instead. That none of
+	 * its directive text or commentary survives is the CLI's case
+	 * (cli-quickstart.test.ts), which compiles the same specifier.
 	 */
-	/** Classes the preset alone defines, a variant among them. */
 	const PRESET_CLASSES = [
 		"sm:flex",
 		"text-lg",
@@ -205,46 +230,28 @@ describe("package entrypoints", () => {
 		"bg-red-500",
 	];
 
-	/** A class's selector, its variant's colon escaped. */
-	const ruleOf = (name: string): string => `.${name.replaceAll(":", "\\:")}`;
-
-	it("resolves and inlines the bare `rainbowindex/tailwind.css` specifier", async () => {
+	it("resolves and inlines it: each class the preset alone defines has its rule", async () => {
 		// Resolve the way a consumer does — through a linked package in
 		// node_modules — rather than through Node's self-reference, which keys
 		// off this package.json's own `name` and so passes whether or not the
 		// package resolves for anyone else.
 		const project = linkedConsumer();
+		const result = await compileStylesheet(
+			entry('@import "rainbowindex/tailwind.css";'),
+			PRESET_CLASSES,
+			// Anchors bare-specifier resolution inside the fake consumer. The file
+			// need not exist; only its directory is used.
+			{ cssPath: join(project, "entry.css") },
+		);
 
-		const result = await compileProject({
-			css: entry('@import "rainbowindex/tailwind.css";'),
-			// Anchors bare-specifier resolution inside the fake consumer. The
-			// file need not exist; only its directory is used.
-			cssPath: join(project, "entry.css"),
-			classNames: PRESET_CLASSES,
-			resolveFonts: KEEP_FONTS,
-		});
-
-		expect(messagesOf(result)).toEqual([]);
-		// Each class has its rule; `rounded` reads the preset's DEFAULT radius, and
-		// without the borders.ts change it would silently resolve to nothing. That
-		// no directive text survives is the CLI path's to show
-		// (cli-quickstart.test.ts), which reads the same preset.
-		for (const name of PRESET_CLASSES) expect(result.css, name).toContain(`${ruleOf(name)} {`);
-
-		// Nor its commentary. The preset is nothing *but* directives and section
-		// headings, so before package imports were stripped it contributed only
-		// its headings — 4.3 KB of "Corner radii — DEFAULT is what bare `rounded`
-		// reads", addressed to someone reading src/styles/tailwind.css. Asserted
-		// on a phrase from the file rather than on a byte count, which would
-		// re-fail on every unrelated edit to the preset.
-		expect(result.css).not.toContain("GENERATED by scripts/generate-preset.mjs");
-		expect(result.css).not.toContain("one block per family");
-		// The comments that remain are the engine's own section markers, which
-		// the compiler writes and the preflight opt-out removes. Pinned so
-		// "strip package comments" cannot quietly grow into "strip everything".
-		expect(result.css).toContain("/* preflight:");
+		expect(result.warnings).toEqual([]);
+		// `rounded` reads the preset's DEFAULT radius, and without the borders.ts
+		// change it would silently resolve to nothing.
+		expectRules(result.css, PRESET_CLASSES);
 	});
+});
 
+describe("the ESLint plugin, built", () => {
 	/**
 	 * The lint rules through the *shipped* entry, in a real ESLint.
 	 *

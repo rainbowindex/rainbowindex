@@ -1,23 +1,39 @@
 /**
- * A `@custom` variant as a wrapper, or the reason it cannot be one.
+ * A `@custom` variant as a wrapper, or the reason it cannot be one: the length
+ * a declaration may take, and the policy its selector and at-rule are held to.
  */
 
-import { cssWords } from "../../chars.js";
+import { cssWords } from "../../css/whitespace.js";
 import { type Diagnostic, diagnostic } from "../../diagnostics.js";
 import type { CustomVariant } from "../../theme/resolved-theme.js";
 import {
 	atRuleText,
 	hasNestingSelector,
+	isSelectorList,
 	plainSelectorText,
 	splitSelectorList,
 } from "../../vocabulary/selector-text.js";
-import { isSelectorList, MAX_CUSTOM_VARIANT_LENGTH } from "../selectors.js";
 import {
 	atRuleWrapper,
 	authoredSelector,
 	selectorUnderAtRule,
 	type VariantWrapper,
 } from "../wrappers.js";
+
+/**
+ * Maximum length of a `@custom` variant, at-rule included — the limit
+ * docs/theming.md states and RI-1016 reports.
+ *
+ * Longer than the arbitrary-variant cap on purpose. That cap exists because a
+ * scanned bracket is anyone's text, repeated in every rule that uses it; a
+ * `@custom` selector is the project's own, written once and deliberately, and a
+ * list of states under one name is exactly what the directive is for. The
+ * length check that reports a `@custom` variant (RI-1016) and the selector
+ * policy that judges its text both hold it to this one cap, so a declaration
+ * the first accepts is never dropped by the second — silently, with every use
+ * of it reported as an unknown variant.
+ */
+const MAX_CUSTOM_VARIANT_LENGTH = 2_000;
 
 /**
  * Where a declaration is judged. `problem` is the diagnostic the directive earns,

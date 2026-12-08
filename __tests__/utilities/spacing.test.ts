@@ -8,46 +8,46 @@
 import { describe, expect, test } from "vitest";
 import { withCode } from "../helpers/diagnostics.js";
 import { resolveClass } from "../helpers/resolve.js";
-import { BETWEEN_CHILDREN, spacing } from "../helpers/emitted.js";
+import { BETWEEN_CHILDREN, negativeSpacing, spacing } from "../helpers/emitted.js";
 import { emits } from "../helpers/rows.js";
-import { defaultTheme } from "../helpers/theme.js";
+import { shippedDefaults } from "../helpers/theme.js";
 
 describe("each root's property", () => {
 	// A physical side spelling (`pt`, `pl`) writes the logical property, as `mt`
 	// and `top` do.
 	emits([
-		["p-4", { padding: "calc(4 * var(--spacing))" }],
-		["px-2", { "padding-inline": "calc(2 * var(--spacing))" }],
+		["p-4", { padding: spacing("4") }],
+		["px-2", { "padding-inline": spacing("2") }],
 		["py-0", { "padding-block": "0px" }],
-		["pt-4", { "padding-block-start": "calc(4 * var(--spacing))" }],
-		["pl-4", { "padding-inline-start": "calc(4 * var(--spacing))" }],
-		["ps-4", { "padding-inline-start": "calc(4 * var(--spacing))" }],
-		["pe-4", { "padding-inline-end": "calc(4 * var(--spacing))" }],
-		["pbs-4", { "padding-block-start": "calc(4 * var(--spacing))" }],
-		["pbe-4", { "padding-block-end": "calc(4 * var(--spacing))" }],
-		["mx-4", { "margin-inline": "calc(4 * var(--spacing))" }],
-		["ms-4", { "margin-inline-start": "calc(4 * var(--spacing))" }],
-		["me-4", { "margin-inline-end": "calc(4 * var(--spacing))" }],
-		["mbs-4", { "margin-block-start": "calc(4 * var(--spacing))" }],
-		["mbe-4", { "margin-block-end": "calc(4 * var(--spacing))" }],
-		["gap-4", { gap: "calc(4 * var(--spacing))" }],
-		["gap-x-4", { "column-gap": "calc(4 * var(--spacing))" }],
-		["inset-4", { inset: "calc(4 * var(--spacing))" }],
-		["top-4", { "inset-block-start": "calc(4 * var(--spacing))" }],
-		["left-4", { "inset-inline-start": "calc(4 * var(--spacing))" }],
-		["inset-s-4", { "inset-inline-start": "calc(4 * var(--spacing))" }],
-		["inset-e-4", { "inset-inline-end": "calc(4 * var(--spacing))" }],
-		["inset-bs-4", { "inset-block-start": "calc(4 * var(--spacing))" }],
-		["inset-be-4", { "inset-block-end": "calc(4 * var(--spacing))" }],
-		["scroll-m-4", { "scroll-margin": "calc(4 * var(--spacing))" }],
-		["scroll-mx-4", { "scroll-margin-inline": "calc(4 * var(--spacing))" }],
-		["scroll-ms-4", { "scroll-margin-inline-start": "calc(4 * var(--spacing))" }],
-		["scroll-mt-4", { "scroll-margin-block-start": "calc(4 * var(--spacing))" }],
-		["scroll-mbs-4", { "scroll-margin-block-start": "calc(4 * var(--spacing))" }],
+		["pt-4", { "padding-block-start": spacing("4") }],
+		["pl-4", { "padding-inline-start": spacing("4") }],
+		["ps-4", { "padding-inline-start": spacing("4") }],
+		["pe-4", { "padding-inline-end": spacing("4") }],
+		["pbs-4", { "padding-block-start": spacing("4") }],
+		["pbe-4", { "padding-block-end": spacing("4") }],
+		["mx-4", { "margin-inline": spacing("4") }],
+		["ms-4", { "margin-inline-start": spacing("4") }],
+		["me-4", { "margin-inline-end": spacing("4") }],
+		["mbs-4", { "margin-block-start": spacing("4") }],
+		["mbe-4", { "margin-block-end": spacing("4") }],
+		["gap-4", { gap: spacing("4") }],
+		["gap-x-4", { "column-gap": spacing("4") }],
+		["inset-4", { inset: spacing("4") }],
+		["top-4", { "inset-block-start": spacing("4") }],
+		["left-4", { "inset-inline-start": spacing("4") }],
+		["inset-s-4", { "inset-inline-start": spacing("4") }],
+		["inset-e-4", { "inset-inline-end": spacing("4") }],
+		["inset-bs-4", { "inset-block-start": spacing("4") }],
+		["inset-be-4", { "inset-block-end": spacing("4") }],
+		["scroll-m-4", { "scroll-margin": spacing("4") }],
+		["scroll-mx-4", { "scroll-margin-inline": spacing("4") }],
+		["scroll-ms-4", { "scroll-margin-inline-start": spacing("4") }],
+		["scroll-mt-4", { "scroll-margin-block-start": spacing("4") }],
+		["scroll-mbs-4", { "scroll-margin-block-start": spacing("4") }],
 		["scroll-mbe-[10px]", { "scroll-margin-block-end": "10px" }],
-		["scroll-p-4", { "scroll-padding": "calc(4 * var(--spacing))" }],
-		["scroll-pbs-4", { "scroll-padding-block-start": "calc(4 * var(--spacing))" }],
-		["scroll-pbe-4", { "scroll-padding-block-end": "calc(4 * var(--spacing))" }],
+		["scroll-p-4", { "scroll-padding": spacing("4") }],
+		["scroll-pbs-4", { "scroll-padding-block-start": spacing("4") }],
+		["scroll-pbe-4", { "scroll-padding-block-end": spacing("4") }],
 	]);
 });
 
@@ -55,8 +55,8 @@ describe("the spacing scale", () => {
 	// Any number is a multiple of `--spacing`, dot decimals included; `px` is
 	// one pixel; a bracket is the value as written; a sign negates each.
 	emits([
-		["p-50", { padding: "calc(50 * var(--spacing))" }],
-		["px-3.75", { "padding-inline": "calc(3.75 * var(--spacing))" }],
+		["p-50", { padding: spacing("50") }],
+		["px-3.75", { "padding-inline": spacing("3.75") }],
 		["p-px", { padding: "1px" }],
 		["gap-px", { gap: "1px" }],
 		["top-px", { "inset-block-start": "1px" }],
@@ -65,11 +65,11 @@ describe("the spacing scale", () => {
 		["inset-be-[10px]", { "inset-block-end": "10px" }],
 		["m-auto", { margin: "auto" }],
 		["inset-bs-auto", { "inset-block-start": "auto" }],
-		["-m-4", { margin: "calc(4 * var(--spacing) * -1)" }],
-		["-m-0.75", { margin: "calc(0.75 * var(--spacing) * -1)" }],
+		["-m-4", { margin: negativeSpacing("4") }],
+		["-m-0.75", { margin: negativeSpacing("0.75") }],
 		["-m-px", { margin: "-1px" }],
 		["-top-px", { "inset-block-start": "-1px" }],
-		["-scroll-mbs-4", { "scroll-margin-block-start": "calc(4 * var(--spacing) * -1)" }],
+		["-scroll-mbs-4", { "scroll-margin-block-start": negativeSpacing("4") }],
 	]);
 
 	// A fraction is an inset's alone (sizing.test.ts holds the fraction's
@@ -114,9 +114,8 @@ describe("the space between children", () => {
 				"-space-x-4",
 				{
 					"--ri-space-x-reverse": "0",
-					"margin-inline-start": "calc(calc(4 * var(--spacing) * -1) * var(--ri-space-x-reverse))",
-					"margin-inline-end":
-						"calc(calc(4 * var(--spacing) * -1) * calc(1 - var(--ri-space-x-reverse)))",
+					"margin-inline-start": `calc(${negativeSpacing("4")} * var(--ri-space-x-reverse))`,
+					"margin-inline-end": `calc(${negativeSpacing("4")} * calc(1 - var(--ri-space-x-reverse)))`,
 				},
 			],
 			[
@@ -130,7 +129,7 @@ describe("the space between children", () => {
 			["space-x-reverse", { "--ri-space-x-reverse": "1" }],
 			["space-y-reverse", { "--ri-space-y-reverse": "1" }],
 		],
-		defaultTheme(),
+		shippedDefaults(),
 		{ nestedSelector: BETWEEN_CHILDREN },
 	);
 });
@@ -142,22 +141,33 @@ describe("the space between children", () => {
  * to choose. `scroll-padding` does take a percentage.
  */
 describe("scroll margin keywords", () => {
-	test.each(["scroll-m", "scroll-mx", "scroll-mt", "scroll-ms", "scroll-mbe"])(
-		"%s-auto and %s-full resolve to nothing, signed or not",
-		(root) => {
-			for (const name of [`${root}-auto`, `${root}-full`, `-${root}-auto`, `-${root}-full`]) {
-				expect(resolveClass(name), name).toMatchObject({ decls: null, warnings: [] });
-			}
-		},
-	);
-
 	emits([
+		["scroll-m-auto", null],
+		["scroll-m-full", null],
+		["-scroll-m-auto", null],
+		["-scroll-m-full", null],
+		["scroll-mx-auto", null],
+		["scroll-mx-full", null],
+		["-scroll-mx-auto", null],
+		["-scroll-mx-full", null],
+		["scroll-mt-auto", null],
+		["scroll-mt-full", null],
+		["-scroll-mt-auto", null],
+		["-scroll-mt-full", null],
+		["scroll-ms-auto", null],
+		["scroll-ms-full", null],
+		["-scroll-ms-auto", null],
+		["-scroll-ms-full", null],
+		["scroll-mbe-auto", null],
+		["scroll-mbe-full", null],
+		["-scroll-mbe-auto", null],
+		["-scroll-mbe-full", null],
 		["scroll-m-px", { "scroll-margin": "1px" }],
 		["scroll-m-[10%]", { "scroll-margin": "10%" }],
 	]);
 
 	// The percentage, with RI-1018.
-	emits([["scroll-p-full", { "scroll-padding": "100%" }]], defaultTheme(), {
+	emits([["scroll-p-full", { "scroll-padding": "100%" }]], shippedDefaults(), {
 		codes: ["RI-1018"],
 	});
 });
@@ -190,7 +200,7 @@ describe("RI-1018", () => {
 	] as const;
 
 	describe("compiles", () => {
-		emits(FULL, defaultTheme(), { codes: ["RI-1018"] });
+		emits(FULL, shippedDefaults(), { codes: ["RI-1018"] });
 	});
 
 	// The message names the class as written — the signed one too — and the
@@ -206,7 +216,5 @@ describe("RI-1018", () => {
 		["inset-x-full", { "inset-inline": "100%" }],
 		["-inset-x-full", { "inset-inline": "-100%" }],
 		["start-full", { "inset-inline-start": "100%" }],
-		["p-4", { padding: "calc(4 * var(--spacing))" }],
-		["scroll-m-full", null],
 	]);
 });

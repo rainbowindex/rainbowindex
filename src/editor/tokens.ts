@@ -3,9 +3,9 @@
  * completion detail: no theme internals to traverse.
  */
 
-import type { ColorDefinition } from "../theme/colors.js";
+import type { ColorDefinition } from "../theme/color/colors.js";
 import type { FluidRange } from "../theme/fluid.js";
-import { REFERENCE_STOPS } from "../theme/ramp.js";
+import { REFERENCE_STOPS } from "../theme/color/ramp.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
 import { type FlatScaleRecords, flatScaleRecords } from "../theme/scales.js";
 

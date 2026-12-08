@@ -8,6 +8,7 @@
  * compiled, and wrote `scroll-margin-inline-start`.
  */
 
+import { isDeepStrictEqual } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
 	BORDER_DIR_PROPS,
@@ -21,11 +22,55 @@ import {
 	SCROLL_PADDING_MAP,
 } from "../../src/utilities/sides.js";
 import { LOGICAL_TO_PHYSICAL } from "../../src/vocabulary/properties.js";
-import { declsOf } from "../helpers/resolve.js";
+import { spacing } from "../helpers/emitted.js";
+import { emits, emitted, faults, rows } from "../helpers/rows.js";
 
 /** A property that names a logical position: an axis, or one end of one. */
 const LOGICAL_RE = /-(?:inline|block|start|end)(?:-|$)/;
 const isLogical = (property: string): boolean => LOGICAL_RE.test(property);
+
+/**
+ * Where each logical position lands on a horizontal, left-to-right page — the
+ * CSS fact, written here rather than read from the table under test, so a
+ * wrong entry in `LOGICAL_TO_PHYSICAL` fails against it.
+ */
+const SIDES: Readonly<Record<string, readonly string[]>> = {
+	"inline-start": ["left"],
+	"inline-end": ["right"],
+	"block-start": ["top"],
+	"block-end": ["bottom"],
+	inline: ["left", "right"],
+	block: ["top", "bottom"],
+};
+
+/** A corner, its block end first: `start-end` is the top right. */
+const CORNERS: Readonly<Record<string, string>> = {
+	"start-start": "top-left",
+	"start-end": "top-right",
+	"end-start": "bottom-left",
+	"end-end": "bottom-right",
+};
+
+/** The logical sizes. */
+const SIZES: Readonly<Record<string, string>> = { inline: "width", block: "height" };
+
+/**
+ * The physical properties `property` lands on, in order: each side the position
+ * names, an inset's being the bare side. A property that names no logical
+ * position lands on itself.
+ */
+function physicalOf(property: string): readonly string[] {
+	const corner = /^border-((?:start|end)-(?:start|end))-radius$/.exec(property);
+	if (corner) return [`border-${CORNERS[corner[1]]}-radius`];
+	const size = /^((?:min-|max-)?)(inline|block)-size$/.exec(property);
+	if (size) return [`${size[1]}${SIZES[size[2]]}`];
+	const side = /^([a-z-]+?)-((?:inline|block)(?:-start|-end)?)(-(?:width|style|color))?$/.exec(
+		property,
+	);
+	if (side === null) return [property];
+	const [, family, position, aspect = ""] = side;
+	return SIDES[position].map((at) => (family === "inset" ? at : `${family}-${at}${aspect}`));
+}
 
 /** Each family's side map, and a value every one of its roots takes. */
 const FAMILIES = [
@@ -57,39 +102,51 @@ describe("the -physical- infix", () => {
 		expect(stillLogical).toEqual([]);
 	});
 
-	it.each(LOGICAL_ROOTS)("writes %s's physical properties (%s)", (root, _family, value) => {
-		const logical = declsOf(`${root}-${value}`);
-		const physical = declsOf(`${root}-physical-${value}`);
-		if (logical === null || physical === null)
-			throw new Error(`${root}-${value} resolves to nothing`);
-		expect(Object.keys(physical).filter(isLogical)).toEqual([]);
-		expect(physical).toEqual(
-			Object.fromEntries(
-				Object.entries(logical).flatMap(([property, written]) =>
-					(LOGICAL_TO_PHYSICAL[property] ?? [property]).map((side) => [side, written]),
-				),
+	it("lands each logical property on the sides a left-to-right page puts it on", () => {
+		const misplaced = faults(
+			Object.entries(LOGICAL_TO_PHYSICAL),
+			([logical, physical]) =>
+				isDeepStrictEqual(physical, physicalOf(logical)) ? null : `lands on ${physical.join(", ")}`,
+			([logical]) => logical,
+		);
+		expect(misplaced).toEqual([]);
+	});
+
+	describe("writes a family's physical properties, the value as the logical class writes it", () => {
+		rows(
+			LOGICAL_ROOTS.map(
+				([root, , value]) => [`${root}-physical-${value}`, `${root}-${value}`] as const,
 			),
+			(cls, logicalClass) => {
+				const logical = emitted(logicalClass);
+				expect(logical, `${logicalClass} resolves`).not.toBeNull();
+				expect(emitted(cls)).toEqual(
+					logical?.flatMap(([property, value]) =>
+						physicalOf(property).map((side) => [side, value]),
+					),
+				);
+			},
 		);
 	});
 
-	it.each([
-		["inline-physical-4", "width"],
-		["block-physical-4", "height"],
-		["min-inline-physical-4", "min-width"],
-		["max-inline-physical-4", "max-width"],
-		["min-block-physical-4", "min-height"],
-		["max-block-physical-4", "max-height"],
-	])("writes %s as %s, the size's physical property", (cls, property) => {
-		expect(Object.keys(declsOf(cls) ?? {})).toEqual([property]);
+	describe("writes a size's physical property", () => {
+		emits([
+			["inline-physical-4", { width: spacing("4") }],
+			["block-physical-4", { height: spacing("4") }],
+			["min-inline-physical-4", { "min-width": spacing("4") }],
+			["max-inline-physical-4", { "max-width": spacing("4") }],
+			["min-block-physical-4", { "min-height": spacing("4") }],
+			["max-block-physical-4", { "max-height": spacing("4") }],
+		]);
 	});
 
-	it("pins the scroll families, which the hand-written inverse left out", () => {
-		expect(declsOf("scroll-ml-physical-4")).toEqual({
-			"scroll-margin-left": "calc(4 * var(--spacing))",
-		});
-		expect(declsOf("scroll-px-physical-4")).toEqual({
-			"scroll-padding-left": "calc(4 * var(--spacing))",
-			"scroll-padding-right": "calc(4 * var(--spacing))",
-		});
+	describe("pins the scroll families, which the hand-written inverse left out", () => {
+		emits([
+			["scroll-ml-physical-4", { "scroll-margin-left": spacing("4") }],
+			[
+				"scroll-px-physical-4",
+				{ "scroll-padding-left": spacing("4"), "scroll-padding-right": spacing("4") },
+			],
+		]);
 	});
 });

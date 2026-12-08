@@ -1,6 +1,6 @@
-import { listVariants } from "../cascade/variants.js";
+import { listVariants } from "../cascade/variants/listing.js";
 import { diagnostic } from "../diagnostics.js";
-import { REFERENCE_STOPS } from "../theme/ramp.js";
+import { REFERENCE_STOPS } from "../theme/color/ramp.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
 import { enumerateClassNames } from "../utilities/enumerate.js";
 import { lineComment } from "./generated.js";

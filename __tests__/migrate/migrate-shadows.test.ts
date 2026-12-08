@@ -7,7 +7,8 @@
 
 import { describe, expect, test } from "vitest";
 import { shadowDeclarations, shadowKey } from "../../src/migrate/shadows.js";
-import { expectMigrated, migrate } from "./helpers.js";
+import { occurrences } from "../helpers/text.js";
+import { expectMigrated, expectSteps, migrate } from "./helpers.js";
 
 /** A `@theme` block of `theme` translated, held to a second run changing nothing. */
 const migrateTheme = (theme: string) => migrate(`@theme {\n${theme}\n}\n`);
@@ -15,7 +16,7 @@ const migrateTheme = (theme: string) => migrate(`@theme {\n${theme}\n}\n`);
 describe("a shadow-family token", () => {
 	test("is a utility of its own, which resolves", () => {
 		const result = migrateTheme("\t--drop-shadow-glow: 0 0 8px red;");
-		expect(result.manual).toEqual([]);
+		expectSteps(result, []);
 		expect(result.css).toContain(
 			[
 				"@utility drop-shadow-glow {",
@@ -34,7 +35,7 @@ describe("a shadow-family token", () => {
 				"\t--drop-shadow: 0 1px 1px black;",
 			].join("\n"),
 		);
-		expect(result.manual).toEqual([]);
+		expectSteps(result, []);
 		for (const name of ["inset-shadow-hairline", "text-shadow-soft", "drop-shadow"]) {
 			expect(result.css, name).toContain(`@utility ${name} {`);
 		}
@@ -57,18 +58,18 @@ describe("a shadow-family token", () => {
 		expect(result.css).toContain(
 			"/* The hero glow. */\n@utility drop-shadow-glow { /* brighter */\n\t--ri-drop-shadow: drop-shadow(0 0 8px var(--ri-drop-shadow-color, blue));",
 		);
-		expect(result.css.match(/@utility drop-shadow-glow/g)).toHaveLength(1);
+		expect(occurrences(result.css, "@utility drop-shadow-glow")).toBe(1);
 	});
 
 	test("that no bracket can carry is a utility to write by hand", () => {
 		const result = migrateTheme("\t/* note */\n\t--drop-shadow-loud: 0 0 8px [red];");
 		expect(result.css).not.toContain("@utility drop-shadow-loud");
 		expect(result.css).toContain("/* note */");
-		expect(result.manual).toEqual([
-			expect.objectContaining({
+		expectSteps(result, [
+			{
 				found: "--drop-shadow-loud: 0 0 8px [red]",
 				action: "Define `@utility drop-shadow-loud` by hand.",
-			}),
+			},
 		]);
 	});
 
@@ -76,11 +77,8 @@ describe("a shadow-family token", () => {
 		const result = migrateTheme("\t--drop-shadow-loud: 0 0 8px red !important;");
 		expect(result.css).toContain("@utility drop-shadow-loud {");
 		expect(result.css).not.toContain("!important");
-		expect(result.manual).toEqual([
-			expect.objectContaining({
-				found: "--drop-shadow-loud: 0 0 8px red !important",
-				reason: expect.stringContaining("`!important`"),
-			}),
+		expectSteps(result, [
+			{ found: "--drop-shadow-loud: 0 0 8px red !important", reason: "`!important`" },
 		]);
 		expectMigrated(result.css, { resolves: ["drop-shadow-loud"] });
 	});
@@ -88,10 +86,13 @@ describe("a shadow-family token", () => {
 	test("cleared is still the clear of a family the preset ships as utilities", () => {
 		const result = migrateTheme("\t--drop-shadow-md: initial;");
 		expect(result.css).not.toContain("@utility");
-		expect(result.manual).toEqual([
-			expect.objectContaining({ found: "--drop-shadow-md: initial" }),
+		expectSteps(result, [
+			{
+				found: "--drop-shadow-md: initial",
+				kind: "clear/shadow-family",
+				reason: "`drop-shadow-*` is an `@utility` family",
+			},
 		]);
-		expect(result.manual[0].reason).toContain("`drop-shadow-*` is an `@utility` family");
 	});
 });
 

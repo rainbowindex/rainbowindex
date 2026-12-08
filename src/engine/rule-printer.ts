@@ -11,7 +11,7 @@
 
 import { CC_AT } from "../chars.js";
 import { declarationText, printBlock, wrapBlock } from "../css/print.js";
-import { compileCSSFunctions, hasCSSFunctions } from "../theme/functions.js";
+import { compileCSSFunctions, hasCSSFunctions } from "../theme/tokens/functions.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
 import type { CSSDeclaration, DeclarationTree, UtilityNestedBlock } from "../utilities/result.js";
 import type { Report } from "../report.js";
@@ -24,7 +24,7 @@ export interface RuleText {
 	 * Its declarations and at-rule preludes, one a line, each ended by a `;` as
 	 * in the rule — what can read a token. The `;` is what ends a declaration
 	 * for the readers of it: the RI-1106 check takes a `color:` up to the next
-	 * one (theme/token-refs.ts), and without it read every declaration after.
+	 * one (theme/tokens/token-refs.ts), and without it read every declaration after.
 	 *
 	 * Selectors are left out: a `var()` in a selector never reads a custom
 	 * property — `[&[data-t='var(--color-brand-500)']]:flex` matches an

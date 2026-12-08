@@ -8,9 +8,8 @@
  * cannot live among the utility resolvers. A resolver returning null means "no
  * such class", and a marker is a class.
  *
- * Class grammar with no theme in it, so it sits in the vocabulary: the class
- * resolver (cascade/resolve-class.ts), the `@apply` lints and the relational
- * variant family all read it, and none of them reads the utility layer.
+ * Class grammar with no theme in it, so it sits in the vocabulary, below every
+ * layer that asks whether a class is a marker.
  */
 
 import { CSS_NAME_CLASS } from "../css/names.js";
@@ -24,11 +23,10 @@ import { CSS_NAME_CLASS } from "../css/names.js";
 export const RELATIONAL_NAME_SRC = `${CSS_NAME_CLASS}+`;
 
 /**
- * {@link RELATIONAL_NAME_SRC}, whole. Shared with `splitRelationalName` in the
- * relational variant family (cascade/variants/families.ts), and the named-group
- * suffix of a variant (vocabulary/grammar.ts) is built from the same source, so
- * the three can never disagree: a name that `group-hover/item:` accepts as an
- * anchor is exactly a name that `group/item` validates as a marker.
+ * {@link RELATIONAL_NAME_SRC}, whole. The relational variants' name split and
+ * the variant resolver's named-group suffix read the same source, so they can
+ * never disagree: a name that `group-hover/item:` accepts as an anchor is
+ * exactly a name that `group/item` validates as a marker.
  */
 export const RELATIONAL_NAME_RE = new RegExp(`^${RELATIONAL_NAME_SRC}$`, "u");
 

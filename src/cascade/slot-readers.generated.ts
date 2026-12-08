@@ -3,9 +3,9 @@
  * values read it: what cascade/property-groups.ts gives a slot its group by.
  *
  * GENERATED FILE — `pnpm gen slot-readers` writes it, and
- * `__tests__/generated.test.ts` fails when it is not what the script produces.
- * Do not edit: a slot and its readers are what the families emit, and this
- * follows.
+ * `__tests__/core/generated.test.ts` fails when it is not what the script
+ * produces. Do not edit: a slot and its readers are what the families emit, and
+ * this follows.
  */
 
 export const SLOT_READERS: Readonly<Record<string, readonly string[]>> = {

@@ -8,7 +8,7 @@
  */
 
 import { describe, expect, test } from "vitest";
-import { compiled, expectMigrated, migrate, expectStep, expectActionable } from "./helpers.js";
+import { compiled, expectActionable, expectMigrated, expectSteps, migrate } from "./helpers.js";
 
 describe("theme namespaces", () => {
 	test("every mapped namespace produces classes that resolve", () => {
@@ -81,7 +81,7 @@ describe("theme namespaces", () => {
 	test("an animation with no keyframes is reported, not emitted broken", () => {
 		const result = migrate("@theme { --animate-ghost: ghost 1s linear; }");
 		expect(result.css).not.toContain("@animate");
-		expectStep(result, "--animate-ghost", { kind: "animate/no-keyframes" });
+		expectSteps(result, [{ found: "--animate-ghost", kind: "animate/no-keyframes" }]);
 	});
 
 	test("a namespace with no counterpart is reported with what to do", () => {
@@ -91,9 +91,13 @@ describe("theme namespaces", () => {
 	--aspect-golden: 1.618;
 	--container-prose: 40rem;
 }`);
-		expect(result.manual).toHaveLength(4);
+		expectSteps(result, [
+			{ found: "--max-width-prose", kind: "namespace/max-width" },
+			{ found: "--perspective-near", kind: "namespace/perspective" },
+			{ found: "--aspect-golden", kind: "namespace/aspect" },
+			{ found: "--container-prose", kind: "namespace/container" },
+		]);
 		expectActionable(result);
-		expectStep(result, "--perspective-near", { kind: "namespace/perspective" });
 	});
 
 	test("an unnamespaced custom property is carried into :root, not dropped", () => {
@@ -110,8 +114,9 @@ describe("theme keys with no plain counterpart", () => {
 		const result = migrate(`@theme { --spacing: 0.25rem; --spacing-header: 4rem; }
 .site-header { height: var(--spacing-header); }`);
 		expect(result.css).toContain(":root {\n\t--spacing-header: 4rem;\n}");
-		expectStep(result, "--spacing-header", { kind: "namespace/spacing" });
-		expect(result.manual[0].action).toContain("kept in `:root`");
+		expectSteps(result, [
+			{ found: "--spacing-header", kind: "namespace/spacing", action: "kept in `:root`" },
+		]);
 		expect(result.css).toContain("base: 0.25rem;");
 		expect(result.css).toContain(".site-header { height: var(--spacing-header); }");
 		expectMigrated(result.css);
@@ -125,21 +130,33 @@ describe("theme keys with no plain counterpart", () => {
 @theme { --text-lg: 1.125rem; --text-lg--line-height: 1.5rem; }
 @theme { --text-lg--line-height: 2rem; }`);
 		expect(result.css).toContain("lg: 1.125rem, 2rem;");
-		expect(result.manual).toEqual([]);
-		expect(compiled(result.css, ["text-lg"]).css).toContain("--text-lg-leading: 2rem;");
+		expectSteps(result, []);
+		expect(compiled(expectMigrated(result.css), ["text-lg"]).css).toContain(
+			"--text-lg-leading: 2rem;",
+		);
 	});
 
 	test("a duplicate modifier with no entry to land on is reported once", () => {
 		const result = migrate(`@theme { --text-base--line-height: 1.5rem; }
 @theme { --text-base--line-height: 1.75rem; }`);
-		expect(result.manual).toHaveLength(1);
-		expect(result.manual[0].action).toContain("base: <size>, 1.75rem;");
+		expectSteps(result, [
+			{
+				found: "--text-base--line-height: 1.75rem",
+				kind: "modifier/no-entry",
+				action: "base: <size>, 1.75rem;",
+			},
+		]);
 	});
 
 	test("a line height whose size is not in the file is reported", () => {
 		const result = migrate("@theme { --text-base--line-height: 1.75rem; }");
-		expectStep(result, "--text-base--line-height", { kind: "modifier/no-entry" });
-		expect(result.manual[0].action).toContain("base: <size>, 1.75rem;");
+		expectSteps(result, [
+			{
+				found: "--text-base--line-height",
+				kind: "modifier/no-entry",
+				action: "base: <size>, 1.75rem;",
+			},
+		]);
 	});
 
 	test("per-font feature and variation settings become the slot's options", () => {
@@ -148,12 +165,11 @@ describe("theme keys with no plain counterpart", () => {
 	--font-display--font-feature-settings: "ss01";
 	--font-display--font-variation-settings: "opsz" 32;
 }`);
-		expect(result.manual).toEqual([]);
+		expectSteps(result, []);
 		expect(result.css).toContain(
 			'@font {\n\tdisplay {\n\t\tfamily: "Satoshi", sans-serif;\n\t\tfeatures: "ss01";\n\t\tvariation: "opsz" 32;\n\t}\n}',
 		);
-		expectMigrated(result.css);
-		const rendered = compiled(result.css, ["font-display"]).css;
+		const rendered = compiled(expectMigrated(result.css), ["font-display"]).css;
 		expect(rendered).toContain("font-feature-settings: var(--font-display--features);");
 		expect(rendered).toContain('--font-display--features: "ss01";');
 	});
@@ -165,12 +181,17 @@ describe("theme keys with no plain counterpart", () => {
 	--font-display: Inter, sans-serif;
 	--font-display--font-feature-settings: {ss01};
 }`);
-		expectStep(result, "--font-display: Inter", { kind: "theme/font-reads-differently" });
-		expect(result.manual[0].reason).toContain('"features"');
+		expectSteps(result, [
+			{
+				found: "--font-display: Inter",
+				kind: "theme/font-reads-differently",
+				reason: '"features"',
+			},
+		]);
 	});
 
 	test("a per-size modifier with no @text place is still reported", () => {
 		const result = migrate("@theme { --text-hero: 3rem; --text-hero--letter-spacing: -0.02em; }");
-		expectStep(result, "--text-hero--letter-spacing", { kind: "modifier/no-equivalent" });
+		expectSteps(result, [{ found: "--text-hero--letter-spacing", kind: "modifier/no-equivalent" }]);
 	});
 });

@@ -6,9 +6,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { printFailure, reported, terminal } from "../../src/cli/say.js";
 import { DiagnosticError, diagnostic, diagnosticUrl, stop } from "../../src/diagnostics.js";
-import { escapeRegExp } from "../../src/text.js";
-import { CRASH_BANNER } from "./cli-kit.js";
 import { captureConsole } from "../helpers/console.js";
+import { CRASH_BANNER } from "./cli-kit.js";
 
 const { errors } = captureConsole();
 
@@ -49,9 +48,6 @@ describe("plan lines", () => {
 	});
 });
 
-/** The line a bug opens with, ahead of what was thrown. */
-const INTERNAL = new RegExp(`^${escapeRegExp(CRASH_BANNER)} `);
-
 describe("printFailure", () => {
 	it("says a stop with its page, and answers exit code 1", () => {
 		const stop = new DiagnosticError(diagnostic("RI-1623", "This isn't a Vite project."));
@@ -65,8 +61,8 @@ describe("printFailure", () => {
 		expect(printFailure(crash)).toBe(70);
 		expect(printFailure("plain string failure")).toBe(70);
 		expect(errors).toEqual([
-			expect.stringMatching(new RegExp(`${INTERNAL.source}TypeError: scan blew up$`)),
-			expect.stringMatching(new RegExp(`${INTERNAL.source}plain string failure$`)),
+			`${CRASH_BANNER} TypeError: scan blew up`,
+			`${CRASH_BANNER} plain string failure`,
 		]);
 		// Handed over whole, so the console prints its stack.
 		expect(vi.mocked(console.error).mock.calls[0]?.[1]).toBe(crash);
@@ -103,11 +99,7 @@ describe("printFailure", () => {
 	it("reads no code out of an error's text: only a diagnostic carries one", () => {
 		expect(printFailure(new Error("[RI-1613] rainbowindex.json could not be read."))).toBe(70);
 		expect(errors).toEqual([
-			expect.stringMatching(
-				new RegExp(
-					`${INTERNAL.source}Error: \\[RI-1613\\] rainbowindex\\.json could not be read\\.$`,
-				),
-			),
+			`${CRASH_BANNER} Error: [RI-1613] rainbowindex.json could not be read.`,
 		]);
 	});
 });

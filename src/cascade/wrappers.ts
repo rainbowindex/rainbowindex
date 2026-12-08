@@ -14,10 +14,11 @@
 import type { DeclarationTree } from "../utilities/result.js";
 import {
 	hasNestingSelector,
-	splitSelectorList,
+	isSelectorList,
+	keepsElement,
 	stylesSubject,
 } from "../vocabulary/selector-text.js";
-import { fillTemplate, isSelectorList } from "./selectors.js";
+import { fillEachBranch } from "./selectors.js";
 import type { VariantOrder } from "./ordering.js";
 
 // ---------------------------------------------------------------------------
@@ -84,20 +85,23 @@ function templateOf(wrapper: VariantWrapper): string | undefined {
  * at-rule and `@starting-style` wrap the rule where it is; a selector keeps it
  * there when it styles the subject (vocabulary/selector-text.ts,
  * `stylesSubject`), which `*`'s `:is(& > *)` and a pseudo-element's `&::before`
- * do not. `ri()` keeps a variant that moves the rule in its place in a stack
- * (merge/variants.ts), and reads a `@custom` one from the theme's snapshot,
- * which asks this (engine/theme-snapshot.ts).
+ * do not. A bare at-rule and a selector are answered as `ri()` answers an
+ * arbitrary variant ({@link keepsElement}). `ri()` keeps a variant that moves
+ * the rule in its place in a stack, and learns which of a theme's `@custom`
+ * variants do from its snapshot, which asks this.
  */
 export function keepsTheElement(wrapper: VariantWrapper): boolean {
 	switch (wrapper.kind) {
 		case "starting-style":
 			return true;
 		case "at-rule":
-			return wrapper.selector === undefined || stylesSubject(wrapper.selector);
+			return wrapper.selector === undefined
+				? keepsElement(wrapper)
+				: stylesSubject(wrapper.selector);
 		case "alternate":
 			return stylesSubject(wrapper.selector) && keepsTheElement(wrapper.alternate);
 		default:
-			return stylesSubject(wrapper.selector);
+			return keepsElement(wrapper);
 	}
 }
 
@@ -109,11 +113,11 @@ export interface ResolvedVariant {
 }
 
 /**
- * What a `group-`/`peer-` variant says about its marker, for the `@apply`
- * surface that puts a concrete ancestor where the marker class stands
- * (integrations/postcss/apply.ts). Present when the selector opens with the
- * marker, which is every spelling but a bracket naming it elsewhere
- * (`group-[.dark_&]`), where there is no one state to move.
+ * What a `group-`/`peer-` variant says about its marker, for a stylesheet
+ * `@apply`, which puts the rule that declares the group where the bare marker
+ * class stands. Present when the selector opens with the marker, which is every
+ * spelling but a bracket naming it elsewhere (`group-[.dark_&]`), where there is
+ * no one state to move.
  */
 export interface RelationalTest {
 	readonly kind: "group" | "peer";
@@ -126,12 +130,9 @@ export interface RelationalTest {
 // ---------------------------------------------------------------------------
 // Constructors
 // ---------------------------------------------------------------------------
-// Every variant resolver builds its wrapper here, one constructor per form, so
-// the invariants of {@link VariantWrapper} are kept in one place: a wrapper is
-// a state exactly when its selector is `&` followed by it and it compounds. The
-// one wrapper built elsewhere is the plain selector `planApply`
-// (cascade/apply-plan.ts) fills a child selector with, which no resolver
-// returns.
+// Every wrapper is built here, one constructor per form, so the invariants of
+// {@link VariantWrapper} are kept in one place: a wrapper is a state exactly
+// when its selector is `&` followed by it and it compounds.
 
 /** A wrapper that is nothing but a state of the element. */
 export function stateWrapper(state: string): VariantWrapper {
@@ -258,11 +259,7 @@ const MEDIA_WORLD = 1;
 function applyOneWrapper(applied: AppliedVariants, w: VariantWrapper): AppliedVariants {
 	const template = templateOf(w);
 	return {
-		selector: template
-			? splitSelectorList(applied.selector)
-					.map((branch) => fillTemplate(template, branch))
-					.join(", ")
-			: applied.selector,
+		selector: template ? fillEachBranch(template, applied.selector) : applied.selector,
 		atRules: w.kind === "at-rule" ? [...applied.atRules, w.atRule] : applied.atRules,
 		startingStyle: applied.startingStyle || w.kind === "starting-style",
 	};
@@ -272,10 +269,8 @@ function applyOneWrapper(applied: AppliedVariants, w: VariantWrapper): AppliedVa
  * Fold a stack of variant wrappers over a base selector: the selector
  * templates, the at-rules outermost first, and whether `@starting-style` holds
  * the rule. Every surface that compiles a class folds its variants here and
- * places the class's output under each branch with {@link placeUnderBranch} —
- * a class in markup (engine/index.ts), a stylesheet `@apply`
- * (integrations/postcss/apply.ts) and a custom utility's applied classes
- * (cascade/custom-body.ts) — so what a variant does to a rule is decided once.
+ * places the class's output under each branch with {@link placeUnderBranch},
+ * so what a variant does to a rule is decided once.
  *
  * A template applies per branch of the accumulated selector: when an earlier
  * wrapper produced a comma-bearing selector (e.g. a custom variant like
@@ -329,19 +324,15 @@ export const IN_PLACE: AppliedVariants = { selector: "&", atRules: [], startingS
 
 /**
  * A class's output placed under one branch of its variants, the layout each
- * surface only prints: the engine as rule text
- * (engine/rule-printer.ts), a stylesheet `@apply` as PostCSS nodes
- * (integrations/postcss/apply-nodes.ts), a custom utility's body as the blocks
- * of its own level (cascade/custom-body.ts).
+ * surface only prints: as rule text, as PostCSS nodes, as the blocks of a
+ * custom utility's level.
  *
  * Outermost first: the branch's at-rules, its selector, `@starting-style`, then
  * the child selector a built-in declares under (`nestedSelector`: space-*,
  * divide-*, placeholder-*), and inside all of them the declarations and the
  * nested blocks together. Every one of those comes out a nested block, so a
  * printer of this layout reads a single nesting form and never
- * `nestedSelector` itself. A stylesheet `@apply` places a child selector with
- * no variant apart from this, as a rule of its own beside the `@apply`'s rule
- * (`planApply`, cascade/apply-plan.ts).
+ * `nestedSelector` itself.
  *
  * `@starting-style` holds everything the class emits, its nested blocks too:
  * `starting:` names the style the element starts from, and a block a custom

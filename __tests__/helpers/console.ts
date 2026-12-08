@@ -13,13 +13,14 @@
  */
 
 import { beforeEach, vi } from "vitest";
-import type { Stdio } from "../../src/cli/say.js";
-import { DOCS_ORIGIN } from "../../src/diagnostics.js";
+import { PREFIX, type Stdio } from "../../src/cli/say.js";
+import { diagnosticUrl } from "../../src/diagnostics.js";
+import { warningCode } from "../../src/editor/compat.js";
 import { escapeRegExp } from "../../src/text.js";
 import { codesOf } from "./diagnostics.js";
 
 /** A line that only links a code's page, which the terminal prints under its first message. */
-const PAGE_LINE = new RegExp(`^${escapeRegExp(DOCS_ORIGIN)}/d/RI-\\d{4}$`);
+const PAGE_LINE = new RegExp(`^${escapeRegExp(diagnosticUrl("RI-"))}\\d{4}$`);
 
 /**
  * The messages among the lines a command wrote to stderr: each with the
@@ -31,20 +32,61 @@ export function printedMessages(lines: readonly string[]): string[] {
 	return lines.map((line) => line.trim()).filter((line) => !PAGE_LINE.test(line));
 }
 
+/** Whether a line of stderr starts a message: a diagnostic, or what the CLI says of itself. */
+const startsMessage = (line: string): boolean =>
+	warningCode(line) !== null || line.startsWith(PREFIX.trimEnd());
+
+/**
+ * {@link printedMessages} of a stderr captured whole, as text: what a run of
+ * the built CLI printed, read as an in-process command's is. A message of more
+ * than one line is one message: a line that starts neither a diagnostic
+ * (`[RI-NNNN]`) nor what the CLI says of itself (`[rainbowindex]`) continues
+ * the message before it, as RI-1624's second line does. Nothing printed is no
+ * message.
+ */
+export function printedMessagesOf(stderr: string): string[] {
+	const messages: string[] = [];
+	for (const line of stderr.trimEnd().split("\n")) {
+		const text = line.trim();
+		if (PAGE_LINE.test(text)) continue;
+		const last = messages.length - 1;
+		if (last >= 0 && !startsMessage(text)) messages[last] += `\n${line}`;
+		else messages.push(line);
+	}
+	return messages.map((message) => message.trim()).filter((message) => message !== "");
+}
+
+/** The reads a suite asks of what was printed to stdout and stderr. */
+export interface PrintedReads {
+	/** Everything said on stdout, as one text: a line each. */
+	said(): string;
+	/** The messages printed on stderr, their codes' page lines left out ({@link printedMessages}). */
+	printed(): string[];
+	/** The code of each message printed on stderr, in order. */
+	printedCodes(): string[];
+}
+
+/**
+ * {@link PrintedReads} over a process's stdout and stderr, each captured whole
+ * as text ({@link printedMessagesOf}): what a run of the built CLI printed,
+ * read as an in-process command's is.
+ */
+export function printedReadsOf(stdout: string, stderr: string): PrintedReads {
+	return {
+		said: () => stdout.replace(/\n$/, ""),
+		printed: () => printedMessagesOf(stderr),
+		printedCodes: () => codesOf(printedMessagesOf(stderr)),
+	};
+}
+
 /** Lines printed to stdout and stderr, and the reads a suite asks of them. */
-export interface Printed {
+export interface Printed extends PrintedReads {
 	/** Each line said on stdout. */
 	readonly logs: string[];
 	/** Each line printed on stderr. */
 	readonly errors: string[];
 	/** Forget everything captured so far, for a test that reads one run of several. */
 	clear(): void;
-	/** Everything said on stdout, as one text: the `logs`, a line each. */
-	said(): string;
-	/** The messages printed on stderr, their codes' page lines left out ({@link printedMessages}). */
-	printed(): string[];
-	/** The code of each message printed on stderr, in order. */
-	printedCodes(): string[];
 }
 
 /** {@link Printed} over empty lines, with `more` forgotten by its `clear` too. */
@@ -68,7 +110,7 @@ function printedLines(more: readonly string[][] = []): Printed {
 /**
  * The stdio a CLI context prints to, kept: hand it to the context in place of
  * the process's, `cliContext(root, { stdio: out })`, or to a run,
- * `parsed(argv).runWith(cliContext(root, { stdio: out }))`. Every terminal of
+ * `parsed(argv).run(cliContext(root, { stdio: out }))`. Every terminal of
  * the run prints into it as it prints to the process — the prefix, each
  * diagnostic once with its page, the indent `scan` sets them in — so what is
  * read here is what a person would see.

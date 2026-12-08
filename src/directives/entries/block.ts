@@ -1,3 +1,12 @@
+/**
+ * A nested `name { … }` block's entries, read into the slots it reserves and
+ * the rest: one reader for the blocks that share the shape — a `@color`
+ * entry, a `@font` slot and a face — so a slot written twice, after a block,
+ * or in a block that never closes is read by one rule, and a block that states
+ * no required slot is said of by one rule.
+ */
+
+import type { Diagnostic } from "../../diagnostics.js";
 import type { Report } from "../../report.js";
 import type { ScannedEntry } from "./scan.js";
 import {
@@ -39,12 +48,10 @@ export interface EntryBlock<S extends string> {
 
 /**
  * Read a nested `name { … }` block's entries into the slots `spec` reserves
- * and the rest: one reader for the three blocks that share the shape, so a
- * slot written twice, after a block, or in a block that never closes is read
- * by one rule. What the rest holds — options, a slot's body, a face's
+ * and the rest. What the rest holds — options, a slot's body, a face's
  * descriptors — is the caller's, through its own policy.
  */
-export function readEntryBlock<S extends string>(
+function readEntryBlock<S extends string>(
 	entries: Iterable<ScannedEntry>,
 	spec: EntryBlockSpec<S>,
 	report: Report,
@@ -72,4 +79,45 @@ export function readEntryBlock<S extends string>(
 		if (read !== undefined) slots[slot] = read.value;
 	}
 	return { slots, rest, stated };
+}
+
+/**
+ * A nested entry's block: the slots it reserves, and the one of them it cannot
+ * do without — a colour's value, a slot's family, a face's source.
+ */
+export interface NestedEntrySpec<S extends string> extends EntryBlockSpec<S> {
+	readonly required: {
+		readonly slot: S;
+		/** The slot's value as the entry holds it, or "" for one it cannot hold. */
+		readonly read?: (written: string) => string;
+		/** What is said of an entry whose required slot is missing or reads as nothing. */
+		readonly missing: () => Diagnostic;
+	};
+}
+
+/** A nested entry, read: its block, and the value of its required slot. */
+export interface NestedEntry<S extends string> extends EntryBlock<S> {
+	readonly required: string;
+}
+
+/**
+ * Read a nested entry's block by `spec`, then its required slot — null, having
+ * said so, for an entry that states none. `rest`, when given, reads the
+ * entries that state no slot before the required slot is asked for, so what it
+ * says of them is said whether or not the entry stands.
+ */
+export function readNestedEntry<S extends string>(
+	entries: Iterable<ScannedEntry>,
+	spec: NestedEntrySpec<S>,
+	report: Report,
+	rest?: (rest: readonly ScannedEntry[]) => void,
+): NestedEntry<S> | null {
+	const block = readEntryBlock(entries, spec, report);
+	rest?.(block.rest);
+	const { slot, read, missing } = spec.required;
+	const written = block.slots[slot];
+	const required = written === undefined ? "" : (read?.(written) ?? written);
+	if (required !== "") return { ...block, required };
+	report.report(missing());
+	return null;
 }

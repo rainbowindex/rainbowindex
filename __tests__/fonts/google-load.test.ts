@@ -1,9 +1,10 @@
 /**
  * Google Fonts metadata as a build learns it (src/fonts/google/index.ts),
- * through the resolver every build runs, `resolveGoogleFonts`: the one load —
- * a fresh cache, the network, a stale cache — what the resolver holds once it
- * loaded, and the narrowing of a Google slot's defaults to what its family
- * ships.
+ * through the resolver every build runs, `resolveGoogleFonts`: the policy the
+ * environment states and the one load that follows it — a fresh cache, the
+ * network, a stale cache — each rule one row of a table; what the resolver
+ * holds once it loaded; and the narrowing of a Google slot's defaults to what
+ * its family ships.
  *
  * The resolver loads once per process, so each test loads it afresh, as a new
  * process would, in a working directory of its own; the network is a stubbed
@@ -11,39 +12,38 @@
  * runs on fake timers ({@link settle}).
  */
 
-import { existsSync } from "node:fs";
+import { readdirSync } from "node:fs";
+import { basename, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type GoogleFontResolver, resolveGoogleFonts } from "../../src/fonts/google/index.js";
 import { faceStyle, faceStyleText, faceWeight, type FontSlot } from "../../src/fonts/model.js";
-import { collect, DISCARD, type Report } from "../../src/report.js";
+import { DISCARD, type Report } from "../../src/report.js";
 import { captureConsole } from "../helpers/console.js";
-import { codesOf, messagesOf } from "../helpers/diagnostics.js";
+import { hearing } from "../helpers/diagnostics.js";
 import {
 	fileFace,
-	freshGoogleFontResolver,
 	googleFace,
 	googleSlot,
-	googleUrlOf,
 	localSlot,
-	styleText,
 	slotOf,
+	styleText,
 	systemSlot,
 } from "../helpers/fonts.js";
 import {
+	ALL_WEIGHT_FILES,
 	ageFontCache,
+	DAY,
+	downFetch,
 	type FontLoad,
+	hangingFetch,
 	isolatedFontLoad,
 	metadataFamily,
 	metadataResponse,
+	SERVED_INTER,
 	serveMetadata,
 	writeFontCache,
 } from "../helpers/google-fonts.js";
-
-/** The files of a family with every weight, as the endpoint lists them: `100` to `900`. */
-const WEIGHTS = ["100", "200", "300", "400", "500", "600", "700", "800", "900"];
-
-/** Inter as the network serves it here: variable from 200 to 800, upright and italic. */
-const SERVED_INTER = metadataFamily("Inter", [["wght", 200, 800]], ["200", "800", "200i", "800i"]);
+import { occurrences } from "../helpers/text.js";
 
 /** Inter as the cache holds it here, so a test tells the two apart: variable from 300 to 700. */
 const CACHED_INTER = {
@@ -53,8 +53,8 @@ const CACHED_INTER = {
 	italicWeights: [300, 700],
 };
 
-/** The network down: every request answered with a 503. */
-const down = () => metadataResponse("", { status: 503 });
+/** A minute, in the days a cache's age is given in. */
+const MINUTE = 1 / (24 * 60);
 
 /**
  * `pending` run to its end on fake timers, so the waits between a failed
@@ -84,209 +84,322 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-/** The process's resolver as a new process has it, in the test's own working directory. */
-const fresh = () => freshGoogleFontResolver(fonts.cwd);
+/** What a load starts from, besides the defaults {@link isolatedFontLoad} sets. */
+interface LoadSetting {
+	/** Font variables; `<cwd>` in a value stands for the load's working directory. */
+	readonly env?: Readonly<Record<string, string | undefined>>;
+	/**
+	 * A cache this many days old where the load looks first, holding
+	 * {@link CACHED_INTER} unless `holds` says otherwise.
+	 */
+	readonly cache?: { readonly age: number; readonly holds?: readonly unknown[] };
+}
 
-describe("the load", () => {
-	const out = captureConsole();
-	const FETCHING = "[RI-DEBUG] Fetching Google Fonts metadata...";
+/** Set the variables and write the cache `setting` names. */
+function prepare({ env = {}, cache }: LoadSetting): void {
+	for (const [name, value] of Object.entries(env)) {
+		vi.stubEnv(name, value?.replace("<cwd>", fonts.cwd));
+	}
+	if (cache !== undefined) {
+		writeFontCache(fonts, cache.holds ?? [CACHED_INTER]);
+		ageFontCache(fonts, cache.age);
+	}
+}
 
-	it("fetches when there is no cache, writes one, and reads it before the network next time", async () => {
+/** The one cache file under the load's working directory, relative to it, or null for none. */
+function cacheFileLeft(): string | null {
+	const files = readdirSync(fonts.cwd, { recursive: true, encoding: "utf-8" }).filter(
+		(path) => basename(path) === "google.json",
+	);
+	expect(files.length, `cache files: ${files.join(", ")}`).toBeLessThanOrEqual(1);
+	return files[0]?.split(sep).join("/") ?? null;
+}
+
+/** What a load came to on a network that serves {@link SERVED_INTER}. */
+interface Loaded {
+	/** The default Inter slot's weight: `200 800` fetched, `300 700` cached, `100 900` neither. */
+	readonly weight: string;
+	readonly codes: readonly string[];
+	/** The requests it made. */
+	readonly calls: number;
+	/** The cache file it left under its working directory ({@link cacheFileLeft}). */
+	readonly cache: string | null;
+}
+
+describe("the load, as the environment states it", () => {
+	/** A new process's load from `setting`, on a network that answers. */
+	async function load(setting: LoadSetting): Promise<Loaded> {
+		prepare(setting);
 		const { calls } = serveMetadata([SERVED_INTER]);
+		const resolve = await fonts.resolver();
+		const { value: weight, codes } = await hearing((report) => interWeight(resolve, report));
+		return { weight, codes, calls: calls(), cache: cacheFileLeft() };
+	}
 
-		const online = collect();
-		expect(await interWeight(await fresh(), online)).toBe("200 800");
-		expect(online.found).toEqual([]);
-		expect(calls()).toBe(1);
-		expect(existsSync(fonts.cacheFile)).toBe(true);
+	const FETCHED = { weight: "200 800", codes: [], calls: 1, cache: ".ri-cache/google.json" };
+	const CACHED = { weight: "300 700", codes: [], calls: 0, cache: ".ri-cache/google.json" };
 
-		// A second process reads what the first one wrote.
-		const cached = collect();
-		expect(await interWeight(await fresh(), cached)).toBe("200 800");
-		expect(cached.found).toEqual([]);
-		expect(calls()).toBe(1);
+	it.each<[string, LoadSetting, Loaded]>([
+		["nothing cached: the network, and a cache written for the next build", {}, FETCHED],
+		["a fresh cache: read before the network", { cache: { age: 1 } }, CACHED],
+		[
+			"RI_CACHE_DIR: the cache where it names, under the working directory",
+			{ env: { RI_CACHE_DIR: ".cache" } },
+			{ ...FETCHED, cache: ".cache/google.json" },
+		],
+		[
+			"RI_CACHE_DIR unset: the cache in node_modules",
+			{ env: { RI_CACHE_DIR: undefined } },
+			{ ...FETCHED, cache: "node_modules/.cache/rainbowindex/google.json" },
+		],
+		[
+			"an absolute RI_CACHE_DIR: the cache off (RI-1208), the metadata still loaded",
+			{ env: { RI_CACHE_DIR: "<cwd>/abs" } },
+			{ ...FETCHED, codes: ["RI-1208"], cache: null },
+		],
+		[
+			"a `..` in RI_CACHE_DIR: the cache off (RI-1209), the metadata still loaded",
+			{ env: { RI_CACHE_DIR: "../outside" } },
+			{ ...FETCHED, codes: ["RI-1209"], cache: null },
+		],
+		// A cache this old is read before the network; one older is fetched over.
+		["a cache 6 days old, RI_FONT_CACHE_TTL unset: a week", { cache: { age: 6 } }, CACHED],
+		["a cache 8 days old, RI_FONT_CACHE_TTL unset", { cache: { age: 8 } }, FETCHED],
+		[
+			"a cache 6 days old, RI_FONT_CACHE_TTL no number: a week",
+			{ env: { RI_FONT_CACHE_TTL: "soon" }, cache: { age: 6 } },
+			CACHED,
+		],
+		[
+			"a cache 8 days old, RI_FONT_CACHE_TTL no number",
+			{ env: { RI_FONT_CACHE_TTL: "soon" }, cache: { age: 8 } },
+			FETCHED,
+		],
+		[
+			"a cache 30 s old, RI_FONT_CACHE_TTL=60: the seconds it names",
+			{ env: { RI_FONT_CACHE_TTL: "60" }, cache: { age: 0.5 * MINUTE } },
+			CACHED,
+		],
+		[
+			"a cache 2 min old, RI_FONT_CACHE_TTL=60",
+			{ env: { RI_FONT_CACHE_TTL: "60" }, cache: { age: 2 * MINUTE } },
+			FETCHED,
+		],
+		[
+			"RI_FONT_CACHE_TTL past 30 days: 30 days, with RI-1211",
+			{ env: { RI_FONT_CACHE_TTL: String((31 * DAY) / 1000) }, cache: { age: 30.5 } },
+			{ ...FETCHED, codes: ["RI-1211"] },
+		],
+		[
+			"offline, nothing cached: the defaults, RI-1206, nothing fetched",
+			{ env: { RI_OFFLINE: "1" } },
+			{ weight: "100 900", codes: ["RI-1206"], calls: 0, cache: null },
+		],
+		["offline, a cache of any age", { env: { RI_OFFLINE: "true" }, cache: { age: 400 } }, CACHED],
+		[
+			// Such a cache cannot say whether a family has italics, and narrowing on
+			// it would drop them again, so the defaults stand and RI-1206 says why.
+			"offline, a cache written before it held weight lists: as none",
+			{
+				env: { RI_OFFLINE: "1" },
+				cache: {
+					age: 1,
+					holds: [{ family: "Inter", variable: true, category: "sans-serif", axes: [] }],
+				},
+			},
+			{ weight: "100 900", codes: ["RI-1206"], calls: 0, cache: ".ri-cache/google.json" },
+		],
+		[
+			"fetching off, nothing cached: the defaults, and nothing said",
+			{ env: { RI_FETCH_FONTS: "0" } },
+			{ weight: "100 900", codes: [], calls: 0, cache: null },
+		],
+		[
+			"fetching off, a stale cache: read rather than fetched over",
+			{ env: { RI_FETCH_FONTS: "false" }, cache: { age: 30 } },
+			CACHED,
+		],
+		[
+			"RI_FETCH_FONTS no flag spelling: fetched, as when it is unset",
+			{ env: { RI_FETCH_FONTS: "FALSE" } },
+			FETCHED,
+		],
+	])("%s", async (_what, setting, loaded) => {
+		expect(await load(setting)).toEqual(loaded);
 	});
 
-	it("says it is fetching only when debug output is on", async () => {
+	it("names the cache file it found nothing in, offline", async () => {
+		prepare({ env: { RI_OFFLINE: "1", RI_CACHE_DIR: ".cache" } });
 		serveMetadata([SERVED_INTER]);
-		await interWeight(await fresh());
-		expect(out.warns).not.toContain(FETCHING);
-
-		// The first fetch wrote a cache, which a second one would read instead. The
-		// second cache is under the test's own working directory too: an absolute
-		// RI_CACHE_DIR is refused (RI-1208), so the directory is relative to it.
-		vi.stubEnv("RI_CACHE_DIR", ".ri-cache-debug");
-		vi.stubEnv("RI_DEBUG", "1");
-		await interWeight(await fresh());
-		expect(out.warns).toContain(FETCHING);
-	});
-
-	it("fetches when RI_FETCH_FONTS is no flag spelling, as when it is unset", async () => {
-		vi.stubEnv("RI_FETCH_FONTS", "FALSE");
-		const { calls } = serveMetadata([SERVED_INTER]);
-		expect(await interWeight(await fresh())).toBe("200 800");
-		expect(calls()).toBe(1);
-	});
-
-	it("warns RI-1206 offline with no cache to read, and fetches nothing", async () => {
-		vi.stubEnv("RI_OFFLINE", "1");
-		const { calls } = serveMetadata([SERVED_INTER]);
-		const found = collect();
-		expect(await interWeight(await fresh(), found)).toBe("100 900");
-		expect(codesOf(found)).toEqual(["RI-1206"]);
-		expect(calls()).toBe(0);
-	});
-
-	it("reads the cache at any age offline", async () => {
-		writeFontCache(fonts, [CACHED_INTER]);
-		ageFontCache(fonts, 400);
-		vi.stubEnv("RI_OFFLINE", "1");
-		const found = collect();
-		expect(await interWeight(await fresh(), found)).toBe("300 700");
-		expect(found.found).toEqual([]);
-	});
-
-	it("warns RI-1205 when the fetch fails and no stale cache is there, naming the failure", async () => {
-		const resolve = await fresh();
-		vi.useFakeTimers();
-		serveMetadata(down);
-		const found = collect();
-		expect(await settle(interWeight(resolve, found))).toBe("100 900");
-		expect(codesOf(found)).toEqual(["RI-1205"]);
-		// The failure the last attempt met is named, as the client wrote it,
-		// and the code is said once: not a `[RI-1205]` inside an `[RI-1205]`.
-		expect(found.found[0].message).toMatch(/Couldn't fetch [^(]*\(Google .*HTTP 503\.\)/);
-		expect(found.found[0].message.match(/\[RI-1205\]/g)).toHaveLength(1);
-	});
-
-	it("files a response that is not the metadata as RI-1207, not as a failed fetch", async () => {
-		const resolve = await fresh();
-		vi.useFakeTimers();
-		serveMetadata(() => metadataResponse("{}"));
-		const found = collect();
-		expect(await settle(interWeight(resolve, found))).toBe("100 900");
-		expect(messagesOf(found)).toEqual([
-			"[RI-1207] Google Fonts metadata response has no familyMetadataList. Retry, or pin explicit weights.",
+		const resolve = await fonts.resolver();
+		const { warnings } = await hearing((report) => interWeight(resolve, report));
+		expect(warnings).toEqual([
+			expect.stringContaining("no local font cache found at .cache/google.json."),
 		]);
 	});
 
-	it("falls back to a stale cache when the fetch fails, and says nothing", async () => {
-		writeFontCache(fonts, [CACHED_INTER]);
-		ageFontCache(fonts, 30);
-		const resolve = await fresh();
-		vi.useFakeTimers();
-		serveMetadata(down);
-		const found = collect();
-		expect(await settle(interWeight(resolve, found))).toBe("300 700");
-		expect(found.found).toEqual([]);
-	});
-
-	it.each([
-		[
-			"a network that never answers",
-			(_url: string, { signal }: { signal: AbortSignal }) =>
-				new Promise((_resolve, reject) => {
-					signal.addEventListener("abort", () => reject(new Error("aborted")));
-				}),
-		],
-		["a runtime with no fetch()", undefined],
-	])("reads a stale cache on %s, within the fetch's deadline", async (_what, fetch) => {
-		writeFontCache(fonts, [CACHED_INTER]);
-		ageFontCache(fonts, 30);
-		const resolve = await fresh();
-		vi.useFakeTimers();
-		vi.stubGlobal("fetch", fetch);
-		const found = collect();
-		expect(await settle(interWeight(resolve, found))).toBe("300 700");
-		expect(found.found).toEqual([]);
-	});
-
-	it("reads a stale cache when fetching is off, and nothing otherwise, without a warning", async () => {
-		vi.stubEnv("RI_FETCH_FONTS", "0");
+	it("is read by a second process from the cache the first one wrote", async () => {
 		const { calls } = serveMetadata([SERVED_INTER]);
+		expect(await interWeight(await fonts.resolver())).toBe("200 800");
+		const cached = await hearing(async (report) => interWeight(await fonts.resolver(), report));
+		expect(cached).toMatchObject({ value: "200 800", codes: [] });
+		expect(calls()).toBe(1);
+	});
 
-		const none = collect();
-		expect(await interWeight(await fresh(), none)).toBe("100 900");
-		expect(none.found).toEqual([]);
+	describe("on debug output", () => {
+		const out = captureConsole();
+		const FETCHING = "[RI-DEBUG] Fetching Google Fonts metadata...";
 
-		writeFontCache(fonts, [CACHED_INTER]);
-		ageFontCache(fonts, 30);
-		const stale = collect();
-		expect(await interWeight(await fresh(), stale)).toBe("300 700");
-		expect(stale.found).toEqual([]);
-		expect(calls()).toBe(0);
+		it("says it is fetching only when debug output is on", async () => {
+			serveMetadata([SERVED_INTER]);
+			await interWeight(await fonts.resolver());
+			expect(out.warns).not.toContain(FETCHING);
+
+			// The first fetch wrote a cache, which a second one would read instead.
+			prepare({ env: { RI_CACHE_DIR: ".ri-cache-debug", RI_DEBUG: "1" } });
+			await interWeight(await fonts.resolver());
+			expect(out.warns).toContain(FETCHING);
+		});
+	});
+});
+
+describe("the load, when the network fails it", () => {
+	/** What the network does with a request, or no `fetch()` at all. */
+	const NETWORKS = {
+		down: downFetch,
+		unusable: async () => metadataResponse("{}"),
+		hanging: hangingFetch,
+		absent: undefined,
+	};
+
+	/** A new process's load from `setting` on `network`, run to its end ({@link settle}). */
+	async function loadOn(network: keyof typeof NETWORKS, setting: LoadSetting = {}) {
+		prepare(setting);
+		const resolve = await fonts.resolver();
+		vi.useFakeTimers();
+		vi.stubGlobal("fetch", NETWORKS[network]);
+		return settle(hearing((report) => interWeight(resolve, report)));
+	}
+
+	const STALE = { cache: { age: 30 } };
+
+	it.each<[string, keyof typeof NETWORKS, LoadSetting, { value: string; codes: string[] }]>([
+		[
+			"a failed fetch, nothing cached: RI-1205",
+			"down",
+			{},
+			{ value: "100 900", codes: ["RI-1205"] },
+		],
+		[
+			"a response that is not the metadata: RI-1207, not a failed fetch",
+			"unusable",
+			{},
+			{ value: "100 900", codes: ["RI-1207"] },
+		],
+		[
+			"a failed fetch: a stale cache, and nothing said",
+			"down",
+			STALE,
+			{ value: "300 700", codes: [] },
+		],
+		[
+			"a network that never answers: a stale cache, within the fetch's deadline",
+			"hanging",
+			STALE,
+			{ value: "300 700", codes: [] },
+		],
+		["a runtime with no fetch(): a stale cache", "absent", STALE, { value: "300 700", codes: [] }],
+	])("%s", async (_what, network, setting, loaded) => {
+		expect(await loadOn(network, setting)).toMatchObject(loaded);
+	});
+
+	it("names the failure the last attempt met, as the client wrote it, with the code said once", async () => {
+		const failed = await loadOn("down");
+		expect(failed.warnings).toEqual([
+			expect.stringMatching(/Couldn't fetch [^(]*\(Google .*HTTP 503\.\)/),
+		]);
+		// Not a `[RI-1205]` inside an `[RI-1205]`.
+		expect(occurrences(failed.warnings[0], "[RI-1205]")).toBe(1);
+
+		const unusable = await loadOn("unusable");
+		expect(unusable.warnings).toEqual([
+			"[RI-1207] Google Fonts metadata response has no familyMetadataList. Retry, or pin explicit weights.",
+		]);
 	});
 });
 
 describe("the resolver", () => {
 	it("loads once, shares the load between callers that arrive together, and narrows against it", async () => {
 		const { calls } = serveMetadata([SERVED_INTER]);
-		const resolve = await fresh();
+		const resolve = await fonts.resolver();
 		const slots = [googleSlot()];
-		const first = collect();
-		const second = collect();
-		const [a, b] = await Promise.all([resolve(slots, first), resolve(slots, second)]);
+		const [a, b] = await Promise.all([
+			hearing((report) => resolve(slots, report)),
+			hearing((report) => resolve(slots, report)),
+		]);
 		expect(calls()).toBe(1);
-		expect(a).toBe(b);
-		expect(slotOf(a[0], "google").face.weight?.text).toBe("200 800");
-		const third = collect();
-		expect(await resolve(slots, third)).toBe(a);
-		expect(third.found).toEqual([]);
+		expect(a.value).toBe(b.value);
+		expect(slotOf(a.value[0], "google").face.weight?.text).toBe("200 800");
+		const third = await hearing((report) => resolve(slots, report));
+		expect(third.value).toBe(a.value);
+		expect(third.codes).toEqual([]);
 		expect(calls()).toBe(1);
 	});
 
 	it("tells every caller that shared a load what it reported", async () => {
-		const resolve = await fresh();
+		const resolve = await fonts.resolver();
 		vi.useFakeTimers();
-		serveMetadata(down);
+		serveMetadata(() => metadataResponse("", { status: 503 }));
 		const slots = [googleSlot()];
-		const first = collect();
-		const second = collect();
-		await settle(Promise.all([resolve(slots, first), resolve(slots, second)]));
-		expect(codesOf(first)).toEqual(["RI-1205"]);
-		expect(codesOf(second)).toEqual(["RI-1205"]);
+		const [first, second] = await settle(
+			Promise.all([
+				hearing((report) => resolve(slots, report)),
+				hearing((report) => resolve(slots, report)),
+			]),
+		);
+		expect(first.codes).toEqual(["RI-1205"]);
+		expect(second.codes).toEqual(["RI-1205"]);
 	});
 
 	it("returns the original array when the metadata changes nothing, and until it is there", async () => {
 		serveMetadata([metadataFamily("Lobster", [], ["400"])]);
-		const unchanged = await fresh();
+		const unchanged = await fonts.resolver();
 		const slots = [googleSlot()];
 		expect(await unchanged(slots, DISCARD)).toBe(slots);
 		const system = [systemSlot()];
 		expect(await unchanged(system, DISCARD)).toBe(system);
 
 		// A process of its own, with no cache the first one wrote, on a network that is down.
-		fonts = isolatedFontLoad();
-		const nothing = await fresh();
+		const nothing = await isolatedFontLoad().resolver();
 		vi.useFakeTimers();
-		serveMetadata(down);
+		serveMetadata(() => metadataResponse("", { status: 503 }));
 		expect(await settle(nothing(slots, DISCARD))).toBe(slots);
 	});
 
 	it("does not load again inside the cooldown after a load found nothing, and does after it", async () => {
 		let up = false;
-		const { calls } = serveMetadata(() => (up ? metadataResponse([SERVED_INTER]) : down()));
-		const resolve = await fresh();
+		const { calls } = serveMetadata(() =>
+			up ? metadataResponse([SERVED_INTER]) : metadataResponse("", { status: 503 }),
+		);
+		const resolve = await fonts.resolver();
 		vi.useFakeTimers();
 		const slots = [googleSlot()];
 
-		const first = collect();
-		expect(await settle(resolve(slots, first))).toBe(slots);
-		expect(messagesOf(first)[0]).toContain("(Google Fonts metadata request failed with HTTP 503.)");
+		const first = await settle(hearing((report) => resolve(slots, report)));
+		expect(first.value).toBe(slots);
+		expect(first.warnings[0]).toContain("(Google Fonts metadata request failed with HTTP 503.)");
 		const fetched = calls();
 
 		// Inside the cooldown: no load, no warning, the defaults stand.
 		up = true;
-		const second = collect();
-		expect(await resolve(slots, second)).toBe(slots);
-		expect(second.found).toEqual([]);
+		const second = await hearing((report) => resolve(slots, report));
+		expect(second).toMatchObject({ value: slots, codes: [] });
 		expect(calls()).toBe(fetched);
 
 		vi.setSystemTime(Date.now() + 31_000);
-		const third = collect();
-		const narrowed = await settle(resolve(slots, third));
-		expect(slotOf(narrowed[0], "google").face.weight?.text).toBe("200 800");
-		expect(third.found).toEqual([]);
+		const third = await settle(hearing((report) => resolve(slots, report)));
+		expect(slotOf(third.value[0], "google").face.weight?.text).toBe("200 800");
+		expect(third.codes).toEqual([]);
 		expect(calls()).toBe(fetched + 1);
 	});
 
@@ -299,13 +412,16 @@ describe("the resolver", () => {
 });
 
 describe("narrowing a Google slot to what its family ships", () => {
-	/** `slots` resolved against the metadata of `families`, as the network lists them. */
+	/** `slots` resolved against the metadata of `families`, as the network lists them, the load saying nothing. */
 	async function narrowed(
 		slots: readonly FontSlot[],
 		...families: Record<string, unknown>[]
 	): Promise<readonly FontSlot[]> {
 		serveMetadata(families);
-		return (await fresh())(slots, DISCARD);
+		const resolve = await fonts.resolver();
+		const { value, codes } = await hearing((report) => resolve(slots, report));
+		expect(codes, "what the load said").toEqual([]);
+		return value;
 	}
 
 	/** The one Google slot `slots` resolves to. */
@@ -368,16 +484,13 @@ describe("narrowing a Google slot to what its family ships", () => {
 		);
 		expect(slot.face.weight?.text).toBe("100,300,400,700,900");
 		expect(faceStyleText(faceStyle(slot.face))).toBe("normal italic");
-		expect(googleUrlOf(slot.face, "Lato")).toBe(
-			"https://fonts.googleapis.com/css2?family=Lato:ital,wght@0,100;1,100;0,300;1,300;0,400;1,400;0,700;1,700;0,900;1,900&display=swap",
-		);
 	});
 
 	it.each([
 		[
 			"normal",
 			"a family that ships no italic files",
-			metadataFamily("Roboto Slab", [["wght", 100, 900]], WEIGHTS),
+			metadataFamily("Roboto Slab", [["wght", 100, 900]], ALL_WEIGHT_FILES),
 			"100 900",
 		],
 		[
@@ -396,7 +509,11 @@ describe("narrowing a Google slot to what its family ships", () => {
 		const written = googleSlot({ face: googleFace({ weight: "400" }) });
 		const slot = await narrowedSlot(
 			written,
-			metadataFamily("Inter", [["wght", 100, 900]], [...WEIGHTS, ...WEIGHTS.map((w) => `${w}i`)]),
+			metadataFamily(
+				"Inter",
+				[["wght", 100, 900]],
+				[...ALL_WEIGHT_FILES, ...ALL_WEIGHT_FILES.map((w) => `${w}i`)],
+			),
 		);
 		expect(slot.face.weight?.text).toBe("400");
 		expect(written.face.weight?.text).toBe("400");

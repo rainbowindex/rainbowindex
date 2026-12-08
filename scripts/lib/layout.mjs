@@ -72,13 +72,15 @@ export function wrapComment(text, indent) {
 
 /**
  * `text` as the ` * ` lines of a top-level `/**` comment, wrapped at word
- * boundaries to 80 columns, as the repository's prose comments are.
+ * boundaries to 80 columns, as the repository's prose comments are; each line
+ * indented by `indent` after its ` * `.
  *
  * @param {string} text
+ * @param {string} [indent]
  * @returns {string[]}
  */
-export function wrapDocComment(text) {
-	return wrapWords(text, " * ", 80);
+export function wrapDocComment(text, indent = "") {
+	return wrapWords(text, ` * ${indent}`, 80);
 }
 
 /**

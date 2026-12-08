@@ -3,28 +3,27 @@
  * its statements and the blocks nested in it, and a declaration read into its
  * property and value.
  *
- * A custom `@utility`'s body (utilities/custom-index.ts) arrives here with its
- * comments already removed, and the migrator (migrate/theme.ts) reads a
- * declaration through {@link parseDeclaration}. What is read here is CSS alone,
- * walked by css/lexer.ts: a `;`, `{` or `}` inside a string, a parenthesized
- * group or after a backslash is text, so `[data-x="{a;b}"]` and `url(a;b)` end
- * nothing.
+ * What is read here is CSS alone, walked by the lexer: a `;`, `{` or `}`
+ * inside a string, a parenthesized group or after a backslash is text, so
+ * `[data-x="{a;b}"]` and `url(a;b)` end nothing.
  */
 
-import { keyword } from "./keywords.js";
 import { VALUE_TEXT, walk } from "./lexer.js";
 import {
+	asciiLowercase,
 	CC_BACKSLASH,
 	CC_BRACE_CLOSE,
 	CC_BRACE_OPEN,
 	CC_SEMICOLON,
-	CSS_WHITESPACE_CLASS,
-	collapseCSSWhitespace,
 	isCSSWhitespace,
 	skipWhile,
+} from "../chars.js";
+import {
+	collapseCSSWhitespace,
+	CSS_WHITESPACE_CLASS,
 	trimCSSWhitespace,
 	trimCSSWhitespaceEnd,
-} from "../chars.js";
+} from "./whitespace.js";
 
 /** One level of a rule body: its statements in source order, and its blocks. */
 export interface RuleBodyNode {
@@ -107,7 +106,7 @@ const LAYOUT_SHAPED_PROPERTIES = new Set(["grid-template-areas", "grid-template"
  * changes.
  */
 function normalizeDeclarationValue(property: string, value: string): string {
-	if (LAYOUT_SHAPED_PROPERTIES.has(keyword(property))) return trimCSSWhitespace(value);
+	if (LAYOUT_SHAPED_PROPERTIES.has(asciiLowercase(property))) return trimCSSWhitespace(value);
 
 	let out = "";
 	const copy = (start: number, end: number): void => {
@@ -143,7 +142,8 @@ function normalizeDeclarationValue(property: string, value: string): string {
 			}
 			return end;
 		},
-		{ ...VALUE_TEXT, string: copy, comment: copy },
+		VALUE_TEXT,
+		{ string: copy, comment: copy },
 	);
 	return out;
 }
@@ -160,9 +160,9 @@ const IMPORTANT_TAIL_RE = new RegExp(
 /**
  * A value with the `!important` that closes it taken off: what stands before
  * it, its trailing CSS whitespace trimmed, and the flag as it is written —
- * `! important` and `!IMPORTANT` included — or null when there is none. The
- * one reading of the flag, for a declaration ({@link parseDeclaration}) and
- * for a shadow layer (utilities/effects/shadow-layer.ts), which puts it back as written.
+ * `! important` and `!IMPORTANT` included — or null when there is none: the
+ * reading of the flag for a declaration ({@link parseDeclaration}), and for a
+ * reader that puts it back as written.
  */
 export function splitImportant(value: string): { value: string; important: string | null } {
 	// Most values carry no flag, and every declaration of a body is read.

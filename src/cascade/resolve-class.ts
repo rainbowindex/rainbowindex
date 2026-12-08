@@ -1,8 +1,7 @@
 /**
- * One class, resolved the way every surface that compiles one resolves it: the
- * compiler for a class in markup (engine/index.ts), a stylesheet `@apply`
- * (integrations/postcss/apply.ts), and an `@apply` inside a `@utility` body
- * (cascade/custom-body.ts) — and, when it does not resolve, what it is reported
+ * One class, resolved the way every surface that compiles one resolves it — a
+ * class in markup, and each class an `@apply` names, in a stylesheet or a
+ * `@utility` body alike — and, when it does not resolve, what it is reported
  * as.
  *
  * What they share is everything up to the output: the utility, then the
@@ -13,8 +12,8 @@
  *
  * It sits below the utility resolver rather than beside it: the resolver is
  * injected, so a custom body's classes resolve through this without a module
- * cycle back into utilities/index.ts, which imports it. The utility layer's
- * types are read here, its code never.
+ * cycle back into the utility layer, which runs a custom body through the
+ * cascade. The utility layer's types are read here, its code never.
  */
 
 import { type Diagnostic, diagnostic } from "../diagnostics.js";

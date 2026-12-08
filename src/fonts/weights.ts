@@ -1,8 +1,7 @@
 /**
  * The weight check — whether a loaded font renders a weight a class asks for
- * (RI-1504, utilities/font.ts), and the inventory its message quotes. The
- * editor asks it as the compiler does (editor/index.ts). It reads a face's
- * weight as `@font` read it (fonts/model.ts' `FaceWeight`), and nothing else.
+ * (RI-1504), and the inventory its message quotes. It reads a face's weight as
+ * `@font` read it (fonts/model.ts' `FaceWeight`), and nothing else.
  */
 
 import {

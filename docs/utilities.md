@@ -11,7 +11,7 @@ These rules apply across the page:
 - **Directional utilities emit CSS logical properties.** `pl-4` emits `padding-inline-start`, `border-t` emits `border-block-start-width` and `top-0` emits `inset-block-start`. Margin, scroll margin, scroll padding and radius work the same way. Add the `-physical-` infix for the physical property: `pl-physical-4` emits `padding-left`. `text-left`, `float-left`, `clear-left` and `origin-left` stay physical, and `text-start`, `float-start` and `clear-start` are the logical spellings.
 - **Numeric spacing values multiply the spacing base.** `p-4` emits `calc(4 * var(--spacing))`. The default base is `0.25rem`. Decimals accept `.` or `_`: `p-1.5` and `p-1_5` are equal. `px` means `1px`.
 - **A number is written the way CSS writes one:** digits, with an optional `.` or `_` decimal. `rotate-1e2`, `scale-Infinity`, `skew-x-0x10` and `from-1e2%` aren't numbers, so they emit nothing, and neither does a percentage with no digits, such as `mask-t-from-%`.
-- **No named scale ships.** Radii, shadows, text sizes, leading, tracking, breakpoints, weights, easing, blur and animations are empty until a directive names them: see [theming.md](theming.md). A class below that reads a named token resolves to nothing until you define it. The keyword and arbitrary forms work without one. Each named token is also a variable your own CSS can read, such as `var(--weight-bold)`: see [theming.md](theming.md#scale-directives). For Tailwind v4's names in one line, add `@import "rainbowindex/tailwind.css";` after the package import: see [getting-started.md](getting-started.md#start-from-tailwinds-names).
+- **No named scale ships but the elevation shadows.** Radii, text sizes, leading, tracking, breakpoints, weights, easing, blur and animations are empty until a directive names them, and so is every shadow but `shadow-px`, `shadow-1` to `shadow-7` and the 2 inset steps: see [theming.md](theming.md). A class below that reads a named token resolves to nothing until you define it. The keyword and arbitrary forms work without one. Each named token is also a variable your own CSS can read, such as `var(--weight-bold)`: see [theming.md](theming.md#scale-directives). For Tailwind v4's names in one line, add `@import "rainbowindex/tailwind.css";` after the package import: see [getting-started.md](getting-started.md#start-from-tailwinds-names).
 
 ## Spacing
 
@@ -111,7 +111,7 @@ Color stops such as `brand-500` exist only for generative colors and their alias
 
 `shadow-{color}` tints the shadow beside it: `shadow-md shadow-red-500`. The cost is that a size utility emits the shadow's value rather than `var(--shadow-md)`, so the `--shadow-*` token reaches `:root` only when your own CSS references it. Tailwind does the same.
 
-No shadow scale ships. `shadow-none`, `shadow-{color}` and `shadow-[v]` work with no token. A named size such as `shadow-md` works only after `@shadow { md: …; }` defines it.
+The [elevation shadows](theming.md#elevation-shadows) ship: `shadow-px`, `shadow-1` to `shadow-7`, `shadow-1-inset` and `shadow-2-inset`, each 1 value that follows light and dark. Any other named size, such as `shadow-md`, works only after `@shadow { md: …; }` defines it. `shadow-none`, `shadow-{color}` and `shadow-[v]` work with no token.
 
 - `shadow-none`, `shadow-{color}`, `shadow-initial`, `shadow-[v]`, plus `shadow` and `shadow-{name}` for your own `@shadow` tokens. Bare `shadow` reads the bare key, `@shadow { --DEFAULT: …; }`.
 - `inset-shadow-none`, `inset-shadow-{color}`, `inset-shadow-initial`, `inset-shadow-[v]`.
@@ -194,7 +194,7 @@ Define `@utility group { … }` yourself and it overrides the marker and emits y
 The utility families match. These 20 behaviors don't. The list comes from comparing both compilers on 2026-10-30, against Tailwind v4.3.3. It isn't a guarantee of completeness: a difference found and left off it is a bug in this page.
 
 - **Directional utilities emit CSS logical properties.** `pl-4` is `padding-inline-start`, not `padding-left`, and `rounded-t` sets the block-start corners. Identical in LTR, correct in RTL. Add the `-physical-` infix when you need the physical property.
-- **No named scale ships.** `text-lg`, `shadow-md`, `rounded-lg`, `sm:` and the rest resolve only after a directive names them, or after `@import "rainbowindex/tailwind.css";`.
+- **No named scale ships but the elevation shadows.** `text-lg`, `shadow-md`, `rounded-lg`, `sm:` and the rest resolve only after a directive names them, or after `@import "rainbowindex/tailwind.css";`. `shadow-px` and `shadow-1` to `shadow-7` are Rainbow Index's own, and Tailwind has none of them.
 - **`dark:` and the color tokens can follow different things.** `dark:` compiles to `prefers-color-scheme` by default, as it does in Tailwind, while color tokens flip through `light-dark()` and `html[data-appearance]`. `@color dark { variant: appearance | selector("<sel>") }` switches `dark:`, and `selector(".dark")` gives the class-based strategy. See [theming.md](theming.md).
 - **A leading `!` emits nothing.** Tailwind accepts `!p-4` and `hover:!p-4`. Write `p-4!` and `hover:p-4!`.
 - **A named container query puts the name first.** Write `@sidebar/sm:`. Tailwind's `@sm/sidebar:` reports `[RI-1004]`.

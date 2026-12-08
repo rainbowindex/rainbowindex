@@ -6,11 +6,14 @@ import {
 } from "../../src/scanner/helper-names.js";
 import {
 	assignments,
+	buildClasses,
 	candidatesOf,
 	EACH_DIALECT,
+	everyDialect,
 	expectReading,
 	HELPERS,
 	keptAndDropped,
+	read,
 	readFile,
 } from "./candidates.js";
 import { spanText } from "./spans.js";
@@ -35,6 +38,11 @@ describe("readFile", () => {
 		const input = { path: "/p/a.tsx", content: 'export const A = () => <b className="m-2" />;' };
 		expect(candidatesOf(input)).toEqual(readFile(input).candidates);
 	});
+
+	it("reads the build's class set as buildClasses does, which checks nothing besides", () => {
+		const input = { path: "/p/a.html", content: '<div class="p-4 hover:{p-1 p-2}"></div>' };
+		expect(buildClasses(input)).toEqual(readFile(input).classes);
+	});
 });
 
 describe("a reading row", () => {
@@ -56,8 +64,26 @@ describe("a reading row", () => {
 		).toThrow("expected");
 	});
 
-	it("reads a kept/dropped pair as values", () => {
+	it("checks the helper each class is read by, and which named values are authored", () => {
+		const row = {
+			path: "/p/a.ts",
+			content: 'const a = cn("p-2", on && "m-4"); // flex',
+			values: { "p-2": "helper", "m-4": "helper", flex: "read" },
+		} as const;
+		expectReading({ ...row, helpers: { "p-2": "cn", "m-4": "cn" }, authored: ["p-2", "m-4"] });
+		expect(() => expectReading({ ...row, helpers: { "p-2": "clsx" } })).toThrow(/helper/);
+		expect(() => expectReading({ ...row, authored: ["p-2", "m-4", "flex"] })).toThrow(/authored/);
+	});
+
+	it("reads a kept/dropped pair, or values read with any origin, as values", () => {
 		expect(keptAndDropped(["p-4"], ["m-2"])).toEqual({ "p-4": "read", "m-2": "absent" });
+		expect(read("p-4", "m-2")).toEqual({ "p-4": "read", "m-2": "read" });
+	});
+
+	it("writes one class list in every dialect, a row each", () => {
+		const table = everyDialect("p-4 flex", read("p-4", "flex"));
+		expect(table.map(([name]) => name)).toEqual(EACH_DIALECT.map(([name]) => `in .${name}`));
+		for (const [, row] of table) expectReading(row);
 	});
 
 	it("numbers a reading's calls in the order they first appear", () => {

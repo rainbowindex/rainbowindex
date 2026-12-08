@@ -1,18 +1,21 @@
-/** The custom properties a family's classes meet on, and the chains that read them. */
+/**
+ * The custom properties a family's classes meet on, the chains that read them,
+ * and the axis families that write them.
+ */
 
-import type { PropertyRegistration } from "../theme/resolved-theme.js";
+import type { PropertyRegistration } from "../css/print.js";
 import type { Ladder, ValueSteps } from "./ladder.js";
 import { multi, type UtilityResult } from "./result.js";
-import type { RowValues } from "./value-space.js";
+import type { SpaceFields } from "./value-space.js";
 
 /**
  * One slot, as `@property` registers it.
  *
  * A shadow size and a shadow colour, a gradient's stops, an outline width and
  * its style, a translate on each axis: two classes on one element compose
- * through a custom property one writes and the other reads.
- * engine/support-blocks.ts registers a slot `@property … { inherits: false }`,
- * because a custom property inherits, and an unregistered slot carries a parent's
+ * through a custom property one writes and the other reads. The engine
+ * registers a slot `@property … { inherits: false }`, because a custom property
+ * inherits, and an unregistered slot carries a parent's
  * answer onto a child. The family that writes a slot is the one that says what it
  * holds, so its registration sits beside the values that read it, and the engine
  * registers what the families export rather than a list of its own.
@@ -45,10 +48,9 @@ export interface SlotChain {
 	/** The property's value: every slot read, in the order they apply. */
 	readonly composed: string;
 	/**
-	 * The slots to register, which keeps a parent's answer off a child
-	 * (engine/support-blocks.ts). Empty for a chain whose slots are meant to
-	 * inherit, or whose registration has not been decided
-	 * (`__tests__/engine/support-blocks.test.ts` lists each).
+	 * The slots to register, which keeps a parent's answer off a child. Empty
+	 * for a chain whose slots are meant to inherit, or whose registration has
+	 * not been decided.
 	 */
 	readonly slots: readonly SlotRegistration[];
 }
@@ -128,7 +130,7 @@ export function axes(
 	chain: SlotChain,
 	{ x, y }: { readonly x: AxisSlot; readonly y: AxisSlot },
 	steps: ValueSteps,
-	{ axis, z }: { readonly axis?: RowValues; readonly z?: DepthAxis } = {},
+	{ axis, z }: { readonly axis?: SpaceFields; readonly z?: DepthAxis } = {},
 ): Record<string, Ladder> {
 	const written = ({ slot, write }: AxisSlot, value: string): [string, string] => [
 		slot,
@@ -154,10 +156,7 @@ function writeSlots(
 	chain: SlotChain,
 	writes: ReadonlyArray<readonly [slot: string, value: string]>,
 ): UtilityResult {
-	return multi(...writes.map(([slot, value]): [string, string] => [slot, value]), [
-		chain.property,
-		chain.composed,
-	]);
+	return multi(...writes, [chain.property, chain.composed]);
 }
 
 /** One slot of `chain` written, and the property that reads it re-emitted. */

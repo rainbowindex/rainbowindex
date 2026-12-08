@@ -11,6 +11,7 @@ import { createEditorSession } from "../../src/editor/session.js";
 import { codesOf, ownCodes } from "../helpers/diagnostics.js";
 import { BRAND_COLOR } from "../helpers/fixture-css.js";
 import { memoryTree } from "../helpers/memory-tree.js";
+import { spanText } from "../helpers/spans.js";
 
 /** A palette and a custom utility the inspector, the enumeration and the merge can name. */
 const BRAND_AND_CARD = `${BRAND_COLOR}@utility card { background: red; padding: 1rem; }
@@ -99,9 +100,7 @@ describe("createEditorSession", () => {
 		const session = createEditorSession({ css });
 		expect(session.diagnostics.length).toBeGreaterThan(0);
 		const [first] = session.diagnostics;
-		expect(first.span, "a diagnostic about the input spans it").not.toBeNull();
-		const [start, end] = first.span ?? [];
-		expect(css.slice(start, end).startsWith("@color")).toBe(true);
+		expect(spanText(css, first).startsWith("@color")).toBe(true);
 	});
 
 	test("an empty session still works on the default theme", () => {

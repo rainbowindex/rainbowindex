@@ -21,7 +21,7 @@ Rainbow Index compiles a design system out of CSS. Your theme lives in directive
 - **Build speed.** On a 10,000-file codebase, a cold build takes 856 ms against Tailwind's 325 ms, about 2.6×, on an Apple M4 on 2026-09-07. [Why Rainbow Index?](why.md) has the rest of the numbers.
 - **Declaring your tokens.** `text-lg` doesn't exist until you declare it. One `@import "rainbowindex/tailwind.css"` brings Tailwind's names if you'd rather start with them.
 - **A smaller ecosystem.** There's no plugin API, and the editor tooling is VS Code only.
-- **Change before 1.0.** A minor may remove or change a stable surface, and the changelog says what to do. See [Stability](stability.md).
+- **Some output isn't a contract.** Emitted CSS byte for byte, message text and which classes exist can change in a minor, so a snapshot of your own output can fail on an upgrade. See [Stability](stability.md).
 - **ESM only.** There's no CommonJS build.
 
 ## Start here
@@ -80,4 +80,4 @@ Rainbow Index compiles a design system out of CSS. Your theme lives in directive
 | [cli.md](cli.md) | The commands: `build`, `init`, `create`, `migrate`, `generate-types`, `generate-snapshot`, `generate-tokens`, `preload-fonts` and `scan`. |
 | [diagnostics.md](diagnostics.md) | Every `RI-NNNN` code, with its cause and fix. |
 | [environment-variables.md](environment-variables.md) | `RI_DEBUG`, `RI_OFFLINE` and the font cache controls. |
-| [stability.md](stability.md) | What's a contract before 1.0, how a change reaches you and which runtimes are supported. |
+| [stability.md](stability.md) | What's a contract, how a change reaches you and which runtimes are supported. |

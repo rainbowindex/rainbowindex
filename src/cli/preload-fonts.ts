@@ -1,3 +1,5 @@
+/** `rainbowindex preload-fonts`: the preload tags of the client theme's fonts, to stdout. */
+
 import { getFontPreloadLinks, preloadLinkTag } from "../fonts/preload.js";
 import type { CliContext } from "./context.js";
 import { loadProjectAnalysis } from "./theme-read.js";
@@ -13,7 +15,7 @@ export interface PreloadFontsOptions {
  * for a host that writes its own `<head>`.
  */
 export async function preloadFonts(opts: PreloadFontsOptions, context: CliContext): Promise<void> {
-	const { theme } = (await loadProjectAnalysis(opts, context)).analysis;
+	const { theme } = loadProjectAnalysis(opts, context).analysis;
 
 	const links = getFontPreloadLinks(theme.fonts);
 	if (links.length === 0) {

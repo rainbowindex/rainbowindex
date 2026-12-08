@@ -1,17 +1,15 @@
 /**
- * A value's calls, `name(…)`, over the walk (css/lexer.ts).
+ * A value's calls, `name(…)`, over the walk.
  *
  * A call is a name with its `(` straight after it, through the `)` that closes
- * it. The compile-time functions (`--theme()`, `--alpha()`, `--spacing()` in
- * theme/functions.ts), the Tailwind migrator and the directives that name a
- * function — `light-dark()`, `selector()`, `superellipse()`, a `var()` family —
- * read theirs here. `url()` is the exception: CSS reads an unquoted one as a token
- * of its own, so css/imports.ts reads its argument, over the same reading of its
+ * it. `url()` is the exception: CSS reads an unquoted one as a token of its
+ * own, so its argument is the `@import` reader's, over the same reading of its
  * name.
  */
 
-import { CC_PAREN_OPEN, trimCSSWhitespace } from "../chars.js";
-import { keyword, MATH_FUNCTIONS } from "./keywords.js";
+import { asciiLowercase, CC_PAREN_OPEN } from "../chars.js";
+import { trimCSSWhitespace } from "./whitespace.js";
+import { MATH_FUNCTIONS } from "./keywords.js";
 import { closingParen, type LexOptions, stopsAt, VALUE_TEXT, walk } from "./lexer.js";
 import { isNameCode, nameEnd } from "./names.js";
 import { splitTopLevel } from "./top-level.js";
@@ -36,9 +34,9 @@ export interface Call {
 	readonly inner: string;
 }
 
-/** {@link Call.name}'s rule: a dashed name as written, any other as a {@link keyword}. */
+/** {@link Call.name}'s rule: a dashed name as written, any other folded as a keyword ({@link asciiLowercase}). */
 const callName = (written: string): string =>
-	written.startsWith("--") ? written : keyword(written);
+	written.startsWith("--") ? written : asciiLowercase(written);
 
 /**
  * The call whose name starts at `at`, or null when none does or it never
@@ -95,7 +93,7 @@ export type CallNames = string | readonly string[];
 export function isCallTo(value: string, name: string, at = 0): boolean {
 	if (value.charCodeAt(at + name.length) !== CC_PAREN_OPEN) return false;
 	if (name.startsWith("--")) return value.startsWith(name, at);
-	return keyword(value.slice(at, at + name.length)) === name;
+	return asciiLowercase(value.slice(at, at + name.length)) === name;
 }
 
 /** The walk's stop table for a search of `names`: each name's first letter, in both cases. */
@@ -124,7 +122,8 @@ function callStarts(
 			if (i > 0 && isNameCode(value.charCodeAt(i - 1))) return;
 			if (names.some((name) => isCallTo(value, name, i))) starts.push(i);
 		},
-		{ ...lex, stops },
+		lex,
+		{ stops },
 	);
 	return starts;
 }

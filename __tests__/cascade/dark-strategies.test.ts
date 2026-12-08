@@ -1,12 +1,22 @@
 /**
  * The dark strategies (`@color dark { variant: … }`, cascade/variants/fixed.ts
  * `appearanceVariant`), read off whole builds, because the preflight that
- * flips the tokens has to agree with the rule `dark:` writes.
+ * flips the tokens has to agree with the rule `dark:` writes, and a strategy
+ * the theme refuses is reported by the build. Each rule is read as what it says
+ * — its selector and the at-rules around it — not as printed text.
  */
 
 import { describe, expect, it } from "vitest";
+import { hasRuleFor } from "../../scripts/lib/class-rule.mjs";
+import { readRules } from "../helpers/compiled-css.js";
 import { BRAND_THEME } from "../helpers/fixture-css.js";
 import { compileStylesheet } from "../helpers/stylesheet.js";
+
+/** The rules of `css` for `cls`, in order, each as its selector and the at-rules around it. */
+const rulesFor = (css: string, cls: string) =>
+	readRules(css)
+		.filter(({ selector }) => hasRuleFor(selector, cls))
+		.map(({ selector, wrappers }) => ({ selector, wrappers }));
 
 /**
  * `dark:` and the color tokens are one theme switch: `@color dark { variant: … }`
@@ -24,14 +34,15 @@ describe("@color dark variant strategies", () => {
 	};
 
 	it("defaults to the OS preference", async () => {
-		const out = await compile("", ["dark:flex", "light:flex"]);
-		expect(out).toContain("@media (prefers-color-scheme: dark)");
-		expect(out).toContain("@media (prefers-color-scheme: light)");
 		// The preflight always sets color-scheme from `data-appearance`; what the
 		// default strategy must not do is put it in the utility rules.
-		const rules = out.split("\n\n").filter((b) => b.includes("\\:flex"));
-		expect(rules).toHaveLength(2);
-		expect(rules.join("\n")).not.toContain("data-appearance");
+		const out = await compile("", ["dark:flex", "light:flex"]);
+		expect(rulesFor(out, "dark:flex")).toEqual([
+			{ selector: ".dark\\:flex", wrappers: ["@media (prefers-color-scheme: dark)"] },
+		]);
+		expect(rulesFor(out, "light:flex")).toEqual([
+			{ selector: ".light\\:flex", wrappers: ["@media (prefers-color-scheme: light)"] },
+		]);
 	});
 
 	it("appearance emits both the explicit attribute and the unoverridden OS preference", async () => {
@@ -39,54 +50,65 @@ describe("@color dark variant strategies", () => {
 		// with no attribute". Dropping either silently halves the strategy: the
 		// first alone ignores the OS, the second alone ignores the toggle.
 		const out = await compile("@color dark { variant: appearance; }", ["dark:flex"]);
-		expect(out).toContain(':where(html[data-appearance="dark"]) .dark\\:flex');
-		expect(out).toMatch(
-			/@media \(prefers-color-scheme: dark\) \{\n:where\(html:not\(\[data-appearance="light"\]\)\) \.dark\\:flex/,
-		);
+		expect(rulesFor(out, "dark:flex")).toEqual([
+			{ selector: ':where(html[data-appearance="dark"]) .dark\\:flex', wrappers: [] },
+			{
+				selector: ':where(html:not([data-appearance="light"])) .dark\\:flex',
+				wrappers: ["@media (prefers-color-scheme: dark)"],
+			},
+		]);
 	});
 
 	it("appearance mirrors itself for light:", async () => {
 		const out = await compile("@color dark { variant: appearance; }", ["light:flex"]);
-		expect(out).toContain(':where(html[data-appearance="light"]) .light\\:flex');
-		expect(out).toContain(':where(html:not([data-appearance="dark"])) .light\\:flex');
+		expect(rulesFor(out, "light:flex")).toEqual([
+			{ selector: ':where(html[data-appearance="light"]) .light\\:flex', wrappers: [] },
+			{
+				selector: ':where(html:not([data-appearance="dark"])) .light\\:flex',
+				wrappers: ["@media (prefers-color-scheme: light)"],
+			},
+		]);
 	});
 
 	it("appearance agrees with the preflight that flips the tokens", async () => {
 		// One switch drives both halves: the preflight sets color-scheme from the
 		// same attribute the variant reads.
 		const out = await compile("@color dark { variant: appearance; }", ["dark:flex"]);
-		expect(out).toContain('html[data-appearance="dark"] {\n  color-scheme: dark;');
-		expect(out).toContain(':where(html[data-appearance="dark"]) .dark\\:flex');
+		const preflight = readRules(out).filter(
+			({ selector }) => selector === 'html[data-appearance="dark"]',
+		);
+		expect(preflight.map(({ own }) => own["color-scheme"])).toEqual(["dark"]);
+		expect(rulesFor(out, "dark:flex").map(({ selector }) => selector)).toContain(
+			':where(html[data-appearance="dark"]) .dark\\:flex',
+		);
 	});
 
-	it("selector emits one rule and ignores the OS preference", async () => {
+	it("selector emits one rule, at zero specificity, and ignores the OS preference", async () => {
+		// `:where()` is the reason `dark:bg-white` loses to a later `bg-black`
+		// exactly as the media-query form does.
 		const out = await compile("@color dark { variant: selector(.dark); }", ["dark:flex"]);
-		expect(out).toContain(":where(.dark, .dark *) .dark\\:flex");
+		expect(rulesFor(out, "dark:flex")).toEqual([
+			{ selector: ":where(.dark, .dark *) .dark\\:flex", wrappers: [] },
+		]);
 		expect(out).not.toContain("prefers-color-scheme");
 	});
 
 	it("selector makes light: the negation, so the two never both match", async () => {
 		const out = await compile("@color dark { variant: selector(.dark); }", ["light:flex"]);
-		expect(out).toContain(":where(:not(.dark, .dark *)) .light\\:flex");
-	});
-
-	it("keeps zero specificity, so a later utility still wins", async () => {
-		// `:where()` is the reason `dark:bg-white` loses to a later `bg-black`
-		// exactly as the media-query form does.
-		const out = await compile("@color dark { variant: selector(.dark); }", ["dark:flex"]);
-		expect(out).toContain(":where(.dark");
-		expect(out).not.toMatch(/(?<!:where\()\.dark \.dark\\:flex/);
+		expect(rulesFor(out, "light:flex")).toEqual([
+			{ selector: ":where(:not(.dark, .dark *)) .light\\:flex", wrappers: [] },
+		]);
 	});
 
 	it("stacks with other variants, wrapping every branch", async () => {
 		const out = await compile("@breakpoint { sm: 40rem; }\n@color dark { variant: appearance; }", [
 			"sm:dark:hover:flex",
 		]);
-		const branches = out.split("\n\n").filter((b) => b.includes("sm\\:dark\\:hover\\:flex"));
+		const branches = rulesFor(out, "sm:dark:hover:flex");
 		expect(branches).toHaveLength(2);
-		for (const branch of branches) {
-			expect(branch).toContain("@media (min-width: 40rem)");
-			expect(branch).toContain(":hover");
+		for (const { selector, wrappers } of branches) {
+			expect(wrappers[0]).toBe("@media (min-width: 40rem)");
+			expect(selector).toMatch(/:hover$/);
 		}
 	});
 
@@ -102,7 +124,9 @@ describe("@color dark variant strategies", () => {
 		// so the quotes belong to the grammar and come off, while a quote inside
 		// the selector is the selector's own and stays.
 		const out = await compile(`@color dark { variant: ${variant}; }`, ["dark:flex"]);
-		expect(out).toContain(`:where(${selector}, ${selector} *) .dark\\:flex`);
+		expect(rulesFor(out, "dark:flex").map((rule) => rule.selector)).toEqual([
+			`:where(${selector}, ${selector} *) .dark\\:flex`,
+		]);
 	});
 
 	it.each(["nonsense", "selector()", 'selector("")', "selector(' ')"])(
@@ -110,7 +134,9 @@ describe("@color dark variant strategies", () => {
 		async (variant) => {
 			const { css, codes } = await build(`@color dark { variant: ${variant}; }`, ["dark:flex"]);
 			expect(codes).toEqual(["RI-1111"]);
-			expect(css).toContain("@media (prefers-color-scheme: dark)");
+			expect(rulesFor(css, "dark:flex")).toEqual([
+				{ selector: ".dark\\:flex", wrappers: ["@media (prefers-color-scheme: dark)"] },
+			]);
 		},
 	);
 });

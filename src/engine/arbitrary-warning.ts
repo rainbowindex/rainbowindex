@@ -1,37 +1,26 @@
 /**
  * Why a class's arbitrary value resolved to nothing, and the RI-1002 that says
  * so: a reading of the arbitrary-value grammar (vocabulary/arbitrary.ts) and of
- * the rule text's refusals (vocabulary/rule-text.ts), kept beside them so that a
- * change to either grammar, or to what counts as scanner noise, is made here
- * and nowhere else. The compiler (engine/class-entry.ts) asks it once per class
- * that compiled to nothing and holds the answer for the compile loop and the
- * class inspector.
+ * the rule text's refusals (vocabulary/rule-text.ts), plus what counts as
+ * scanner noise, which is this module's alone. Asked once per class that
+ * compiled to nothing; the answer is held on the class's memo entry.
  *
  * Browser-safe and pure: it reads only the class as the parser cut it.
  */
 
-import {
-	CC_DOLLAR,
-	CC_HYPHEN,
-	CC_PLUS,
-	CC_SLASH,
-	CC_STAR,
-	CC_UNDERSCORE,
-	CSS_WHITESPACE_CLASS,
-	isDigitCode,
-	isLetterCode,
-	skipWhile,
-} from "../chars.js";
+import { CC_DOLLAR, CC_UNDERSCORE, isDigitCode, isLetterCode, skipWhile } from "../chars.js";
+import { CSS_WHITESPACE_CLASS } from "../css/whitespace.js";
 import { type Diagnostic, diagnostic } from "../diagnostics.js";
 import {
 	ARBITRARY_TYPE_HINTS,
 	type ArbitraryParts,
+	arbitrarySpelling,
 	headOf,
 	unknownHintOf,
-	writtenValue,
 } from "../vocabulary/arbitrary.js";
 import { arbitraryProperty } from "../vocabulary/class-parts.js";
-import { endOfBracket } from "../vocabulary/grammar.js";
+import { bracketClose } from "../vocabulary/grammar.js";
+import { isMathOperator } from "../vocabulary/math-operators.js";
 import {
 	MAX_ARBITRARY_VALUE_LENGTH,
 	type Refusal,
@@ -75,11 +64,6 @@ function isIdentifierPart(code: number): boolean {
 	return isIdentifierStart(code) || isDigitCode(code);
 }
 
-/** Whether a code is one of the four arithmetic operators. */
-function isArithmeticOperator(code: number): boolean {
-	return code === CC_PLUS || code === CC_HYPHEN || code === CC_STAR || code === CC_SLASH;
-}
-
 /**
  * Identifier arithmetic, `[count+1]` or `[a/b]` read out of a script: an
  * identifier, then one or more operations, each an operator and an integer or
@@ -90,7 +74,7 @@ function isIdentifierArithmetic(text: string): boolean {
 	let i = skipWhile(text, 1, isIdentifierPart);
 	let operations = 0;
 	while (i < text.length) {
-		if (!isArithmeticOperator(text.charCodeAt(i))) return false;
+		if (!isMathOperator(text.charCodeAt(i))) return false;
 		const operand = text.charCodeAt(i + 1);
 		if (isDigitCode(operand)) i = skipWhile(text, i + 1, isDigitCode);
 		else if (isIdentifierStart(operand)) i = skipWhile(text, i + 2, isIdentifierPart);
@@ -119,7 +103,7 @@ function arbitraryValueProblem({
 	parts,
 }: ArbitraryClass): ArbitraryValueProblem | null {
 	// A lone bracket, and an arbitrary property the parser refused, are the utility.
-	const written = writtenValue(value ?? utility);
+	const written = arbitrarySpelling(value ?? utility);
 	if (written === null) return null;
 	const refusal = refusalOfWritten(written);
 	if (refusal !== null && refusal !== "unclosed") return { kind: refusal };
@@ -127,7 +111,7 @@ function arbitraryValueProblem({
 	const head = parts ?? headOf(written);
 	const hint = unknownHintOf(head);
 	if (hint !== null) return { kind: "unknown-hint", hint };
-	if (head.empty || written[0] !== "[" || endOfBracket(written, 0) !== written.length - 1) {
+	if (head.empty || written[0] !== "[" || bracketClose(written, 0) !== written.length - 1) {
 		return null;
 	}
 	const inner = written.slice(1, -1);

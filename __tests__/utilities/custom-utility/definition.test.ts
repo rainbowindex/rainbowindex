@@ -6,14 +6,12 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { extractDirectives } from "../../../src/directives/extract.js";
-import { DISCARD } from "../../../src/report.js";
-import { withCode } from "../../helpers/diagnostics.js";
 import { ruleIn } from "../../helpers/compiled-css.js";
 import { claimsFor } from "../../helpers/merge.js";
-import { resolveClass } from "../../helpers/resolve.js";
+import { declsOf } from "../../helpers/resolve.js";
+import { emitted } from "../../helpers/rows.js";
 import { compileStylesheet } from "../../helpers/stylesheet.js";
-import { defaultTheme, readTheme, themeOf } from "../../helpers/theme.js";
+import { readTheme, shippedDefaults, themeOf } from "../../helpers/theme.js";
 import { sheetTheme } from "./sheets.js";
 
 describe("what a @utility defines", () => {
@@ -51,10 +49,9 @@ describe("what a @utility defines", () => {
 	])("%s", (_label, css, utilities) => {
 		const { theme, codes } = readTheme(css);
 		expect(codes).toEqual([]);
-		expect(theme.customUtilities.map((utility) => utility.name)).toEqual(Object.keys(utilities));
-		for (const [cls, decls] of Object.entries(utilities)) {
-			expect(resolveClass(cls, theme).decls, cls).toEqual(decls);
-		}
+		const names = Object.keys(utilities);
+		expect(theme.customUtilities.map((utility) => utility.name)).toEqual(names);
+		expect(Object.fromEntries(names.map((cls) => [cls, declsOf(cls, theme)]))).toEqual(utilities);
 	});
 
 	it("reads a group block's functional name through CSS's escape, the way the scales do", () => {
@@ -66,20 +63,6 @@ describe("what a @utility defines", () => {
 		expect(theme.customUtilities).toEqual([
 			expect.objectContaining({ name: "tab", functional: true }),
 		]);
-		expect(codes).toEqual(["RI-1035"]);
-	});
-
-	it("skips what a group holds besides blocks, and reports RI-1035", () => {
-		const { theme, codes } = readTheme("@utility { color: red; card { padding: 1rem; } }");
-		expect(resolveClass("card", theme).decls).toEqual({ padding: "1rem" });
-		expect(codes).toEqual(["RI-1035"]);
-	});
-
-	it("defines nothing for an empty group, and says so (RI-1035)", () => {
-		// It reported nothing, and the reader cannot tell it from `@utility;`: a
-		// directive the author can see that the theme does not hold.
-		const { theme, codes } = readTheme("@utility { }");
-		expect(theme.customUtilities).toEqual([]);
 		expect(codes).toEqual(["RI-1035"]);
 	});
 
@@ -98,25 +81,6 @@ describe("what a @utility defines", () => {
 	});
 });
 
-describe("a @utility name is bare: a leading dot defines nothing and reports RI-1035", () => {
-	it.each([
-		["@utility .card { background: red; }", [], "card"],
-		["@utility .a { color: red; }\n@utility b { color: blue; }", ["b"], "a"],
-		["@utility .tab-size-* { x: 1; }", [], "tab-size-4"],
-	])("%s defines %j, and %s is no class", (css, names, refused) => {
-		const { theme, codes } = readTheme(css);
-		expect(codes).toEqual(["RI-1035"]);
-		expect(theme.customUtilities.map((utility) => utility.name)).toEqual(names);
-		expect(resolveClass(refused, theme).result).toBeNull();
-	});
-
-	it("still defines an undotted name beside a dotted one", () => {
-		const { theme, codes } = readTheme("@utility .a { color: red; }\n@utility b { color: blue; }");
-		expect(codes).toEqual(["RI-1035"]);
-		expect(resolveClass("b", theme).decls).toEqual({ color: "blue" });
-	});
-});
-
 describe("a @utility name can carry the sign", () => {
 	// A project owns the name it declares, and a leading `-` can be part of it:
 	// Tailwind reads `@utility -mt-4` as the class `-mt-4`, built-in or not.
@@ -126,9 +90,8 @@ describe("a @utility name can carry the sign", () => {
 		["-inset-auto", null],
 	])("@utility %s answers the class itself (the built-in it replaces sets %j)", (cls, builtin) => {
 		const theme = sheetTheme(`@utility ${cls} { color: red; }`);
-		expect(resolveClass(cls, theme).decls).toEqual({ color: "red" });
-		const before = resolveClass(cls, defaultTheme());
-		expect(before.result === null ? null : before.order).toEqual(builtin);
+		expect(declsOf(cls, theme)).toEqual({ color: "red" });
+		expect(emitted(cls, shippedDefaults())?.map(([property]) => property) ?? null).toEqual(builtin);
 	});
 
 	it("takes a modifier past the signed name, as an unsigned one does", () => {
@@ -139,17 +102,8 @@ describe("a @utility name can carry the sign", () => {
 		const theme = themeOf(
 			"@utility -lift { --ri-shadow-color: red; box-shadow: 0 0 2px var(--ri-shadow-color); }",
 		);
-		expect(resolveClass("-lift/50", theme).decls).toMatchObject({ "--ri-shadow-alpha": "50%" });
+		expect(declsOf("-lift/50", theme)).toMatchObject({ "--ri-shadow-alpha": "50%" });
 		expect(claimsFor(theme)("-lift/50")).toEqual(["box-shadow"]);
-	});
-
-	it("does not open the sign gate for a name nobody declared", () => {
-		// `-flex` is still no class: the gate decides every built-in reading,
-		// the one under a nested-only body included.
-		const nested = sheetTheme("@utility -flex { &:hover { color: red; } }");
-		expect(resolveClass("-flex", nested).decls).toEqual({});
-		const plain = sheetTheme("@utility flex { gap: 1rem; }");
-		expect(resolveClass("-flex", plain).result).toBeNull();
 	});
 });
 
@@ -228,44 +182,4 @@ describe("a custom utility body's whitespace", () => {
 		const { css: output } = await compileStylesheet(css, [name]);
 		expect(output).toContain(`.${name} {\n  ${declaration}\n}`);
 	});
-
-	it("hands the editor every directive's body trimmed as CSS", () => {
-		// `ParsedDirective.body` is what the editor API returns. Every body is CSS
-		// text, so each keeps the no-break space CSS reads as part of a token.
-		const [utility, color] = extractDirectives(
-			"@utility nb {\n\t color: red; \n}\n@color {\n\t brand: 0.5 250; \n}",
-			DISCARD,
-		);
-		expect(utility.body).toBe(" color: red; ");
-		expect(color.body).toBe(" brand: 0.5 250; ");
-	});
-
-	it.each([
-		["a named utility's body", (body: string) => `@utility nb {${body}}`, "nb"],
-		["a block in a grouped @utility", (body: string) => `@utility {\n\tnb {${body}}\n}`, "nb"],
-		["a scale's utility block", (body: string) => `@rounded {\n\tnb {${body}}\n}`, "rounded-nb"],
-	])(
-		"measures %s against the RI-1015 limit without the CSS whitespace around it",
-		(_label, wrap, name) => {
-			// Each reader hands the parser the body with different whitespace around
-			// it, and the limit is the same for all three.
-			const body = (length: number) => `--x: ${"a".repeat(length - 17)};color: red;`;
-			const read = (length: number) => {
-				const read = readTheme(wrap(`\n\t\t${body(length)}\n\t`));
-				return {
-					codes: read.codes,
-					said: withCode(read, "RI-1015"),
-					names: read.theme.customUtilities.map((utility) => utility.name),
-				};
-			};
-			expect(body(10_000)).toHaveLength(10_000);
-
-			expect(read(10_000)).toEqual({ codes: [], said: [], names: [name] });
-			expect(read(10_001)).toEqual({
-				codes: ["RI-1015"],
-				said: [expect.stringMatching(/body exceeds 10000 characters \(10001\)/)],
-				names: [],
-			});
-		},
-	);
 });

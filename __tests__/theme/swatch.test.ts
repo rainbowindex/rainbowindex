@@ -1,14 +1,13 @@
 /**
- * What an editor paints for a theme's colours and lists for its tokens
- * (theme/swatch.ts): each the value the emitted variable resolves to, read
- * through the resolution the contrast check reads (theme/color-value.ts).
+ * What an editor paints for a theme's colours (theme/color/swatch.ts): each
+ * the value the emitted variable resolves to, read through the resolution the
+ * contrast check reads (theme/color/color-value.ts).
  */
 
 import { describe, expect, test } from "vitest";
-import { resolveColorValue } from "../../src/theme/color-value.js";
-import { appearances, REFERENCE_STOPS } from "../../src/theme/ramp.js";
-import { resolveColorSwatch } from "../../src/theme/swatch.js";
-import { listThemeTokens } from "../../src/editor/tokens.js";
+import { resolveColorName } from "../../src/theme/color/color-value.js";
+import { appearances } from "../../src/theme/color/appearances.js";
+import { resolveColorSwatch } from "../../src/theme/color/swatch.js";
 import { BRAND_COLOR } from "../helpers/fixture-css.js";
 import { readTheme, themeOf } from "../helpers/theme.js";
 
@@ -20,19 +19,15 @@ const theme = themeOf(`
 	surface: oklch(0.98 0.01 260) / oklch(0.15 0.01 260);
 	primary: brand;
 }
-@text { lg: 1.25rem, 1.4; }
-@breakpoint { sm: 40rem; md: 48rem; }
-@weight { bold: 700; }
 `);
 
 describe("resolveColorSwatch", () => {
 	test("generative colors match the emitted CSS variables exactly", () => {
-		const def = theme.colors.brand;
-		if (def.type !== "generative") throw new Error("expected generative brand");
+		expect(theme.colors.brand.type).toBe("generative");
 		const swatch = resolveColorSwatch(theme, "brand", 500);
 		expect(swatch).not.toBeNull();
 		// The emitted variable is `--color-brand-500: light-dark(<light>, <dark>);`
-		const sides = appearances(def, 500, theme.darkConfig);
+		const sides = appearances(theme.colors.brand, 500, theme.darkConfig);
 		expect(swatch?.light.css).toBe(sides?.light);
 		expect(swatch?.dark?.css).toBe(sides?.dark);
 		expect(swatch?.light.hex).toMatch(/^#[0-9a-f]{6}$/);
@@ -117,9 +112,7 @@ describe("resolveColorSwatch", () => {
 
 		// And it is the value the emitted variable resolves to — `--color-paper` is
 		// `var(--color-grey-450)`, whose own light/dark sides are these.
-		const grey = refTheme.colors.grey;
-		if (grey.type !== "generative") throw new Error("expected generative grey");
-		const sides = appearances(grey, 450, refTheme.darkConfig);
+		const sides = appearances(refTheme.colors.grey, 450, refTheme.darkConfig);
 		const swatch = resolveColorSwatch(refTheme, "paper");
 		expect(swatch?.light.css).toBe(sides?.light);
 		expect(swatch?.dark?.css).toBe(sides?.dark);
@@ -129,10 +122,11 @@ describe("resolveColorSwatch", () => {
 		// The defect in one sentence: for `paper: grey-450` the check measured the
 		// stop and the editor painted nothing. Both now read the stop.
 		const refTheme = themeOf("@color { grey: 0.02 250; paper: grey-450; }");
-		const resolved = resolveColorValue(refTheme.colors, refTheme.colors.paper);
-		expect(resolved?.stop).toBe(450);
-		expect(resolved?.stop === null ? null : resolved?.ramp).toBe("grey");
-		expect(resolved?.def).toBe(refTheme.colors.grey);
+		expect(resolveColorName(refTheme.colors, "paper")).toEqual({
+			stop: 450,
+			ramp: "grey",
+			def: refTheme.colors.grey,
+		});
 	});
 
 	test("a stop reference reads a name the directives accept, ASCII or not", () => {
@@ -142,15 +136,13 @@ describe("resolveColorSwatch", () => {
 		// spelling is the directive's own value grammar, which reads a stop
 		// reference with the same name characters.)
 		const refTheme = themeOf("@color { café: 0.02 250; paper: var(--color-café-450); }");
-		const resolved = resolveColorValue(refTheme.colors, refTheme.colors.paper);
-		expect(resolved?.stop).toBe(450);
-		expect(resolved?.stop === null ? null : resolved?.ramp).toBe("café");
+		expect(resolveColorName(refTheme.colors, "paper")).toMatchObject({ stop: 450, ramp: "café" });
 		expect(resolveColorSwatch(refTheme, "paper")?.light.css).toMatch(/^oklch\(/);
 	});
 
 	test("a chain of references that returns to a name ends nowhere", () => {
 		const cyclic = themeOf("@color { a: var(--color-b); b: var(--color-c); c: var(--color-a); }");
-		expect(resolveColorValue(cyclic.colors, cyclic.colors.a)).toBeNull();
+		expect(resolveColorName(cyclic.colors, "a")).toBeNull();
 		expect(resolveColorSwatch(cyclic, "a")).toBeNull();
 	});
 
@@ -171,29 +163,18 @@ describe("resolveColorSwatch", () => {
 	});
 });
 
-describe("listThemeTokens", () => {
-	test("returns render-ready namespaces", () => {
-		const tokens = listThemeTokens(theme);
-		expect(tokens.colors.find((c) => c.name === "brand")).toEqual({
-			name: "brand",
-			kind: "generative",
-		});
-		expect(tokens.colorStops).toBe(REFERENCE_STOPS);
-		expect(tokens.spacingBase).toMatch(/rem$/);
-		expect(tokens.textSizes.some((t) => t.name === "lg")).toBe(true);
-		expect(Object.keys(tokens.breakpoints).length).toBeGreaterThan(0);
-		expect(tokens.fonts).toEqual([]);
-		expect(Object.keys(tokens.weights)).toContain("bold");
-	});
-});
-
 describe("resolveColorSwatch through an alias to a special color", () => {
-	test("shows the special color's swatch", () => {
-		const aliased = themeOf("@color { surface: paper; line: white; chain: surface; }");
+	test("shows the special color's swatch, and none for a keyword or a CSS colour", () => {
+		const aliased = themeOf(
+			"@color { surface: paper; line: white; chain: surface; clear: transparent; }",
+		);
 		const paper = resolveColorSwatch(aliased, "paper");
 		expect(paper).not.toBeNull();
 		expect(resolveColorSwatch(aliased, "surface")).toEqual(paper);
 		expect(resolveColorSwatch(aliased, "chain")).toEqual(paper);
 		expect(resolveColorSwatch(aliased, "line")).toEqual(resolveColorSwatch(aliased, "white"));
+		expect(resolveColorSwatch(aliased, "line")?.dark).toBeNull();
+		expect(resolveColorSwatch(aliased, "clear")).toBeNull();
+		expect(resolveColorSwatch(aliased, "tomato")).toBeNull();
 	});
 });

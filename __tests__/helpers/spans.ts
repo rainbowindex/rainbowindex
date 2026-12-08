@@ -9,17 +9,29 @@
  * that is not there.
  */
 
-import type { Diagnostic } from "../../src/diagnostics.js";
+import type { Diagnostic, Span } from "../../src/diagnostics.js";
 
-/** A half-open `[start, end)` range of offsets into a text, as a diagnostic carries one. */
-export type Span = readonly [start: number, end: number];
+/** A half-open `[start, end)` range of offsets into a text, as a diagnostic carries one: the readers' own. */
+export type { Span };
 
 /**
- * The text `span` covers in `text`, and `""` when there is no span — for a
- * table whose rows expect a span or its absence alike.
+ * A span either way the code under test carries one: a `[start, end]` tuple,
+ * as a diagnostic's is, or `{ start, end }`, as a candidate's, a class list's
+ * and a trivia run's are.
  */
-export function spanned(text: string, span: Span | null | undefined): string {
-	return span == null ? "" : text.slice(span[0], span[1]);
+export type AnySpan = Span | { readonly start: number; readonly end: number };
+
+/**
+ * The text `span` covers in `text`, either shape ({@link AnySpan}), and `""`
+ * when there is no span — for a table whose rows expect a span or its absence
+ * alike.
+ *
+ *     expect(spanned(content, candidate)).toBe(candidate.value);
+ */
+export function spanned(text: string, span: AnySpan | null | undefined): string {
+	if (span == null) return "";
+	const [start, end] = "start" in span ? [span.start, span.end] : span;
+	return text.slice(start, end);
 }
 
 /**

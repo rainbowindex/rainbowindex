@@ -17,8 +17,8 @@ The package is ESM-only. Use an ESM `postcss.config.js` or a `.mjs` file.
 
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `sources` | `string[]` | none | Extra glob patterns to scan for class names. An invalid pattern warns with `[RI-1015]` and is skipped. |
-| `cwd` | `string` | `process.cwd()` | Base directory for glob resolution, and where the project's CSS entry is looked for, `css` in its `rainbowindex.json` first. It must be an absolute path, or the plugin throws `[RI-0002]`. An empty string counts as unset. |
+| `sources` | `string[]` | none | Extra glob patterns to scan for class names. An invalid pattern warns with `[RI-1404]`, as an `@source` pattern does, and is skipped. |
+| `cwd` | `string` | `process.cwd()` | Base directory for glob resolution, and where the project's CSS entry is looked for, `css` in its `rainbowindex.json` first. Absolute, or relative to the process's working directory when a pass runs. An empty string counts as unset, and a value that isn't a string or holds a null byte throws `[RI-0002]`. |
 | `aliases` | `Record<string, string>` | none | Import aliases, `{ "@": "./src" }`: a key names a specifier exactly, or as the part before a `/`. Values are absolute, or relative to `cwd`. They're tried before the aliases the plugin reads itself: see [Aliases](#aliases). A key with a `*`, or a value that isn't a path, throws `[RI-0002]`. |
 
 When you set `sources`, or when the CSS contains a positive `@source` glob, the default scan patterns turn off. List every pattern you need.
@@ -271,11 +271,10 @@ Dependency safelist discovery is cached per working directory, keyed on the modi
 | Code | Meaning |
 | --- | --- |
 | `RI-0001` | The plugin failed with an unexpected error. Thrown. |
-| `RI-0002` | The `cwd` option is invalid or not absolute, or the `aliases` option isn't an object of paths. Thrown. |
+| `RI-0002` | The `cwd` option isn't a path, or the `aliases` option isn't an object of paths. Thrown. |
 | `RI-1004` | Unknown variant in `@apply`. |
 | `RI-1005` | Unknown utility in `@apply`, or circular `@apply`. |
 | `RI-1006` | Top-level `@apply`, too many classes or depth limit reached. |
-| `RI-1015` | Invalid `sources` glob pattern. |
 | `RI-1019` | The CSS input is above 5 MB. |
 | `RI-1036` | A directive is nested inside a standard at-rule, such as the one a conditioned `@import` is read into. It's read, applies globally and is removed from the output. |
 | `RI-1037` | `@slot` outside a `@custom` block. |
@@ -284,6 +283,7 @@ Dependency safelist discovery is cached per working directory, keyed on the modi
 | `RI-1043` | An `@import` chain nests more than 8 deep. |
 | `RI-1044` | The inlined `@import` files exceed 5 MB. |
 | `RI-1046` | A removed directive spelling that still reads as CSS: a declaration in `@animate`, `@layer { order: … }` or `@layer <name>;`. |
+| `RI-1404` | A `sources` or `@source` pattern was rejected: absolute, empty, a null byte or `..`. The pattern is skipped. Also a candidate CSS file the entry lookup couldn't read. |
 | `RI-1410` | Invalid `safelistSources` entry in a dependency. |
 | `RI-1605` | The `css` in the project's `rainbowindex.json` names no file. Thrown. |
 | `RI-1613` | The project's `rainbowindex.json` can't be read, or holds a value that can't be used. Thrown. |

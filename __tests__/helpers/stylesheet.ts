@@ -16,7 +16,8 @@
  */
 
 import { type CompileProjectOptions, compileProject } from "../../src/compile/index.js";
-import type { CompileProjectResult, FontResolver } from "../../src/compile/pipeline.js";
+import type { FontResolver } from "../../src/compile/fonts.js";
+import type { CompileProjectResult } from "../../src/compile/pipeline.js";
 import {
 	type CompileScannedProjectOptions,
 	compileScannedProject,
@@ -90,8 +91,7 @@ export interface ScannedBuild extends CompileProjectResult, Heard {
  * PostCSS plugin build one: its `@import`s resolved in that folder, its
  * `@source`s and `surfacePatterns` scanned there.
  *
- * Fonts are kept as written ({@link KEEP_FONTS}), and an invalid surface
- * pattern is reported by nobody unless `onInvalidPattern` says otherwise.
+ * Fonts are kept as written ({@link KEEP_FONTS}).
  *
  *     const { codes } = await scannedBuild(entry(""), { "src/app.tsx": app });
  *     const again = await scannedBuild(css, first.cwd);
@@ -105,7 +105,6 @@ export async function scannedBuild(
 	const answer = await compileScannedProject({
 		...options,
 		resolveFonts: options.resolveFonts ?? KEEP_FONTS,
-		onInvalidPattern: options.onInvalidPattern ?? (() => undefined),
 		sheet: stylesheetOf(css, cssPath, createNodeImportResolver({ cwd })),
 		cwd,
 	});

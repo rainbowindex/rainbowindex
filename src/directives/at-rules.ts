@@ -98,7 +98,9 @@ export function walkDirectives(css: string, names: AtRuleNames, visit: Directive
 			visit.directive(rule);
 			return rule.end;
 		},
-		{ ...STYLESHEET, comment: visit.comment },
+		STYLESHEET,
+		0,
+		{ comment: visit.comment },
 	);
 }
 

@@ -11,7 +11,7 @@
  * space and those facts. The vocabulary ships to the browser with `ri()` and
  * imports nothing of the utility layer, so it cannot read them; it reads this
  * file, which they decide. A root added to a row is a root of the vocabulary
- * once this runs, and `__tests__/generated.test.ts` fails until it has.
+ * once this runs, and `__tests__/core/generated.test.ts` fails until it has.
  */
 
 // What this reads of the engine: the registration rows, and two lists no row states.
@@ -40,17 +40,17 @@ const FACTS = [
 	},
 	{
 		name: "NEGATIVE_ROOT_NAMES",
-		doc: "/** The roots a leading `-` negates (`RowValues.negates`). */",
+		doc: "/** The roots a leading `-` negates (`RootFacts.negates`). */",
 		roots: (rows) => rootsWhere(rows, (row) => row.negates),
 	},
 	{
 		name: "BARE_MODIFIER_ROOT_NAMES",
-		doc: "/** The roots `<root>/<modifier>` is a class of (`RowValues.bareModifier`). */",
+		doc: "/** The roots `<root>/<modifier>` is a class of (`RootFacts.bareModifier`). */",
 		roots: (rows) => rootsWhere(rows, (row) => row.bareModifier),
 	},
 	{
 		name: "VALUE_MODIFIER_ROOT_NAMES",
-		doc: "/** The roots that read a modifier past a value as their own (`RowValues.valueModifier`). */",
+		doc: "/** The roots that read a modifier past a value as their own (`RootFacts.valueModifier`). */",
 		roots: (rows) => rootsWhere(rows, (row) => row.valueModifier),
 	},
 	{

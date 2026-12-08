@@ -3,10 +3,10 @@ import { describe, expect, it } from "vitest";
 import { applyClassLists, applyLikeStatements } from "../../src/directives/apply-statement.js";
 import { DISCARD } from "../../src/report.js";
 import { BRAND_THEME } from "../helpers/fixture-css.js";
+import { declared } from "../helpers/compiled-css.js";
 import { withCode } from "../helpers/diagnostics.js";
 import { compileStylesheet } from "../helpers/stylesheet.js";
-import { ACTIVATE } from "../helpers/test-project.js";
-import { applyRun } from "./kit.js";
+import { APPLY_ENTRY, applyEntryText, bothPaths } from "./kit.js";
 
 /**
  * The PostCSS plugin applies what PostCSS reads as an `@apply` rule's `params`,
@@ -55,31 +55,28 @@ const CASES: ReadonlyArray<[string, string]> = [
 
 describe("an @apply list reads the same on every surface", () => {
 	it.each(CASES)("%s", async (_name, rule) => {
-		const css = `${ACTIVATE}${rule}`;
+		const css = `${APPLY_ENTRY}${rule}`;
 		const expected = appliedByPostCSS(css);
 		expect(
 			applyLikeStatements(css).flatMap(({ body }) => body.split(/\s+/).filter(Boolean)),
 		).toEqual(expected);
 
-		const project = await compileStylesheet(css);
-		for (const className of expected) expect(project.classNames).toContain(className);
+		const { plugin, text } = await bothPaths(rule);
+		for (const className of expected) expect(text.classNames).toContain(className);
 
 		expect([...applyClassLists(css, DISCARD)].flat()).toEqual(expected);
 
-		const plugin = await applyRun(css);
-		expect(unresolved(project)).toEqual(unresolved(plugin.warnings));
+		expect(unresolved(text)).toEqual(unresolved(plugin));
 	});
 
 	it("compiles no rule for an @apply in a comment", async () => {
-		const css = `${ACTIVATE}.a { @apply flex; }\n/* .b { @apply p-7; } */`;
-		const project = await compileStylesheet(css);
+		const project = await applyEntryText(".a { @apply flex; }\n/* .b { @apply p-7; } */");
 		expect(project.classNames).not.toContain("p-7");
 		expect(unresolved(project)).toEqual([]);
 	});
 
 	it("reports a class joined by a comment as one unknown class", async () => {
-		const css = `${ACTIVATE}.a { @apply flex/*a*/gap-2; }`;
-		const project = await compileStylesheet(css);
+		const project = await applyEntryText(".a { @apply flex/*a*/gap-2; }");
 		expect(unresolved(project)).toEqual([expect.stringContaining("flex/*a*/gap-2")]);
 	});
 
@@ -90,7 +87,7 @@ describe("an @apply list reads the same on every surface", () => {
 		const css = `${BRAND_THEME}.a { @apply x-([) flex; }\n.b { @apply text-brand-700; }`;
 		const project = await compileStylesheet(css);
 		expect(project.classNames).toContain("text-brand-700");
-		expect(project.css).toContain("--color-brand-700");
+		expect(declared(project.css, "color-brand-700")).toHaveLength(1);
 	});
 
 	it("expands a variant group before a skin's classes are resolved", () => {

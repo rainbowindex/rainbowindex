@@ -1,37 +1,35 @@
 /**
  * Font model — the types of font slots and faces, and the readings of them
- * every layer shares. The grammar a face's descriptors are read from text with
- * is fonts/face-grammar.ts'.
+ * every layer shares: which slots a theme has and which slot a name means
+ * ({@link themeSlots}, {@link themeSlot}), the variables a slot writes, and a
+ * face's defaults.
  *
- * Pure, with no dependency on the Google fetch/cache machinery (fonts/google/,
- * which uses node:crypto and node:fs) or on the emission (fonts/emit.ts). Kept
- * in a leaf module so directive parsing — and through it the
- * `rainbowindex/editor` entry and browser bundles — can build font slots
- * without a Node-only import edge. Each layer is imported by name, so what a
- * module pulls in is what it names.
+ * Pure and browser-safe: it imports nothing that loads or prints a font, so
+ * directive parsing — and through it the browser bundles — can build font
+ * slots without a Node-only import edge.
  */
 
-/** Characters allowed in a font family name — the trust boundary shared by
- *  the @font directive parser (directives/font-family.ts, font-slot-build.ts) and
- *  the Google metadata reader (google/client.ts). Provider-agnostic
- *  CSS-injection defense; lives in this pure leaf so directive parsing never
- *  imports the Google fetch. */
+import { weakMemo } from "../memo.js";
+import { compareCodeUnits } from "../text.js";
+
+/** Characters allowed in a font family name: the trust boundary every reader
+ *  of a family name — the `@font` parser and the Google metadata reader —
+ *  checks against. A provider-agnostic CSS-injection defense, here so that a
+ *  parser never imports the Google fetch to apply it. */
 export const SAFE_FONT_FAMILY_CHARS = "a-zA-Z0-9 ._-";
 export const SAFE_FONT_FAMILY_RE = new RegExp(`^[${SAFE_FONT_FAMILY_CHARS}]+$`);
 
 /**
  * The slots every theme has, whether `@font` names them or not: each is a
  * `font-<slot>` class, and a `--font-<slot>` that holds the system stack
- * ({@link SYSTEM_STACKS}) until `@font` gives it a family. Every
- * reader that asks whether a slot is built in, or lists a theme's slots, reads
- * this list.
+ * ({@link systemStack}) until `@font` gives it a family.
  */
 export const BUILT_IN_FONT_SLOTS = ["sans", "serif", "mono"] as const;
 
 export type BuiltInFontSlot = (typeof BUILT_IN_FONT_SLOTS)[number];
 
 /** The stack each built-in slot holds until `@font` gives it a family. */
-export const SYSTEM_STACKS: Readonly<Record<BuiltInFontSlot, string>> = Object.freeze({
+const SYSTEM_STACKS: Readonly<Record<BuiltInFontSlot, string>> = Object.freeze({
 	sans: 'ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"',
 	serif:
 		'ui-serif, Georgia, Cambria, "Times New Roman", Times, serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"',
@@ -44,13 +42,51 @@ export function systemStack(slot: string): string {
 }
 
 /** Whether `slot` is one of the {@link BUILT_IN_FONT_SLOTS}. */
-export function isBuiltInFontSlot(slot: string): slot is BuiltInFontSlot {
+function isBuiltInFontSlot(slot: string): slot is BuiltInFontSlot {
 	return (BUILT_IN_FONT_SLOTS as readonly string[]).includes(slot);
 }
 
-/** A theme's font slots, once each: the built-ins, then each one `@font` declares. */
+/**
+ * Each built-in slot as `@font` leaves it: its system slot, one frozen object
+ * per slot, so that a memo keyed by the slot object answers it once.
+ */
+const SYSTEM_SLOTS = Object.freeze(
+	Object.fromEntries(
+		BUILT_IN_FONT_SLOTS.map((slot) => [slot, Object.freeze<SystemSlot>({ kind: "system", slot })]),
+	) as Record<BuiltInFontSlot, SystemSlot>,
+);
+
+/** The built-in slots sorted by name: the order {@link themeSlots} lists the untouched ones in. */
+const BUILT_INS_BY_NAME: readonly BuiltInFontSlot[] = [...BUILT_IN_FONT_SLOTS].sort(
+	compareCodeUnits,
+);
+
+/**
+ * Every slot a theme has, once each: each slot `@font` declares, in the order
+ * it declares them, then each built-in slot it leaves alone, as its system
+ * slot, sorted by name. This is the order `:root` writes the slots in and the
+ * order the theme's variables list them in.
+ */
+export const themeSlots: (fonts: readonly FontSlot[]) => readonly FontSlot[] = weakMemo(
+	(fonts: readonly FontSlot[]): readonly FontSlot[] => [
+		...fonts,
+		...BUILT_INS_BY_NAME.filter((slot) => fontSlot(fonts, slot) === undefined).map(
+			(slot) => SYSTEM_SLOTS[slot],
+		),
+	],
+);
+
+/**
+ * The slot `name` means in a theme: the one `@font` declares, the system slot
+ * of a built-in slot it leaves alone, or undefined for a name that is no slot.
+ */
+export function themeSlot(fonts: readonly FontSlot[], name: string): FontSlot | undefined {
+	return fontSlot(fonts, name) ?? (isBuiltInFontSlot(name) ? SYSTEM_SLOTS[name] : undefined);
+}
+
+/** The names of a theme's slots, in {@link themeSlots}' order. */
 export function fontSlotNames(fonts: readonly FontSlot[]): string[] {
-	return [...new Set([...BUILT_IN_FONT_SLOTS, ...fonts.map((font) => font.slot)])];
+	return themeSlots(fonts).map((font) => font.slot);
 }
 
 /** What a slot's two settings variables add after its stack's name. */
@@ -63,60 +99,51 @@ export const FONT_SETTINGS_SUFFIXES: readonly string[] = [
 	FONT_VARIATIONS_SUFFIX,
 ];
 
-/**
- * The variables a slot writes: its stack, and the feature and variation
- * settings `font-<slot>` applies where `@font` gives the slot some.
- */
-function fontSlotVariables(slot: string): {
-	readonly family: string;
-	readonly features: string;
-	readonly variations: string;
-} {
-	return {
-		family: `--font-${slot}`,
-		features: `--font-${slot}${FONT_FEATURES_SUFFIX}`,
-		variations: `--font-${slot}${FONT_VARIATIONS_SUFFIX}`,
-	};
+/** A variable of a slot, by the key it has under `--font-`: `sans`, `sans--features`. */
+function fontVariable(role: SlotVariable["role"], key: string, value: string | null): SlotVariable {
+	return { role, key, name: `--font-${key}`, value };
 }
 
-/** One variable a slot writes: which of its {@link fontSlotVariables} it is, and what it holds. */
+/** One variable a slot writes: which one it is, its name, and what it holds. */
 export interface SlotVariable {
+	/** The slot's stack, or the feature or variation settings `font-<slot>` applies. */
 	readonly role: "family" | "features" | "variations";
+	/** What the name holds after `--font-`: the slot, then the settings' suffix. */
+	readonly key: string;
 	readonly name: string;
 	/**
-	 * The settings `@font` gives the slot; null for the family, whose stack the
-	 * font pipeline builds (`generateFontCSS`, fonts/emit.ts).
+	 * The settings `@font` gives the slot; null for the family, whose stack is
+	 * built where the slot is written.
 	 */
 	readonly value: string | null;
 }
 
 /**
- * The variables `slot` writes, the one rule the font pipeline that writes them
- * (fonts/emit.ts) and the `--theme()` table that answers for them
- * (theme/variables.ts) both follow: the stack, then
- * the feature and the variation settings where `@font` gives the slot some. A
- * system slot, and a built-in slot `@font` leaves alone (`{ kind: "system",
- * slot }`), holds its stack and nothing else.
+ * The variables `slot` writes: the stack, then the feature and the variation
+ * settings where `@font` gives the slot some. A system slot, a built-in slot
+ * `@font` leaves alone among them ({@link themeSlot}), holds its stack and
+ * nothing else. Every reader of a slot's variables — what writes them, what
+ * answers for them, a `font-<slot>` class — reads them here.
  */
 export function slotVariables(slot: FontSlot): SlotVariable[] {
-	const names = fontSlotVariables(slot.slot);
-	const variables: SlotVariable[] = [{ role: "family", name: names.family, value: null }];
+	const variables = [fontVariable("family", slot.slot, null)];
 	if (slot.kind === "system") return variables;
 	if (slot.features) {
-		variables.push({ role: "features", name: names.features, value: slot.features });
+		variables.push(fontVariable("features", `${slot.slot}${FONT_FEATURES_SUFFIX}`, slot.features));
 	}
 	if (slot.variation) {
-		variables.push({ role: "variations", name: names.variations, value: slot.variation });
+		variables.push(
+			fontVariable("variations", `${slot.slot}${FONT_VARIATIONS_SUFFIX}`, slot.variation),
+		);
 	}
 	return variables;
 }
 
 /**
  * A `@font` slot, by what loads its family — the one thing every reader keys
- * on, and the one the `@font` parser decides (directives/font-slot-build.ts), which
- * builds each arm and nothing else does:
+ * on, and the one the `@font` parser decides when it builds the slot:
  *
- * - `system`: the slot's system stack ({@link SYSTEM_STACKS}), with
+ * - `system`: the slot's system stack ({@link systemStack}), with
  *   nothing to load and nothing named.
  * - `manual`: a family and its fallbacks, which the OS loads.
  * - `reference`: a family read from a `var()`/`env()` rather than named, so
@@ -141,8 +168,8 @@ export interface SystemSlot {
 
 /**
  * What every slot that names a family holds beside its kind. A slot is built
- * once, where `@font` is read, and never changed after: the font output is
- * memoised by the slot object (fonts/emit.ts' `fontOutputOf`).
+ * once, where `@font` is read, and never changed after: what a slot writes is
+ * memoised by the slot object.
  */
 export interface FamilySlot {
 	/** Target slot: one of {@link BUILT_IN_FONT_SLOTS}, or custom like "display". */
@@ -195,11 +222,10 @@ export interface WeightSpan {
 }
 
 /**
- * A face's `weight`, read once where `@font` is (fonts/face-grammar.ts'
- * `readFaceWeight`): the descriptor as written, and the weights it covers.
- * Every reader reads one or the other — the weight check (RI-1504,
- * fonts/weights.ts) and its message, the Google URL and RI-1214 the spans, a
- * file's `@font-face` the text — so none reads the grammar again.
+ * A face's `weight`, read once where `@font` is: the descriptor as written,
+ * and the weights it covers. Every reader reads one or the other — a check of
+ * the weights and a Google URL the spans, a file's `@font-face` and a message
+ * the text — so none reads the grammar again.
  */
 export interface FaceWeight {
 	/** As written; the `@font-face` descriptor, and what a message quotes. */
@@ -361,8 +387,8 @@ export type FontMetricsRow = readonly [
 
 /** Google faces default to the full variable-weight range and both italic/normal
  *  styles so a face without an explicit weight/style still yields a useful
- *  variable-font URL. refreshFontWeightDefaults() narrows these once Google
- *  metadata reveals a smaller weight axis or no italic axis. */
+ *  variable-font URL. Google's metadata, once loaded, narrows an unset weight
+ *  or style to what the family ships. */
 export const GOOGLE_DEFAULT_WEIGHT = weightOf({ min: 100, max: 900 });
 export const GOOGLE_DEFAULT_STYLE = keywordStyle("normal", "italic");
 const FILE_DEFAULT_WEIGHT = weightOf({ min: 400, max: 400 });
@@ -380,7 +406,10 @@ export function faceStyle(face: FontFace): FaceStyle {
 	return face.style ?? (face.source.kind === "google" ? GOOGLE_DEFAULT_STYLE : FILE_DEFAULT_STYLE);
 }
 
-/** The slot named `slot` among `fonts`, or `undefined` — the one lookup every reader of a slot shares. */
-export function fontSlot(fonts: readonly FontSlot[], slot: string): FontSlot | undefined {
+/**
+ * The slot `@font` declares under `slot`, or `undefined`. {@link themeSlot}
+ * answers for a built-in slot it leaves alone too.
+ */
+function fontSlot(fonts: readonly FontSlot[], slot: string): FontSlot | undefined {
 	return fonts.find((font) => font.slot === slot);
 }

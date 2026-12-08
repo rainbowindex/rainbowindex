@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, test } from "vitest";
-import { expectMigrated, migrate, expectStep } from "./helpers.js";
+import { expectMigrated, expectSteps, migrate } from "./helpers.js";
 
 describe("@source", () => {
 	test("patterns are rebased from the stylesheet to the project root, and the defaults kept", () => {
@@ -29,7 +29,7 @@ describe("@source", () => {
 			'@source "src/components/**/*.tsx";',
 			'@source not "src/legacy/**";',
 		]);
-		expect(result.manual).toEqual([]);
+		expectSteps(result, []);
 		// And every pattern is one the scanner accepts.
 		expectMigrated(result.css);
 	});
@@ -42,13 +42,13 @@ describe("@source", () => {
 	test("a pattern that leaves the project root is reported and removed", () => {
 		const result = migrate('@source "../../packages/ui/src";', { entry: "app/app.css" });
 		expect(result.css).not.toContain("@source");
-		expectStep(result, "../../packages/ui/src", { kind: "source/outside-root" });
+		expectSteps(result, [{ found: "../../packages/ui/src", kind: "source/outside-root" }]);
 	});
 
 	test("without the entry's location, a pattern is carried through and reported", () => {
 		const result = migrate('@source "../components";');
 		expect(result.css).toContain('@source "../components";');
-		expectStep(result, "../components", { kind: "source/no-base" });
+		expectSteps(result, [{ found: "../components", kind: "source/no-base" }]);
 	});
 
 	test("inline forms with no counterpart are reported", () => {
@@ -58,9 +58,9 @@ describe("@source", () => {
 		);
 		expect(result.css).toContain('@source inline("underline");');
 		expect(result.css).not.toContain("not inline");
-		expect(result.manual.map((step) => step.found)).toEqual([
-			'@source inline("{hover:,}bg-red-500")',
-			'@source not inline("container")',
+		expectSteps(result, [
+			{ found: '@source inline("{hover:,}bg-red-500")', kind: "source/inline-braces" },
+			{ found: '@source not inline("container")', kind: "source/not-inline" },
 		]);
 	});
 });

@@ -14,6 +14,7 @@ import { createCompiler } from "../../src/engine/index.js";
 import { BUILT_IN_FONT_SLOTS } from "../../src/fonts/model.js";
 import { createRi } from "../../src/merge/index.js";
 import {
+	type CompilationSnapshot,
 	hydrateSnapshot,
 	makeSnapshot,
 	SNAPSHOT_FORMAT,
@@ -24,6 +25,7 @@ import { captureConsole } from "../helpers/console.js";
 import { codesOf } from "../helpers/diagnostics.js";
 import { BRAND_COLOR } from "../helpers/fixture-css.js";
 import { overTheWire, snapshotOf } from "../helpers/merge.js";
+import { rows } from "../helpers/rows.js";
 import { themeOf } from "../helpers/theme.js";
 
 const NO_PARTS = {
@@ -154,62 +156,50 @@ describe("the snapshot wire format", () => {
 	});
 
 	// The three answers a claim can be, each written by the engine and read back
-	// through JSON as the same tagged value: the wire form carries the claim as
-	// the snapshot holds it, so no boundary has to tell `[]` from a deferral —
-	// `defer`, "defer to the built-in for this value", above all, which JSON is
-	// the one boundary that could quietly turn into something else.
-	it.each<[string, string, string, UtilityClaim]>([
-		[
-			"a static's properties",
-			"@utility card { padding: 1rem; }",
-			"card",
-			{ kind: "props", props: ["padding"] },
-		],
-		[
-			"a static that claims nothing",
-			"@utility bg-noise { &::before { content: ''; } }",
-			"bg-noise",
-			{ kind: "props", props: [] },
-		],
-		[
-			"a static that defers",
-			"@utility inset-auto { &:hover { color: red; } }",
-			"inset-auto",
-			{ kind: "defer" },
-		],
-	])("round-trips %s", (_, css, name, claim) => {
-		const snapshot = snapshotOf(css);
-		expect(snapshot.customStaticProps[name]).toEqual(claim);
-		const hydrated = overTheWire(snapshot);
-		expect(hydrated.customStaticProps[name]).toEqual(claim);
-		expect(hydrated).toEqual(snapshot);
-	});
-
-	it.each<[string, string, string, UtilityClaim]>([
-		[
-			"a root's properties",
-			"@utility glow-* { box-shadow: 0 0 var(--value) gold; }",
-			"glow",
-			{ kind: "props", props: ["box-shadow"] },
-		],
-		[
-			"a root that claims nothing",
-			"@utility bg-grain-* { &::before { opacity: 0.5; } }",
-			"bg-grain",
-			{ kind: "props", props: [] },
-		],
-		[
-			"a root that defers",
-			"@utility flex-* { &:hover { gap: var(--value); } }",
-			"flex",
-			{ kind: "defer" },
-		],
-	])("round-trips %s", (_, css, root, claim) => {
-		const snapshot = snapshotOf(css);
-		expect(snapshot.customFunctionalProps).toEqual([[root, claim]]);
-		const hydrated = overTheWire(snapshot);
-		expect(hydrated.customFunctionalProps).toEqual([[root, claim]]);
-		expect(hydrated).toEqual(snapshot);
+	// through JSON as the same tagged value, for a static and for a root: the
+	// wire form carries the claim as the snapshot holds it, so no boundary has to
+	// tell `[]` from a deferral — `defer`, "defer to the built-in for this value",
+	// above all, which JSON is the one boundary that could quietly turn into
+	// something else. A static's claim is filed under its name, a root's (`-*`)
+	// in the list of roots.
+	describe("round-trips", () => {
+		/** Where `snapshot` files `utility`'s claim: a static's under its name, a root's (`-*`) in the list of roots. */
+		const filedIn = (snapshot: CompilationSnapshot, utility: string): unknown =>
+			utility.endsWith("-*") ? snapshot.customFunctionalProps : snapshot.customStaticProps[utility];
+		rows<readonly [utility: string, body: string, claim: UtilityClaim]>(
+			{
+				"a static's properties": [
+					"card",
+					"{ padding: 1rem; }",
+					{ kind: "props", props: ["padding"] },
+				],
+				"a static that claims nothing": [
+					"bg-noise",
+					"{ &::before { content: ''; } }",
+					{ kind: "props", props: [] },
+				],
+				"a static that defers": ["inset-auto", "{ &:hover { color: red; } }", { kind: "defer" }],
+				"a root's properties": [
+					"glow-*",
+					"{ box-shadow: 0 0 var(--value) gold; }",
+					{ kind: "props", props: ["box-shadow"] },
+				],
+				"a root that claims nothing": [
+					"bg-grain-*",
+					"{ &::before { opacity: 0.5; } }",
+					{ kind: "props", props: [] },
+				],
+				"a root that defers": ["flex-*", "{ &:hover { gap: var(--value); } }", { kind: "defer" }],
+			},
+			(_, [utility, body, claim]) => {
+				const filed = utility.endsWith("-*") ? [[utility.slice(0, -2), claim]] : claim;
+				const snapshot = snapshotOf(`@utility ${utility} ${body}`);
+				expect(filedIn(snapshot, utility)).toEqual(filed);
+				const hydrated = overTheWire(snapshot);
+				expect(filedIn(hydrated, utility)).toEqual(filed);
+				expect(hydrated).toEqual(snapshot);
+			},
+		);
 	});
 
 	it("keeps functional roots longest-first, the order the resolver needs", () => {
@@ -218,8 +208,7 @@ describe("the snapshot wire format", () => {
 				"@utility glow-* { box-shadow: 0 0 1px gold; }\n@utility glow-outer-* { box-shadow: 0 0 2px gold; }",
 			),
 		);
-		const roots = wire.customFunctionalProps.map(([root]) => root);
-		expect(roots.indexOf("glow-outer")).toBeLessThan(roots.indexOf("glow"));
+		expect(wire.customFunctionalProps.map(([root]) => root)).toEqual(["glow-outer", "glow"]);
 	});
 
 	it("stamps the format it was written for", () => {

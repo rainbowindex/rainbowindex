@@ -6,13 +6,12 @@
  */
 
 import { describe, expect, it, test } from "vitest";
-import {
-	alphaSlotOf,
-	MULTIPLIED_COLOR_SLOTS,
-} from "../../../src/utilities/effects/shadow-slots.js";
-import { enumerateClassNames } from "../../../src/utilities/enumerate.js";
-import { BOX_SHADOW, shadowColor } from "../../helpers/emitted.js";
-import { declsOf, resolveClass } from "../../helpers/resolve.js";
+import { DEFAULT_SHADOWS } from "../../../src/theme/elevation.js";
+import { alphaSlotOf } from "../../../src/utilities/color-slots.js";
+import { MULTIPLIED_COLOR_SLOTS } from "../../../src/utilities/effects/shadow-slots.js";
+import { BOX_SHADOW, bakedAlpha, shadowColor } from "../../helpers/emitted.js";
+import { offered } from "../../helpers/offered.js";
+import { declsOf } from "../../helpers/resolve.js";
 import { emits } from "../../helpers/rows.js";
 import { themeOf } from "../../helpers/theme.js";
 
@@ -49,15 +48,61 @@ const ringOffset = (width: string) => ({
 		"var(--ri-ring-inset,) 0 0 0 var(--ri-ring-offset-width, 0px) var(--ri-ring-offset-color, #fff)",
 });
 
+describe("the elevation shadows a theme ships", () => {
+	it.each(Object.keys(DEFAULT_SHADOWS))(
+		"shadow-%s resolves with no directive, into the shadow slot",
+		(step) => {
+			const decls = declsOf(`shadow-${step}`);
+			expect(decls?.["box-shadow"]).toBe(BOX_SHADOW);
+			expect(decls?.["--ri-shadow"]).toContain("light-dark(");
+		},
+	);
+
+	it("gives every layer the colour slot, with its light-dark pair as the fallback", () => {
+		expect(declsOf("shadow-px")?.["--ri-shadow"]).toBe(
+			[
+				"inset 0 1px 0 0 var(--ri-shadow-color, light-dark(oklch(1 0 0 / 0), oklch(1 0 0 / 0.08)))",
+				"inset 0 0 0 1px var(--ri-shadow-color, light-dark(oklch(1 0 0 / 0), oklch(1 0 0 / 0.06)))",
+				"0 0 0 1px var(--ri-shadow-color, light-dark(oklch(0 0 0 / 0.06), oklch(0 0 0 / 0)))",
+			].join(", "),
+		);
+	});
+
+	it("takes a /alpha on every layer's pair", () => {
+		const shadow = declsOf("shadow-1/50")?.["--ri-shadow"] ?? "";
+		expect(shadow).toContain(
+			`0 1px 1px -0.5px ${bakedAlpha("light-dark(oklch(0 0 0 / 0.06), oklch(0 0 0 / 0.3))", "50%")}`,
+		);
+	});
+
+	it("is a scale `@shadow` merges onto: an entry replaces a step, `initial` removes one", () => {
+		const theme = themeOf("@shadow { px: 0 0 0 1px red; 7: initial; md: 0 4px 8px black; }");
+		expect(declsOf("shadow-px", theme)?.["--ri-shadow"]).toBe(
+			"0 0 0 1px var(--ri-shadow-color, red)",
+		);
+		expect(declsOf("shadow-7", theme)).toBeNull();
+		expect(declsOf("shadow-6", theme)).not.toBeNull();
+		expect(declsOf("shadow-md", theme)).not.toBeNull();
+	});
+
+	it("takes a step's name escaped, the spelling a formatter can read", () => {
+		const theme = themeOf("@shadow { \\37 : initial; \\31 -inset: 0 0 0 1px red; }");
+		expect(declsOf("shadow-7", theme)).toBeNull();
+		expect(declsOf("shadow-1-inset", theme)?.["--ri-shadow"]).toBe(
+			"0 0 0 1px var(--ri-shadow-color, red)",
+		);
+	});
+});
+
 describe("the colour slots the engine multiplies", () => {
 	test.each([...MULTIPLIED_COLOR_SLOTS])(
 		"%s is the slot a shadow family's colour class writes, times its alpha slot",
 		(slot) => {
 			// `--ri-shadow-color` is the `shadow` family's, and so on.
 			const root = slot.slice("--ri-".length, -"-color".length);
-			expect(resolveClass(`${root}-[red]`).declarations).toEqual([
-				{ property: slot, value: expect.stringContaining(`var(${alphaSlotOf(slot)}, 100%)`) },
-			]);
+			expect(declsOf(`${root}-[red]`)).toEqual({
+				[slot]: expect.stringContaining(`var(${alphaSlotOf(slot)}, 100%)`),
+			});
 		},
 	);
 });
@@ -124,7 +169,8 @@ describe("shadow families", () => {
 		palette,
 	);
 
-	// No shadow scale ships: a named size resolves once `@shadow` defines it.
+	// Only the elevation shadows ship (above): any other named size, Tailwind's
+	// included, resolves once `@shadow` defines it.
 	emits(
 		["shadow", "shadow-lg", "inset-shadow-md", "text-shadow-md"].map((cls) => [cls, null] as const),
 		palette,
@@ -223,8 +269,7 @@ describe("the bare root reads its scale's DEFAULT entry, and no other", () => {
 		);
 		it("and the bare class is not offered", () => {
 			expect(declsOf("shadow-md", mdOnly)).not.toBeNull();
-			const offered = enumerateClassNames(mdOnly).classes.map((c) => c.name);
-			expect(offered).not.toContain("shadow");
+			expect(offered(mdOnly).names.has("shadow")).toBe(false);
 		});
 	});
 
@@ -242,8 +287,7 @@ describe("the bare root reads its scale's DEFAULT entry, and no other", () => {
 					"shadow/20",
 					{
 						"--ri-shadow-alpha": "20%",
-						"--ri-shadow":
-							"0 1px 3px 0 var(--ri-shadow-color, oklab(from rgb(0 0 0 / 0.1) l a b / 20%))",
+						"--ri-shadow": `0 1px 3px 0 ${bakedAlpha("rgb(0 0 0 / 0.1)", "20%")}`,
 						"box-shadow": BOX_SHADOW,
 					},
 				],
@@ -251,7 +295,7 @@ describe("the bare root reads its scale's DEFAULT entry, and no other", () => {
 			withDefault,
 		);
 		it("offers it", () => {
-			expect(enumerateClassNames(withDefault).classes.map((c) => c.name)).toContain("shadow");
+			expect(offered(withDefault).names.has("shadow")).toBe(true);
 		});
 	});
 });

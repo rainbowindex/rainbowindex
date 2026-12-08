@@ -26,6 +26,9 @@ export type { RiCode } from "./diagnostic-codes.generated.js";
 
 export type DiagnosticSeverity = "error" | "warning";
 
+/** A half-open `[start, end)` range of offsets into a text: where a diagnostic was found. */
+export type Span = readonly [start: number, end: number];
+
 /** A problem found, under the code `C` names: any code, unless a reader narrows it. */
 export interface Diagnostic<C extends RiCode = RiCode> {
 	/** The RI-NNNN code: a row of docs/diagnostics.md. */
@@ -42,7 +45,7 @@ export interface Diagnostic<C extends RiCode = RiCode> {
 	 * directive-body entry spans the entry; one about the directive as a whole
 	 * spans the at-rule.
 	 */
-	span: readonly [start: number, end: number] | null;
+	span: Span | null;
 	/**
 	 * The file the diagnostic is about, when it is one the compiler read besides
 	 * the CSS input — a source the scanner read — as the emitter named it.
@@ -69,7 +72,7 @@ export interface Diagnostic<C extends RiCode = RiCode> {
  */
 export interface DiagnosticPlace {
 	readonly file?: string;
-	readonly span?: readonly [start: number, end: number];
+	readonly span?: Span;
 }
 
 /**
@@ -85,22 +88,8 @@ export function placeKey(found: Diagnostic): string {
 	return span ? `${found.message}\u0000${span[0]}:${span[1]}` : found.message;
 }
 
-/**
- * The documentation origin every URL the compiler prints is built from.
- *
- * `RI_DOCS_ORIGIN` moves every one of them together — a local `www` while
- * working on the site, a mirror behind a firewall, a preview deployment. It is
- * read through `readEnv` (runtime.ts), because this module is in the browser
- * bundle: `rainbowindex/editor` is browser-safe by contract and a test bundles
- * it to prove it.
- *
- * A value that is not an http(s) URL is ignored rather than published. This
- * origin reaches every warning a build emits and the `Diagnostic.url` an
- * editor turns into a link, so a typo would be repeated a few hundred times
- * before anyone read one closely — and `localhost:5173`, the mistake this knob
- * invites, is a URL whose protocol is `localhost:`.
- */
-const DEFAULT_DOCS_ORIGIN = "https://rainbowindex.dev";
+/** The origin when `RI_DOCS_ORIGIN` names none, or names one that is not an http(s) URL. */
+export const DEFAULT_DOCS_ORIGIN = "https://rainbowindex.dev";
 
 function resolveDocsOrigin(): string {
 	const raw = readEnv("RI_DOCS_ORIGIN");
@@ -114,7 +103,24 @@ function resolveDocsOrigin(): string {
 	}
 }
 
-export const DOCS_ORIGIN = resolveDocsOrigin();
+/**
+ * The documentation origin every URL the compiler prints is built from, through
+ * {@link diagnosticUrl} or {@link docsUrl}: the URL layout of the docs site is
+ * this module's.
+ *
+ * `RI_DOCS_ORIGIN` moves every one of them together — a local `www` while
+ * working on the site, a mirror behind a firewall, a preview deployment. It is
+ * read through `readEnv` (runtime.ts), because this module is in the browser
+ * bundle: `rainbowindex/editor` is browser-safe by contract and a test bundles
+ * it to prove it.
+ *
+ * A value that is not an http(s) URL is ignored rather than published. This
+ * origin reaches every warning a build emits and the `Diagnostic.url` an
+ * editor turns into a link, so a typo would be repeated a few hundred times
+ * before anyone read one closely — and `localhost:5173`, the mistake this knob
+ * invites, is a URL whose protocol is `localhost:`.
+ */
+const DOCS_ORIGIN = resolveDocsOrigin();
 
 /**
  * The page explaining one diagnostic code.
@@ -127,29 +133,20 @@ export function diagnosticUrl(code: string): string {
 	return `${DOCS_ORIGIN}/d/${code}`;
 }
 
-const WARNING_CODE_RE = /^\[(RI-\d{4})\]/;
-
 /**
- * Extract the RI-NNNN code from a warning string, or null. For text that
- * arrives as a string — a PostCSS warning's `text`, a line a host logged —
- * never for a Diagnostic, whose code is a field, and never inside the engine,
- * which makes every problem a {@link Diagnostic} and reads no code back out of
- * text (report.ts).
- *
- * A compatibility export of `rainbowindex/editor`: the extension reads an older
- * engine's message list through it, an engine without the `diagnostics-only`
- * capability, whose extractor hands back strings (code/src/engineApi.ts). It
- * goes when the extension's engine ladder no longer reaches such an engine.
+ * A page of the documentation, by its name, and a section of it by its anchor:
+ * `docsUrl("theming")` is `<origin>/docs/theming.md`, and
+ * `docsUrl("migrating", "differences-to-expect")` ends in
+ * `migrating.md#differences-to-expect`.
  */
-export function warningCode(message: string): string | null {
-	const match = WARNING_CODE_RE.exec(message);
-	return match ? match[1] : null;
+export function docsUrl(page: string, section?: string): string {
+	return `${DOCS_ORIGIN}/docs/${page}.md${section === undefined ? "" : `#${section}`}`;
 }
 
 /**
- * Severity by code range — the same convention sink.ts budgets by:
- * RI-0xxx (fatal/bootstrap) and RI-2xxx (compile/runtime errors) are errors,
- * everything else (informational 1xxx ranges) is a warning.
+ * Severity by code range: RI-0xxx (fatal/bootstrap) and RI-2xxx
+ * (compile/runtime errors) are errors, everything else (informational 1xxx
+ * ranges) is a warning.
  */
 export function severityForCode(code: string): DiagnosticSeverity {
 	return code.startsWith("RI-0") || code.startsWith("RI-2") ? "error" : "warning";
@@ -186,10 +183,7 @@ export function diagnostic<C extends RiCode>(
  * of its own: what a reader that knows where a problem stands — the entry, the
  * directive — and was handed one made without a place does with it.
  */
-export function placedAt(
-	found: Diagnostic,
-	span: readonly [start: number, end: number],
-): Diagnostic {
+export function placedAt<C extends RiCode>(found: Diagnostic<C>, span: Span): Diagnostic<C> {
 	return found.span !== null ? found : { ...found, span: [span[0], span[1]] };
 }
 
@@ -210,7 +204,18 @@ export class DiagnosticError extends Error {
 	}
 }
 
-/** `code`'s {@link diagnostic} as the {@link DiagnosticError} the site that stops on it throws. */
-export function stop(code: RiCode, text: string, place?: DiagnosticPlace): DiagnosticError {
-	return new DiagnosticError(diagnostic(code, text, place));
+/** Where a {@link stop} was found, and what failed under it, when something did: a write's own error. */
+export interface StopPlace extends DiagnosticPlace {
+	/** The error the stop is made from, kept as its `cause`: not read into the sentence. */
+	readonly cause?: unknown;
+}
+
+/**
+ * `code`'s {@link diagnostic} as the {@link DiagnosticError} the site that
+ * stops on it throws, with the error that caused it as its `cause` when the
+ * place names one.
+ */
+export function stop(code: RiCode, text: string, place: StopPlace = {}): DiagnosticError {
+	const options = "cause" in place ? { cause: place.cause } : undefined;
+	return new DiagnosticError(diagnostic(code, text, place), options);
 }

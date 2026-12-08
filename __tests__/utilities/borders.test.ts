@@ -8,7 +8,7 @@ import { BORDERS } from "../../src/utilities/borders.js";
 import { BETWEEN_CHILDREN, radius } from "../helpers/emitted.js";
 import { emits, everyStatic } from "../helpers/rows.js";
 import { compileClasses } from "../helpers/rules.js";
-import { defaultTheme, readTheme } from "../helpers/theme.js";
+import { readTheme, shippedDefaults } from "../helpers/theme.js";
 
 /** What an outline width writes, in order: the width, drawn in the style slot's style (solid when unset). */
 const outlineWidth = (width: string) => ({
@@ -25,6 +25,7 @@ describe("border widths", () => {
 		["border", { "border-width": "1px" }],
 		["border-0", { "border-width": "0px" }],
 		["border-2", { "border-width": "2px" }],
+		["border-3", { "border-width": "3px" }],
 		["border-4", { "border-width": "4px" }],
 		["border-8", { "border-width": "8px" }],
 		["border-[3px]", { "border-width": "3px" }],
@@ -77,6 +78,7 @@ describe("radii", () => {
 		// A radius is a spacing multiple, `none`, `full` or arbitrary.
 		["rounded-4", { "border-radius": radius("4") }],
 		["rounded-1_5", { "border-radius": radius("1.5") }],
+		["rounded-0", { "border-radius": "0px" }],
 		["rounded-none", { "border-radius": "0px" }],
 		["rounded-full", { "border-radius": "calc(infinity * 1px)" }],
 		["rounded-[12px]", { "border-radius": "12px" }],
@@ -112,11 +114,13 @@ describe("radii", () => {
 	]);
 
 	// A named radius is a `@rounded` token, and the shipped theme declares none.
-	emits(
-		["rounded", "rounded-t", "rounded-tl", "rounded-lg", "rounded-t-lg"].map(
-			(cls) => [cls, null] as const,
-		),
-	);
+	emits([
+		["rounded", null],
+		["rounded-t", null],
+		["rounded-tl", null],
+		["rounded-lg", null],
+		["rounded-t-lg", null],
+	]);
 });
 
 describe("corner shapes", () => {
@@ -184,7 +188,7 @@ describe("dividers", () => {
 			["divide-hidden", { "border-style": "hidden" }],
 			["divide-none", { "border-style": "none" }],
 		],
-		defaultTheme(),
+		shippedDefaults(),
 		{ nestedSelector: BETWEEN_CHILDREN },
 	);
 });

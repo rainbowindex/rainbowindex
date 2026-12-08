@@ -3,11 +3,10 @@
  * parsed tree of its body.
  *
  * It reads the css and directives layers for the body grammar and the parser
- * for the classes a body applies, and nothing of the dispatch (index.ts) or
- * the engine. What a body's `@apply` statements expand to is the cascade
- * layer's business (cascade/custom-body.ts), which reads the tree built here —
- * with each applied class parsed once, here, so the cascade never reads the
- * parser.
+ * for the classes a body applies, and nothing of the dispatch or the engine.
+ * What a body's `@apply` statements expand to is the cascade's business, which
+ * reads the tree built here — with each applied class parsed once, here, so the
+ * cascade never reads the parser.
  */
 
 import { CC_AT, CC_HYPHEN } from "../chars.js";
@@ -16,12 +15,16 @@ import { applyClassLists } from "../directives/apply-statement.js";
 import { weakMemo } from "../memo.js";
 import type { CustomUtility, ResolvedTheme } from "../theme/resolved-theme.js";
 import { DISCARD } from "../report.js";
-import { bracketText, foldConfusables, refusalOf } from "../vocabulary/rule-text.js";
+import { bracketText, ruleText } from "../vocabulary/rule-text.js";
 import { splitModifier } from "../vocabulary/grammar.js";
 import { acceptsNegative } from "../vocabulary/roots.js";
-import type { CustomUtilityBodyNode, CustomUtilityStatement } from "./result.js";
-import { parseUtility, type UtilityRequest } from "./parser.js";
-import type { ParsedUtility } from "./result.js";
+import type {
+	CustomUtilityBodyNode,
+	CustomUtilityStatement,
+	ParsedUtility,
+	UtilityRequest,
+} from "./result.js";
+import { parseUtility } from "./parser.js";
 
 /**
  * Statics keyed by exact name, functional roots in longest-first order so
@@ -55,7 +58,7 @@ const getCustomUtilityIndex = weakMemo((theme: ResolvedTheme): CustomUtilityInde
  *  has that one answer; a bare `4` is used as written, held to the same refusal. */
 function functionalValue(suffix: string): string | null {
 	if (suffix[0] === "[") return bracketText(suffix);
-	return refusalOf(foldConfusables(suffix)) === null ? suffix : null;
+	return ruleText(suffix, "suffix").text;
 }
 
 /** A custom utility that answers a parsed class, plus the text its body
@@ -87,7 +90,7 @@ export interface CustomUtilityMatch {
  * negation of anything, so the sign table does not speak for it: `@utility
  * -zork` answers `-zork`. Only when nothing declares it is the unsigned name
  * asked, and only where the sign table lets the root negate
- * (vocabulary/roots.ts, `acceptsNegative`) — which is how `@utility inset-auto`
+ * ({@link acceptsNegative}) — which is how `@utility inset-auto`
  * answers `-inset-auto`, while `@utility flex` leaves `-flex` no class.
  *
  * A name nothing answers is tried again without its `/modifier`, so a class can
@@ -95,13 +98,13 @@ export interface CustomUtilityMatch {
  * `text-shadow-lg` at 50% alpha. The retry runs *second* because a functional
  * root's suffix is whatever the class wrote, slash and all — `@utility ratio-*`
  * answering `ratio-16/9` is a ratio, not a modifier. What the modifier means,
- * once one is found, is the resolver's answer (utilities/custom.ts), not this one's.
+ * once one is found, is the resolver's answer, not this one's.
  */
 export function matchCustomUtility(
-	{ name: full, value, negative }: UtilityRequest,
+	{ name, value, negative }: UtilityRequest,
 	theme: ResolvedTheme,
 ): CustomUtilityMatch | null {
-	const spellings = !negative ? [full] : acceptsNegative(full) ? [`-${full}`, full] : [`-${full}`];
+	const spellings = !negative ? [name] : acceptsNegative(name) ? [`-${name}`, name] : [`-${name}`];
 	for (const spelling of spellings) {
 		const direct = matchName(spelling, value === null, negative, theme);
 		if (direct) return direct;
@@ -118,21 +121,21 @@ export function matchCustomUtility(
 /** {@link matchCustomUtility} for one spelling of the name. `bare` is a class
  *  the parser kept whole (`flex-row`), which no functional root may swallow. */
 function matchName(
-	full: string,
+	name: string,
 	bare: boolean,
 	negative: boolean,
 	theme: ResolvedTheme,
 ): CustomUtilityMatch | null {
 	const index = getCustomUtilityIndex(theme);
 
-	const exact = index.statics.get(full);
+	const exact = index.statics.get(name);
 	if (exact) return { cu: exact, substitution: null, modifier: null };
 
 	if (negative || bare) return null;
 	for (const cu of index.functional) {
-		if (full.length <= cu.name.length + 1) continue;
-		if (!full.startsWith(cu.name) || full.charCodeAt(cu.name.length) !== CC_HYPHEN) continue;
-		const substitution = functionalValue(full.slice(cu.name.length + 1));
+		if (name.length <= cu.name.length + 1) continue;
+		if (!name.startsWith(cu.name) || name.charCodeAt(cu.name.length) !== CC_HYPHEN) continue;
+		const substitution = functionalValue(name.slice(cu.name.length + 1));
 		return substitution === null ? null : { cu, substitution, modifier: null };
 	}
 	return null;
@@ -196,7 +199,7 @@ function frozenClass(parsed: ParsedUtility): ParsedUtility {
 }
 
 /**
- * The parsed body of a custom utility, one tree per utility (memo.ts). The
+ * The parsed body of a custom utility, one tree per utility ({@link weakMemo}). The
  * parse is pure per body, and nothing writes to a CustomUtility once its theme
  * is resolved, so `card` / `hover:card` / `md:card` and the per-pass root-info
  * extraction share one tree within a compile, and the tree lives exactly as

@@ -1,19 +1,21 @@
 /**
  * Whether a class value is a colour — the question `ri()` has to answer to tell
- * `text-lg` from `text-white`, and that the colour resolvers ask of the same
- * value. Both read the answer here, so a class the engine compiles to a colour
- * is the class `ri()` claims a colour property for.
+ * `text-lg` from `text-white` — read from the value's shape: a hex, a colour
+ * function, a CSS colour name, a builtin colour name, or a palette name and
+ * stop. A class the engine compiles to a colour is the class `ri()` claims a
+ * colour property for, because both read a colour's shape here.
  *
  * Part of the vocabulary: browser-safe, importing nothing but the vocabulary
- * and the leaves under it (css/keywords.ts, css/names.ts, css/calls.ts and the
- * character codes of `src/chars.ts`), because `ri()` ships to the browser and
- * runs every predicate here.
+ * and the leaves under it, because `ri()` ships to the browser and runs every
+ * predicate here.
  */
 
-import { CSS_WHITESPACE_CLASS, cssWords, isLetterCode } from "../chars.js";
-import { COLOR_FUNCTIONS, keyword } from "../css/keywords.js";
+import { asciiLowercase, isLetterCode } from "../chars.js";
+import { CSS_WHITESPACE_CLASS } from "../css/whitespace.js";
+import { COLOR_FUNCTIONS } from "../css/keywords.js";
 import { CSS_NAME_RE } from "../css/names.js";
 import { isCallTo } from "../css/calls.js";
+import { wordList } from "../text.js";
 import type { ArbitraryParts } from "./arbitrary.js";
 import { beforeModifier } from "./grammar.js";
 
@@ -38,7 +40,7 @@ const COLOR_STOP_RE = new RegExp(`^${COLOR_STOP_SRC}$`);
  * admits — so `café-500` reads as a colour the way `red-500` does.
  *
  * The one cut of `<name>-<stop>`: the class grammar, the theme's token lookup
- * (theme/colors.ts, `colorToken`), the usage scan and an `@color` stop
+ * (theme/color/colors.ts, `colorToken`), the usage scan and an `@color` stop
  * reference all read a stop by it. Split off the whole name, so
  * `card-2x-100` is `card-2x` at 100. Which reading a name has, an explicit
  * `red-500` or stop 500 of `red`, is the theme's to say.
@@ -54,7 +56,7 @@ export function splitColorStop(name: string): [palette: string, stop: number] | 
 /**
  * The stops each palette name in `names` reads, ascending: `red-500` and
  * `red-50` are `red` at 50 and 500. What a set of colour names read asks of the
- * ramps — the one set the usage scan keeps (theme/token-refs.ts), split where
+ * ramps — the one set the usage scan keeps (theme/tokens/token-refs.ts), split where
  * a writer needs it per ramp.
  */
 export function stopsByRamp(names: Iterable<string>): Map<string, number[]> {
@@ -97,30 +99,33 @@ const RE_COLOR_START = new RegExp(
  * cases, and a class that silently does nothing. Its size in the browser entry
  * is the price of `text-[red]` meaning what it says.
  *
- * Written as one space-separated string, not 169 quoted elements: the same data
- * with a fifth of the punctuation, split once at module init.
+ * Written as a word list (`wordList`), not 169 quoted elements: the same data
+ * with a fifth of the punctuation.
  */
 export const CSS_NAMED_COLORS: ReadonlySet<string> = new Set(
-	cssWords(`aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue
-	blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk
-	crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki
-	darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen
-	darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue
-	dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite
-	gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki
-	lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan
-	lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen
-	lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen
-	magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen
-	mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream
-	mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid
-	palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum
-	powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown
-	seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen
-	steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow
-	yellowgreen accentcolor accentcolortext activetext buttonborder buttonface buttontext
-	canvas canvastext field fieldtext graytext highlight highlighttext linktext mark marktext
-	selecteditem selecteditemtext visitedtext currentcolor transparent`),
+	wordList([
+		"aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue",
+		"blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk",
+		"crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki",
+		"darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen",
+		"darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue",
+		"dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro",
+		"ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo",
+		"ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan",
+		"lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen",
+		"lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen",
+		"linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple",
+		"mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred",
+		"midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab",
+		"orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip",
+		"peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue",
+		"saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue",
+		"slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet",
+		"wheat white whitesmoke yellow yellowgreen accentcolor accentcolortext activetext",
+		"buttonborder buttonface buttontext canvas canvastext field fieldtext graytext highlight",
+		"highlighttext linktext mark marktext selecteditem selecteditemtext visitedtext",
+		"currentcolor transparent",
+	]),
 );
 
 /** `lightgoldenrodyellow`, the longest name in CSS_NAMED_COLORS. */
@@ -143,26 +148,24 @@ function readsAsColor(value: string): boolean {
 	if (value.length > NAMED_COLOR_MAX_LENGTH) return false;
 	// Digits, `#`, `-`, `.` and `(` are no letter, and open no name.
 	if (!isLetterCode(value.charCodeAt(0))) return false;
-	return CSS_NAMED_COLORS.has(keyword(value));
+	return CSS_NAMED_COLORS.has(asciiLowercase(value));
 }
 
 /**
- * Special color names → CSS values. Single source for the engine resolver
- * (utilities/color.ts emits these values) and the merge classifier
- * (isColorValue matches the names) — a name added here is recognized by both
- * sides, so conflict groups always match emitted CSS. Null prototype + frozen.
+ * The colour names every theme has, whatever it declares: `transparent`,
+ * `current`, `inherit`, `black`, `white`, and the two poles `paper` and `ink`.
+ * Only their names are grammar — `bg-black` is a colour class to `ri()` and the
+ * engine alike. What each writes is the theme's.
  */
-export const SPECIAL_COLORS: Readonly<Record<string, string>> = Object.freeze(
-	Object.assign(Object.create(null), {
-		transparent: "transparent",
-		current: "currentColor",
-		inherit: "inherit",
-		black: "oklch(0 0 0)",
-		white: "oklch(1 0 0)",
-		paper: "var(--color-paper)",
-		ink: "var(--color-ink)",
-	}),
-);
+export const SPECIAL_COLOR_NAMES: ReadonlySet<string> = new Set([
+	"transparent",
+	"current",
+	"inherit",
+	"black",
+	"white",
+	"paper",
+	"ink",
+]);
 
 /**
  * What an arbitrary value reads as before its utility decides. It is the split
@@ -208,7 +211,7 @@ export function isColorValue(
 	// arbitrary spelling and the engine use, so `red-500/50` is the `red-500` both
 	// layers resolve.
 	const baseValue = beforeModifier(value);
-	if (SPECIAL_COLORS[baseValue] !== undefined) return true;
+	if (SPECIAL_COLOR_NAMES.has(baseValue)) return true;
 	// Color shade: e.g., "red-500", "blue-50", "deep-blue-500"
 	if (splitColorStop(baseValue) !== null) return true;
 	// Theme color names registered at compile time — covers flat custom colors

@@ -31,16 +31,11 @@
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
-import {
-	type RainbowIndexUnpluginOptions,
-	unplugin,
-	unpluginFactory,
-} from "../../src/integrations/unplugin.js";
-import { throwsDiagnostic } from "../helpers/diagnostics.js";
+import { unplugin } from "../../src/integrations/unplugin.js";
 import { describeOnBuild, linkedConsumer } from "../helpers/dist.js";
 import { testProject, write } from "../helpers/test-project.js";
 import { BRAND_COLOR, BRAND_THEME } from "../helpers/fixture-css.js";
-import { unpluginSnapshot } from "./integration-readers.js";
+import { unpluginSnapshot } from "../helpers/vite.js";
 
 interface Project {
 	/** The app's folder: the bundler's root and context. */
@@ -226,27 +221,14 @@ describeBuilt("the unplugin adapter", () => {
 });
 
 describe("the unplugin adapter's options", () => {
-	// The project is named `cwd`, as the PostCSS plugin and the lint rules name it.
+	// The project is named `cwd`, as the PostCSS plugin and the lint rules name it;
+	// `root`, its earlier name, is refused as every integration refuses a key it
+	// does not name (options.test.ts).
 	const app = testProject({ "src/index.css": BRAND_THEME });
 	const elsewhere = testProject();
 
 	it("reads the project at `cwd`", async () => {
 		const byCwd = await unpluginSnapshot(elsewhere, { cwd: app });
 		expect(byCwd.code).toContain('"brand"');
-	});
-
-	it("refuses `root`, the option's earlier name, with RI-0002 naming `cwd`", () => {
-		const options: unknown = { root: app };
-		const make = () =>
-			unpluginFactory(options as RainbowIndexUnpluginOptions, {
-				framework: "esbuild",
-				versions: {},
-			});
-		expect(make).toThrow(
-			throwsDiagnostic(
-				"RI-0002",
-				`"root" isn't a rainbowindex bundler plugin option. The options are cwd.`,
-			),
-		);
 	});
 });

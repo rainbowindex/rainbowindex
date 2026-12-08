@@ -1,13 +1,39 @@
+/**
+ * `compileProject`: its own options — `processCssFunctions`, `sources` — the
+ * `@source` globs it parses, and which `@apply`s it collects the classes of.
+ *
+ * The later sections pin what other modules own, seen through a whole build,
+ * each saying whose it is: a named entry of a scale and the built-in it
+ * shadows, the utility block every directive that takes one compiles, RI-1106
+ * and `@custom`.
+ *
+ * Every build here goes through the kit's `compileStylesheet`, its options
+ * passed through, and is read by `codes` and `withCode(result, code)`, and its
+ * stylesheet parsed (helpers/compiled-css.ts).
+ */
+
 import { describe, expect, it } from "vitest";
+import { DIRECTIVES } from "../../src/directives/registry.js";
+import { isEntriesBody } from "../../src/directives/foundation.js";
+import {
+	atRules,
+	declarationsOf,
+	declared,
+	readRules,
+	rootVariables,
+	ruleBody,
+	rulesFor,
+	ruleShapes,
+} from "../helpers/compiled-css.js";
 import { parseError, ruleKinds } from "../helpers/css-parse.js";
 import { withCode } from "../helpers/diagnostics.js";
+import { rows } from "../helpers/rows.js";
 import { compileStylesheet } from "../helpers/stylesheet.js";
 import { entry } from "../helpers/test-project.js";
 
-/**
- * Every build here goes through the kit's `compileStylesheet`, its options
- * passed through, and is read by `codes` and `withCode(result, code)`.
- */
+/** Every declaration `css` holds, at any depth, as the printer writes it. */
+const declarationsIn = (css: string): string[] =>
+	readRules(css).flatMap(({ declarations }) => declarations);
 
 /** Compile `css` for a page whose one element carries `classes`, scanned as markup is. */
 const compileMarkup = (css: string, classes: string) =>
@@ -22,15 +48,19 @@ describe("compileProject's processCssFunctions", () => {
 	it("compiles the CSS functions in the user's CSS unless told otherwise", async () => {
 		for (const given of [undefined, true]) {
 			const { userCSS, css } = await compiled(given);
-			expect(userCSS).toContain("calc(4 * var(--spacing))");
-			expect(css).not.toContain("--spacing(4)");
+			expect(declarationsOf(userCSS, ".a"), String(given)).toEqual({
+				margin: "calc(4 * var(--spacing))",
+			});
+			expect(declarationsOf(css, ".a"), String(given)).toEqual({
+				margin: "calc(4 * var(--spacing))",
+			});
 		}
 	});
 
 	it("leaves them as written under `false`, in `userCSS` and in the stylesheet", async () => {
 		const { userCSS, css } = await compiled(false);
-		expect(userCSS).toContain("--spacing(4)");
-		expect(css).toContain("--spacing(4)");
+		expect(declarationsOf(userCSS, ".a")).toEqual({ margin: "--spacing(4)" });
+		expect(declarationsOf(css, ".a")).toEqual({ margin: "--spacing(4)" });
 	});
 });
 
@@ -40,7 +70,7 @@ describe("compileProject", () => {
 			sources: [{ content: '<div class="text-white p-4"></div>' }],
 		});
 
-		expect(result.css).toContain(".text-white");
+		expect(rulesFor(result.css, "text-white")).toHaveLength(1);
 		expect(result.classNames).toContain("p-4");
 	});
 
@@ -49,8 +79,8 @@ describe("compileProject", () => {
 		expect(result.theme.sources).toEqual([
 			{ kind: "glob", pattern: "src/**/*.{ts,tsx}", negated: false },
 		]);
-		expect(result.css).toContain(".p-4");
-		expect(result.css).not.toContain("@source");
+		expect(rulesFor(result.css, "p-4")).toHaveLength(1);
+		expect(atRules(result.css, "source")).toEqual([]);
 		expect(result.codes).toEqual([]);
 	});
 
@@ -67,19 +97,21 @@ describe("compileProject", () => {
 		it("compiles the classes a stylesheet rule applies", async () => {
 			const result = await compileStylesheet(entry(".panel { @apply p-4 m-2; }"));
 			expect(result.classNames).toEqual(expect.arrayContaining(["p-4", "m-2"]));
-			expect(result.css).toContain(".p-4");
+			expect(rulesFor(result.css, "p-4")).toHaveLength(1);
 		});
 
 		it("emits no rule for a class only a @utility body applies", async () => {
 			const result = await compileStylesheet(entry("@utility card { @apply p-4! m-2; }"), ["card"]);
 			expect(result.classNames).not.toContain("p-4!");
 			expect(result.classNames).not.toContain("m-2");
-			expect(result.css).not.toMatch(/^\.p-4\\!\s*\{/m);
-			expect(result.css).not.toMatch(/^\.m-2\s*\{/m);
+			expect(rulesFor(result.css, "p-4!")).toEqual([]);
+			expect(rulesFor(result.css, "m-2")).toEqual([]);
 			// The utility still carries both, and the token they read is still in
 			// `:root` — the rules were the leak, not the declarations.
-			expect(result.css).toContain("--spacing:");
-			expect(result.css).toMatch(/\.card \{[^}]*padding: calc\(4 \* var\(--spacing\)\) !important/);
+			expect(rootVariables(result.css)).toHaveProperty("--spacing");
+			expect(rulesFor(result.css, "card").flatMap(({ declarations }) => declarations)).toContain(
+				"padding: calc(4 * var(--spacing)) !important;",
+			);
 		});
 
 		it("reports an unknown variant in a @utility body once, in the utility's words", async () => {
@@ -95,7 +127,7 @@ describe("compileProject", () => {
  * The source texts `compileProject` is handed: scanned as the files on disk
  * are, and what the scanner says about them reported on the compile's result
  * rather than dropped. What the scanner reads of them is
- * __tests__/scanner/variant-groups.test.ts's.
+ * __tests__/scanner/brace-groups.test.ts's.
  */
 describe("compileProject's sources", () => {
 	it("report a brace group and compile no level of it (RI-1413)", async () => {
@@ -104,16 +136,17 @@ describe("compileProject's sources", () => {
 		});
 		expect(result.codes).toEqual(["RI-1413"]);
 		expect(result.classNames.filter((name) => /flex|hidden/.test(name))).toEqual([]);
-		expect(result.css).not.toContain("display: flex");
-		expect(result.css).toContain(".p-1");
+		expect(declarationsIn(result.css)).not.toContain("display: flex;");
+		expect(rulesFor(result.css, "p-1")).toHaveLength(1);
 	});
 });
 
+/** A named radius through a whole build; how the family reads one is utilities/borders.test.ts's. */
 describe("@rounded named radii", () => {
 	it("emits the class and its token", async () => {
 		const result = await compileMarkup("@rounded { roof: 24px; }", "rounded-roof");
-		expect(result.css).toContain("--rounded-roof: 24px;");
-		expect(result.css).toMatch(/\.rounded-roof\s*\{\s*border-radius:\s*24px;/);
+		expect(rootVariables(result.css)["--rounded-roof"]).toBe("24px");
+		expect(ruleBody(result.css, ".rounded-roof")).toBe("border-radius: 24px;");
 	});
 
 	it("keeps its token for a functional block that reads it, with no class of its own used", async () => {
@@ -121,25 +154,28 @@ describe("@rounded named radii", () => {
 		const css =
 			"@rounded { roof: 24px; roof-minus-\\* { border-radius: calc(var(--rounded-roof) - var(--value) * var(--spacing)); } }";
 		const result = await compileMarkup(css, "rounded-roof-minus-2");
-		expect(result.css).toContain("--rounded-roof: 24px;");
+		expect(rootVariables(result.css)["--rounded-roof"]).toBe("24px");
 	});
 
 	it("works through a corner suffix", async () => {
 		const result = await compileMarkup("@rounded { roof: 24px; }", "rounded-tl-roof");
-		expect(result.css).toContain("border-start-start-radius: 24px");
+		expect(ruleBody(result.css, ".rounded-tl-roof")).toBe("border-start-start-radius: 24px;");
 	});
 
 	it("leaves the numeric scale alone", async () => {
 		const result = await compileMarkup("@rounded { roof: 24px; }", "rounded-4");
-		expect(result.css).toContain("calc(4 * var(--spacing) * var(--ri-rounded-scale, 1))");
+		expect(ruleBody(result.css, ".rounded-4")).toBe(
+			"border-radius: calc(4 * var(--spacing) * var(--ri-rounded-scale, 1));",
+		);
 	});
 });
 
+/** That a named entry takes a built-in's class over, and says so (RI-1124), is directives/builtin-shadowing.test.ts's. */
 describe("a named entry replaces the built-in it shadows", () => {
 	it("rounded-full", async () => {
 		const result = await compileMarkup("@rounded { full: 30px; }", "rounded-full");
-		expect(result.css).toMatch(/\.rounded-full\s*\{\s*border-radius:\s*30px;/);
-		expect(result.css).not.toContain("calc(infinity * 1px)");
+		expect(ruleBody(result.css, ".rounded-full")).toBe("border-radius: 30px;");
+		expect(declarationsIn(result.css)).not.toContain("border-radius: calc(infinity * 1px);");
 	});
 
 	it("shadow-none", async () => {
@@ -147,96 +183,47 @@ describe("a named entry replaces the built-in it shadows", () => {
 		// The theme entry wins over the built-in reset, and it is inlined with a
 		// colour slot like any other named shadow — so the `:root` token is no
 		// longer referenced and prunes away.
-		expect(result.css).toContain("--ri-shadow: 0 0 9px var(--ri-shadow-color, lime)");
-		expect(result.css).not.toContain("--shadow-none:");
+		expect(declarationsOf(result.css, ".shadow-none")["--ri-shadow"]).toBe(
+			"0 0 9px var(--ri-shadow-color, lime)",
+		);
+		expect(declared(result.css, "shadow-none")).toEqual([]);
 	});
 
 	it("blur-none", async () => {
 		const result = await compileMarkup("@blur { none: 7px; }", "blur-none");
-		expect(result.css).toContain("--ri-blur: blur(7px)");
+		expect(declarationsOf(result.css, ".blur-none")["--ri-blur"]).toBe("blur(7px)");
 	});
 
 	it("duration-initial", async () => {
 		const result = await compileMarkup("@duration { initial: 5s; }", "duration-initial");
-		expect(result.css).toContain("transition-duration: 5s");
+		expect(ruleBody(result.css, ".duration-initial")).toBe("transition-duration: 5s;");
 	});
+});
+
+/**
+ * Each directive whose body lifts a colon-less `name { … }` block out as a
+ * utility of its own class family, read from the registry, with that family's
+ * prefix: a new one is compiled here by being registered. That a block is
+ * lifted out, scale by scale, is directives/flat-scales.test.ts's.
+ */
+const BLOCK_FAMILIES = Object.entries(DIRECTIVES).flatMap(([directive, { body }]) => {
+	const prefix = isEntriesBody(body) ? body.utilityBlocks?.prefix : null;
+	return typeof prefix === "string" ? [[`@${directive}`, prefix] as const] : [];
 });
 
 describe("utility blocks in named-scale directives", () => {
 	// A colon-less `name { … }` block defines a utility in that scale's own class
 	// family, so the math sits beside the tokens it reads.
-	it.each([
-		[
-			"@rounded",
-			"@rounded { roof: 24px; roof-minus-\\* { border-radius: calc(var(--rounded-roof) - var(--value) * var(--spacing)); } }",
-			"rounded-roof-minus-2",
-			"calc(var(--rounded-roof) - 2 * var(--spacing))",
-		],
-		[
-			"@shadow",
-			"@shadow { lifted-\\* { box-shadow: 0 calc(var(--value) * 2px) 8px #0003; } }",
-			"shadow-lifted-3",
-			"0 calc(3 * 2px) 8px #0003",
-		],
-		[
-			"@blur",
-			"@blur { half-\\* { filter: blur(calc(var(--value) * 1px)); } }",
-			"blur-half-4",
-			"blur(calc(4 * 1px))",
-		],
-		["@z", "@z { over-\\* { z-index: calc(900 + var(--value)); } }", "z-over-5", "calc(900 + 5)"],
-		[
-			"@leading",
-			"@leading { snug-\\* { line-height: calc(1 + var(--value) * 0.1); } }",
-			"leading-snug-3",
-			"calc(1 + 3 * 0.1)",
-		],
-		[
-			"@tracking",
-			"@tracking { wider-\\* { letter-spacing: calc(var(--value) * 0.01em); } }",
-			"tracking-wider-4",
-			"calc(4 * 0.01em)",
-		],
-		[
-			"@opacity",
-			"@opacity { step-\\* { opacity: calc(var(--value) * 0.1); } }",
-			"opacity-step-4",
-			"calc(4 * 0.1)",
-		],
-		[
-			"@duration",
-			"@duration { beats-\\* { transition-duration: calc(var(--value) * 120ms); } }",
-			"duration-beats-2",
-			"calc(2 * 120ms)",
-		],
-		[
-			"@ease",
-			"@ease { back-\\* { transition-timing-function: cubic-bezier(0.2, 0, 0, calc(1 + var(--value) * 0.2)); } }",
-			"ease-back-2",
-			"calc(1 + 2 * 0.2)",
-		],
-		[
-			"@weight",
-			"@weight { over-\\* { font-weight: calc(400 + var(--value) * 100); } }",
-			"font-over-3",
-			"calc(400 + 3 * 100)",
-		],
-		[
-			"@text",
-			"@text { step-\\* { font-size: calc(1rem + var(--value) * 0.25rem); } }",
-			"text-step-4",
-			"calc(1rem + 4 * 0.25rem)",
-		],
-		[
-			"@animate",
-			"@animate { slow-\\* { animation-duration: calc(var(--value) * 1s); } }",
-			"animate-slow-3",
-			"calc(3 * 1s)",
-		],
-	])("%s takes a functional block", async (_label, css, cls, expected) => {
-		const result = await compileMarkup(css, cls);
-		expect(result.css).toContain(`.${cls} {`);
-		expect(result.css).toContain(expected);
+	describe("take a functional block, through a whole build", () => {
+		rows(BLOCK_FAMILIES, async (directive, prefix) => {
+			const cls = `${prefix}-probe-3`;
+			const result = await compileMarkup(
+				`${directive} { probe-\\* { --probe: calc(var(--value) * 2px); } }`,
+				cls,
+			);
+			expect(result.codes).toEqual([]);
+			expect(ruleBody(result.css, `.${cls}`)).toBe("--probe: calc(3 * 2px);");
+		});
 	});
 
 	it("defines a static block too", async () => {
@@ -244,7 +231,7 @@ describe("utility blocks in named-scale directives", () => {
 			"@shadow { card { box-shadow: 0 1px 2px #0003; } }",
 			"shadow-card",
 		);
-		expect(result.css).toContain(".shadow-card {");
+		expect(rulesFor(result.css, "shadow-card")).toHaveLength(1);
 	});
 
 	// The colon is what separates a utility block from a directive's own block
@@ -253,17 +240,19 @@ describe("utility blocks in named-scale directives", () => {
 		const css =
 			"@animate { spin2 { animation: spin2 1s linear infinite; @keyframes spin2 { from { rotate: 0deg; } to { rotate: 360deg; } } } slow-\\* { animation-duration: calc(var(--value) * 1s); } }";
 		const result = await compileMarkup(css, "animate-spin2 animate-slow-3");
-		expect(result.css).toContain("@keyframes spin2");
-		expect(result.css).toContain("--animate-spin2");
-		expect(result.css).toContain(".animate-slow-3 {");
+		expect(atRules(result.css, "keyframes").map(({ params }) => params)).toEqual(["spin2"]);
+		expect(declared(result.css, "animate-spin2")).toEqual(["spin2 1s linear infinite"]);
+		expect(rulesFor(result.css, "animate-slow-3")).toHaveLength(1);
 	});
 
 	it("leaves the @text comma grammar alone", async () => {
 		const css = "@text { hero: 4rem, 1.1; step-\\* { font-size: calc(var(--value) * 1rem); } }";
 		const result = await compileMarkup(css, "text-hero text-step-2");
-		expect(result.css).toContain("--text-hero: 4rem;");
-		expect(result.css).toContain("--text-hero-leading: 1.1;");
-		expect(result.css).toContain(".text-step-2 {");
+		expect(rootVariables(result.css)).toMatchObject({
+			"--text-hero": "4rem",
+			"--text-hero-leading": "1.1",
+		});
+		expect(rulesFor(result.css, "text-step-2")).toHaveLength(1);
 	});
 });
 
@@ -330,7 +319,7 @@ describe("RI-1106 through a whole build", () => {
 		// `mode: off` writes the pair's light value only (theming.md), so the
 		// build says nothing about the dark side it dropped.
 		const off = await compileMarkup(`@color dark { mode: off; }\n${PALETTE}`, "text-duo");
-		expect(off.css).toContain("--color-duo: #000000;");
+		expect(rootVariables(off.css)["--color-duo"]).toBe("#000000");
 		expect(withCode(off, "RI-1106")).toEqual([]);
 		const on = withCode(await compileMarkup(PALETTE, "text-duo"), "RI-1106");
 		expect(on).toEqual([expect.stringContaining("The dark side")]);
@@ -351,6 +340,7 @@ describe("RI-1106 through a whole build", () => {
 	});
 });
 
+/** What a `@custom` block reads as is directives/custom.test.ts's; this is the rule a build writes from it. */
 describe("a @custom block through a whole build", () => {
 	it("wraps the rule in the at-rule AND the selector the block states", async () => {
 		// Tailwind documents this exact variant, and the migrator passes it
@@ -361,8 +351,15 @@ describe("a @custom block through a whole build", () => {
 			["any-hover:underline"],
 		);
 		expect(result.codes).toEqual([]);
-		expect(result.css).toContain("@media (any-hover: hover) {");
-		expect(result.css).toContain(".any-hover\\:underline:hover {");
+		expect(
+			ruleShapes(result.css).filter(({ selector }) => selector.startsWith(".any-hover")),
+		).toEqual([
+			{
+				wrappers: ["@media (any-hover: hover)"],
+				selector: ".any-hover\\:underline:hover",
+				declarations: ["text-decoration-line: underline;"],
+			},
+		]);
 		// One declaration block inside one media query, as lightningcss reads it.
 		expect(parseError(result.css)).toBeNull();
 		const rules = ruleKinds(result.css);
@@ -376,8 +373,10 @@ describe("a @custom block through a whole build", () => {
 			["hocus:underline"],
 		);
 		expect(result.codes).toEqual([]);
-		expect(result.css).toContain(".hocus\\:underline:hover, .hocus\\:underline:focus {");
-		expect(result.css).not.toContain("@slot");
+		expect(rulesFor(result.css, "hocus:underline").map(({ selector }) => selector)).toEqual([
+			".hocus\\:underline:hover, .hocus\\:underline:focus",
+		]);
+		expect(atRules(result.css, "slot")).toEqual([]);
 	});
 
 	it("says what it cannot represent instead of emitting a broken rule", async () => {
@@ -389,6 +388,6 @@ describe("a @custom block through a whole build", () => {
 		);
 		// And the class is dropped rather than emitted with a mangled prelude.
 		expect(result.codes).toEqual(["RI-1052", "RI-1004"]);
-		expect(result.css).not.toContain("deep\\:underline");
+		expect(rulesFor(result.css, "deep:underline")).toEqual([]);
 	});
 });

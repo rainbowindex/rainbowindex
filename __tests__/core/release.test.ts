@@ -6,13 +6,9 @@
  * a real release.
  */
 
-import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 import { distTag, isPrerelease, releaseNotes, releasePlan } from "../../scripts/release.mjs";
-import { readRepoFile } from "../helpers/repo.js";
-
-/** js-yaml ships no types, and only `load` is read. */
-const { load } = createRequire(import.meta.url)("js-yaml") as { load(text: string): unknown };
+import { workflowAt } from "./workflow-files.js";
 
 const CHANGELOG = [
 	"# Changelog",
@@ -123,14 +119,12 @@ describe("releasePlan", () => {
 	});
 
 	it("outputs exactly what release.yml's plan job passes on", () => {
-		const workflow = load(readRepoFile(".github/workflows/release.yml")) as {
-			jobs: { plan: { outputs: Record<string, string> } };
-		};
+		const { outputs = {} } = workflowAt(".github/workflows/release.yml").jobs.plan;
 		const plan = releasePlan("1.0.0", nothing, CHANGELOG);
-		expect(Object.keys(workflow.jobs.plan.outputs).sort()).toEqual(
+		expect(Object.keys(outputs).sort()).toEqual(
 			Object.keys("outputs" in plan ? plan.outputs : {}).sort(),
 		);
-		for (const [key, value] of Object.entries(workflow.jobs.plan.outputs)) {
+		for (const [key, value] of Object.entries(outputs)) {
 			expect(value, key).toBe(`\${{ steps.plan.outputs.${key} }}`);
 		}
 	});

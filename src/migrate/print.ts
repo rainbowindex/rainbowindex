@@ -6,7 +6,7 @@
  * probe reads the text the file will hold.
  */
 
-import { trimCSSWhitespace } from "../chars.js";
+import { trimCSSWhitespace } from "../css/whitespace.js";
 import { printBlock, printDeclaration, SOURCE_INDENT, wrapBlock } from "../css/print.js";
 import { writtenScaleKey } from "../theme/scales.js";
 import type { Bucket, CustomVariantText, Entry, Keyframes, ShadowUtility } from "./model.js";
@@ -54,14 +54,26 @@ export function printBucket(selector: string, bucket: Bucket): string {
 	);
 }
 
-/** A block body's lines, each trimmed of whatever indentation it came in with. */
+/**
+ * A block body's lines, each one level deeper per block it sits in: the
+ * indentation it came in with dropped, and the depth read off the braces — a
+ * line that ends in `{` opens a level, one that starts with `}` closes it — so
+ * the printer indents it wherever it lands. A `}` with no level open stays at
+ * the body's own.
+ */
 function bodyLines(body: string): string[] {
-	return body
-		.split("\n")
-		.map(trimCSSWhitespace)
-		.filter((line) => line !== "");
+	let depth = 0;
+	const lines: string[] = [];
+	for (const line of body.split("\n").map(trimCSSWhitespace)) {
+		if (line === "") continue;
+		if (line.startsWith("}")) depth = Math.max(0, depth - 1);
+		lines.push(SOURCE_INDENT.repeat(depth) + line);
+		if (line.endsWith("{")) depth++;
+	}
+	return lines;
 }
 
+/** A `@keyframes` block, its body's blocks nested as they were written. */
 export function printKeyframes({ name, body }: Keyframes): string {
 	return printSourceBlock(`@keyframes ${name}`, bodyLines(body));
 }

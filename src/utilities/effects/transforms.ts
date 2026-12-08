@@ -1,6 +1,6 @@
 /**
  * Transform utilities — translate, rotate, scale, skew, perspective,
- * transform-origin, zoom, will-change — plus the transform-* statics.
+ * transform-origin, zoom — plus the transform-* statics.
  *
  * Every axis is a ladder (utilities/ladder.ts): the angles and scales differ
  * only in the slot they write and the unit they append, and the translations
@@ -208,7 +208,6 @@ const TRANSFORM_LADDERS = {
 	// transform-(--c) / transform-[v]: a literal transform that overrides the composition.
 	transform: { property: "transform" },
 	origin: { property: "transform-origin" },
-	"will-change": { property: "will-change" },
 	zoom: { property: "zoom", int: "%", kinds: ["percent"] },
 	// `translate-{n}` writes both axes; `translate-x/y-{n}` one; `translate-z-{n}`
 	// the Z axis, lengths only. The fractions are samples, beside the spacing
@@ -258,4 +257,14 @@ function axisAngle(slot: string, fn: string): Ladder {
 export const TRANSFORMS: Family = {
 	rows: ladderRows(TRANSFORM_LADDERS),
 	statics: TRANSFORM_STATICS,
+	support: [
+		{
+			// Any translate or scale slot. The prefixes leave out
+			// `--ri-enter-translate-` and `--ri-exit-translate-`, which the
+			// animation keyframes read.
+			registrations: TRANSFORM_AXIS_SLOTS,
+			test: (css) => css.includes("--ri-translate-") || css.includes("--ri-scale-"),
+		},
+		{ registrations: TRANSFORM.slots },
+	],
 };

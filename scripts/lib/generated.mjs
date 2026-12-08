@@ -10,7 +10,7 @@
  * network, and ends in `await command(import.meta.url, generate)`. Its row in
  * the registry (`../generators.mjs`) is the one statement of what it is: the
  * paths it returns are held to the row's `writes` here, every time it runs, and
- * its header names the row's command. `__tests__/generated.test.ts` calls the
+ * its header names the row's command. `__tests__/core/generated.test.ts` calls the
  * same `generate()` through {@link generatedFiles} and fails when a committed
  * file is not what it returns.
  *
@@ -18,15 +18,12 @@
  * resolved by `./engine.mjs`, which the registry preloads.
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { generatorOf } from "../generators.mjs";
+import { generatorAt } from "../generators.mjs";
 import { wrapDocComment } from "./layout.mjs";
 import { isMain, ROOT } from "./repo.mjs";
 import { globPattern } from "./text.mjs";
-
-export { ROOT };
 
 /** @typedef {ReadonlyMap<string, string>} Files Absolute path → body. */
 /** @typedef {import("../generators.mjs").Generator} Generator */
@@ -90,7 +87,7 @@ export function generatedFiles(generator, returned) {
  * @returns {string[]}
  */
 export function moduleDoc(url, { lead, why, tail = [] }) {
-	const { command } = generatorOf(relative(ROOT, fileURLToPath(url)));
+	const { command } = generatorAt(url);
 	/** @param {string} line */
 	const commented = (line) => (line === "" ? " *" : ` * ${line}`);
 	return [
@@ -98,7 +95,7 @@ export function moduleDoc(url, { lead, why, tail = [] }) {
 		...lead.map(commented),
 		" *",
 		...wrapDocComment(
-			`GENERATED FILE — \`${command}\` writes it, and \`__tests__/generated.test.ts\` fails when it is not what the script produces. Do not edit: ${why}`,
+			`GENERATED FILE — \`${command}\` writes it, and \`__tests__/core/generated.test.ts\` fails when it is not what the script produces. Do not edit: ${why}`,
 		),
 		...(tail.length === 0 ? [] : [" *", ...tail.map(commented)]),
 		" */",
@@ -106,65 +103,30 @@ export function moduleDoc(url, { lead, why, tail = [] }) {
 }
 
 /**
- * The files under `directory` that `files` does not hold, by absolute path.
- *
- * An entry whose name starts with a dot is no output and is never stray: SMB
- * keeps a deleted file that is still open as `.smbdelete…` until its last
- * handle closes, and a desktop leaves its `.DS_Store`.
- *
- * @param {string} directory
- * @param {Files} files
- * @returns {string[]}
- */
-function strayFiles(directory, files) {
-	if (!existsSync(directory)) return [];
-	return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-		if (entry.name.startsWith(".")) return [];
-		const path = resolve(directory, entry.name);
-		if (entry.isDirectory()) return strayFiles(path, files);
-		return files.has(path) ? [] : [path];
-	});
-}
-
-/**
  * Writes each file whose body differs from the one on disk and leaves the rest
  * alone, so an unchanged file keeps its timestamp and a watcher sees nothing.
- * Each folder in `owned` holds these files and nothing else: what else is there
- * is an output its generator has retired and is removed, file by file. Folders
- * stay, because SMB refuses to remove one that holds a file another client
- * still has open.
  *
- * With `check` it writes and removes nothing: it names each file either would
- * touch, and fails the process when there is one.
+ * With `check` it writes nothing: it names each file it would write, and fails
+ * the process when there is one.
  *
  * @param {Files} files
- * @param {{ readonly check: boolean; readonly owned?: readonly string[] }} options
- * @returns {{ changed: string[]; stray: string[] }} What changed and what was
- *   removed, or would have been.
+ * @param {{ readonly check: boolean }} options
+ * @returns {string[]} The files that changed, or would have.
  */
-export function emit(files, { check, owned = [] }) {
-	const stray = owned.flatMap((folder) => strayFiles(folder, files));
+export function emit(files, { check }) {
 	const changed = [...files].filter(
 		([path, body]) => !existsSync(path) || readFileSync(path, "utf8") !== body,
 	);
-	if (check) {
-		for (const [path] of changed) {
+	for (const [path, body] of changed) {
+		if (check) {
 			console.error(`${relative(process.cwd(), path)} is out of date: run this without --check`);
-		}
-		for (const path of stray) {
-			console.error(
-				`${relative(process.cwd(), path)} is no file the generator writes: run this without --check`,
-			);
-		}
-		if (changed.length + stray.length > 0) process.exitCode = 1;
-	} else {
-		for (const path of stray) rmSync(path, { force: true });
-		for (const [path, body] of changed) {
+		} else {
 			mkdirSync(dirname(path), { recursive: true });
 			writeFileSync(path, body);
 		}
 	}
-	return { changed: changed.map(([path]) => path), stray };
+	if (check && changed.length > 0) process.exitCode = 1;
+	return changed.map(([path]) => path);
 }
 
 /**
@@ -179,13 +141,11 @@ export function emit(files, { check, owned = [] }) {
 export async function command(url, generate) {
 	if (!isMain(url)) return;
 	const check = process.argv.includes("--check");
-	const generator = generatorOf(relative(ROOT, fileURLToPath(url)));
+	const generator = generatorAt(url);
 	const files = generatedFiles(generator, await generate());
-	const { changed } = emit(files, { check });
+	const changed = emit(files, { check });
 	if (changed.length === 0) {
-		console.log(
-			`${relative(ROOT, fileURLToPath(url))}: ${files.size} generated file(s) up to date`,
-		);
+		console.log(`${generator.script}: ${files.size} generated file(s) up to date`);
 	}
 	if (check) return;
 	for (const path of changed) console.log(`wrote ${relative(process.cwd(), path)}`);

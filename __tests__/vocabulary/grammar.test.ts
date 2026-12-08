@@ -13,9 +13,9 @@
 
 import { describe, expect, it } from "vitest";
 import { parseUtility } from "../../src/utilities/parser.js";
-import { bracketText } from "../../src/vocabulary/rule-text.js";
 import {
-	endOfBracket,
+	bracketClose,
+	closesEveryDelimiter,
 	findVariantColon,
 	forEachVariant,
 	modifierIndex,
@@ -42,16 +42,16 @@ describe("one bracket grammar", () => {
 			utility: "flex",
 		});
 		// The matcher itself, and the value's delimiter check.
-		expect(endOfBracket(String.raw`a[\]]b`, 1)).toBe(4);
-		expect(bracketText(String.raw`['\]']`)).toBe(String.raw`'\]'`);
+		expect(bracketClose(String.raw`a[\]]b`, 1)).toBe(4);
+		expect(closesEveryDelimiter(String.raw`'\]'`)).toBe(true);
 	});
 
 	it("balances delimiters past a closed quote, and not past an open one", () => {
-		expect(bracketText("['(']")).toBe("'('");
-		expect(bracketText("['(]")).toBeNull();
-		expect(bracketText("[(]")).toBeNull();
-		expect(bracketText("[calc(1px+(2px))]")).toBe("calc(1px + (2px))");
-		expect(bracketText("[rgb(0_0_0]")).toBeNull();
+		expect(closesEveryDelimiter("'('")).toBe(true);
+		expect(closesEveryDelimiter("'(")).toBe(false);
+		expect(closesEveryDelimiter("(")).toBe(false);
+		expect(closesEveryDelimiter("calc(1px+(2px))")).toBe(true);
+		expect(closesEveryDelimiter("rgb(0_0_0")).toBe(false);
 	});
 
 	it("finds the property colon outside brackets and quotes", () => {
@@ -68,12 +68,12 @@ describe("one bracket grammar", () => {
 
 describe("the bracket matcher", () => {
 	it("counts brackets alone, and reads quotes and escapes as the scan does", () => {
-		expect(endOfBracket("[a[b]c]d", 0)).toBe(6);
-		expect(endOfBracket(`['a]'b]`, 0)).toBe(6);
-		expect(endOfBracket(String.raw`[a\]b]`, 0)).toBe(5);
+		expect(bracketClose("[a[b]c]d", 0)).toBe(6);
+		expect(bracketClose(`['a]'b]`, 0)).toBe(6);
+		expect(bracketClose(String.raw`[a\]b]`, 0)).toBe(5);
 		// A paren is not a bracket: the value reader refuses what this one holds.
-		expect(endOfBracket("[calc(1px]", 0)).toBe(9);
-		expect(endOfBracket("[a[b]", 0)).toBe(-1);
+		expect(bracketClose("[calc(1px]", 0)).toBe(9);
+		expect(bracketClose("[a[b]", 0)).toBe(-1);
 	});
 });
 

@@ -6,7 +6,7 @@
 import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { DOCS_ORIGIN, stop } from "../diagnostics.js";
+import { docsUrl, stop } from "../diagnostics.js";
 import { decodePreset } from "../project/preset.js";
 import { stylesheetToRewrite } from "../project/css-files.js";
 import type { CliContext } from "./context.js";
@@ -14,7 +14,7 @@ import { commandLine, getCreateCommand, getInstallCommand } from "./package-mana
 import { importedFiles, importsKind, toImportPath } from "./paths.js";
 import { applyPlan, type DryRun, type FileEdit, installPlan, type Plan, plan } from "./plan.js";
 import { TSCONFIG_FILES } from "./project-info.js";
-import { added, created, plain, replaced, type Said, say, tell, updated } from "./say.js";
+import { added, created, plain, replaced, type Said, say, speak, tell, updated } from "./say.js";
 import { insertFirst, insertImportStatement } from "./source-edit.js";
 import { patchViteConfig, VITE_CONFIG_MANUAL_SNIPPET, VITE_CONFIG_SOURCE } from "./vite-config.js";
 
@@ -32,15 +32,6 @@ export interface CreateOptions extends InitOptions, DryRun {
 	template?: string;
 }
 
-/** What {@link planInit} plans from: the flags, with the preset already decoded. */
-interface InitPlanInput {
-	cssFile?: string;
-	/** The playground theme as CSS, or `null` with no `--preset`. */
-	presetCSS: string | null;
-	/** Whose work a stylesheet already there is. */
-	owner: StylesheetOwner;
-}
-
 const ENTRY_FILES = [
 	"src/main.tsx",
 	"src/main.ts",
@@ -52,26 +43,39 @@ const ENTRY_FILES = [
 	"main.js",
 ] as const;
 
+/** Which of {@link ENTRY_FILES} are TypeScript. */
+const TYPESCRIPT_MODULE_RE = /\.tsx?$/;
+
 const DEFAULT_CREATE_TEMPLATE = "react-ts";
 
 /**
- * Whose work a stylesheet that already exists is. `init` meets the app's own,
- * and a preset is never written over that. `create` meets the one the template
- * wrote seconds earlier, which holds nobody's work yet, so the preset replaces it.
+ * The playground theme `--preset` holds, as CSS, and what becomes of a
+ * stylesheet already where it goes. `init` meets the app's own, and a preset is
+ * never written over that, so it is declined. `create` meets the one the
+ * template wrote seconds earlier, which holds nobody's work yet, so the preset
+ * replaces it.
  */
-type StylesheetOwner = "app" | "template";
+interface Preset {
+	readonly css: string;
+	readonly onExisting: "decline" | "replace";
+}
 
-/** The theme `--preset` holds, as CSS: a token that does not decode stops the command, with RI-1611. */
-function presetCSSOf(opts: Pick<InitOptions, "preset">): Promise<string | null> {
-	return opts.preset === undefined ? Promise.resolve(null) : decodePreset(opts.preset);
+/**
+ * The theme `--preset` holds, or `null` without the flag: a token that does not
+ * decode stops the command, with RI-1611.
+ */
+async function presetOf(
+	opts: Pick<InitOptions, "preset">,
+	onExisting: Preset["onExisting"],
+): Promise<Preset | null> {
+	return opts.preset === undefined ? null : { css: await decodePreset(opts.preset), onExisting };
 }
 
 /** What `init` does: the preset decoded, then the wiring planned (`planInit`). */
 export async function planInitCommand(opts: InitOptions, context: CliContext): Promise<Plan> {
 	// Decoded before anything is planned, so a bad token leaves nothing installed
 	// and nothing written.
-	const presetCSS = await presetCSSOf(opts);
-	return planInit({ cssFile: opts.cssFile, presetCSS, owner: "app" }, context);
+	return planInit(context, opts.cssFile, await presetOf(opts, "decline"));
 }
 
 /**
@@ -84,19 +88,22 @@ export async function planInitCommand(opts: InitOptions, context: CliContext): P
  * installed and nothing written, rather than leaving a project half-wired with
  * a dependency and a stylesheet it did not ask for.
  */
-async function planInit(opts: InitPlanInput, context: CliContext): Promise<Plan> {
+async function planInit(
+	context: CliContext,
+	cssFile: string | undefined,
+	preset: Preset | null,
+): Promise<Plan> {
 	const { cwd } = context;
-	const viteConfigPath = loadViteProject(context);
+	const viteConfigPath = viteConfigOrStop(context);
 	const entries = await entryModules(context);
-	const cssPath = await resolveStylesheetPath(context, entries, opts.cssFile);
-	const { presetCSS, owner } = opts;
+	const cssPath = await resolveStylesheetPath(context, entries, cssFile);
 
 	const shownCSS = context.show(cssPath);
 	const config = await viteConfigEdit(context, viteConfigPath, entries);
 	const original = await context.read(cssPath);
-	const preset =
-		presetCSS === null ? null : presetEdit(cssPath, shownCSS, presetCSS, original, owner);
-	const stylesheet = preset ?? activationEdit(cssPath, shownCSS, original);
+	const placed = preset === null ? null : presetEdit(cssPath, shownCSS, preset, original);
+	const stylesheet =
+		placed !== null && "edit" in placed ? placed.edit : activationEdit(cssPath, shownCSS, original);
 	const entryImport = original === null ? stylesheetImportEdit(context, entries[0], cssPath) : null;
 	const edits = [config, stylesheet, entryImport].filter((edit) => edit !== null);
 	// Run once every file is written, or, with `RI_OFFLINE` set, said as the
@@ -112,13 +119,13 @@ async function planInit(opts: InitPlanInput, context: CliContext): Promise<Plan>
 		: null;
 
 	const after: Said[] = [tell("Initialized", "initialize", `Vite project: ${cwd}`)];
-	if (presetCSS !== null && preset === null) {
+	if (placed !== null && "declined" in placed) {
 		after.push(
 			plain(""),
 			say(`--preset not applied: ${shownCSS} already exists.`),
 			say("Paste this in yourself if you want it:"),
 			plain(""),
-			plain(presetCSS),
+			plain(placed.declined),
 		);
 	}
 	if (edits.length === 0 && !needsPackage) {
@@ -132,7 +139,7 @@ async function planInit(opts: InitPlanInput, context: CliContext): Promise<Plan>
 				"  2. Add utility classes to your components. Autocomplete works after `rainbowindex generate-types`.",
 			),
 			plain(
-				`  3. Customize via CSS directives (@color, @text, @spacing). See ${DOCS_ORIGIN}/docs/theming.md`,
+				`  3. Customize via CSS directives (@color, @text, @spacing). See ${docsUrl("theming")}`,
 			),
 		);
 	}
@@ -156,28 +163,25 @@ export async function createViteProject(opts: CreateOptions, context: CliContext
 
 	// Decoded before the scaffold for the reason `init` decodes it before
 	// anything is planned, and here a bad token would also leave an app behind
-	// that a second run refuses as a directory that is not empty.
-	const presetCSS = await presetCSSOf(opts);
+	// that a second run refuses as a directory that is not empty. The stylesheet
+	// the template ships is not yet anyone's work, so the preset replaces it.
+	const preset = await presetOf(opts, "replace");
 
 	const template = opts.template || DEFAULT_CREATE_TEMPLATE;
 	const scaffold = getCreateCommand(packageManager, opts.targetDir, template);
 	const command = commandLine(scaffold);
 	// The scaffold is said as a plan's step is, in the tense the run is in.
-	await applyPlan(plan({ notes: [tell("Running:", "run:", command)] }), context, opts);
+	speak(context.out, tell("Running:", "run:", command), opts.dryRun);
 	if (opts.dryRun) {
 		context.out.say("Would then wire the new app as `rainbowindex init` does.");
 		return;
 	}
 	await runner.run(scaffold.command, scaffold.args, cwd);
 
-	// Every template ships a stylesheet its entry imports. It is the template's,
-	// not yet anyone's work, so --preset is written over it. The new app is read
-	// afresh, and installs with the manager its folder was scaffolded by.
+	// The new app is read afresh, and installs with the manager its folder was
+	// scaffolded by.
 	const app = context.at(targetRoot, { packageManager });
-	await applyPlan(
-		await planInit({ cssFile: opts.cssFile, presetCSS, owner: "template" }, app),
-		app,
-	);
+	await applyPlan(await planInit(app, opts.cssFile, preset), app);
 
 	const shownTarget = context.show(targetRoot);
 	context.out.say(`Ready: ${shownTarget}`);
@@ -188,7 +192,7 @@ export async function createViteProject(opts: CreateOptions, context: CliContext
  * The project's Vite config when it has one; a project that is not a Vite app
  * stops `init`, with RI-1623.
  */
-function loadViteProject(context: CliContext): string | null {
+function viteConfigOrStop(context: CliContext): string | null {
 	const { manifest, dependencies, viteConfig } = context.project();
 	const hasViteScript = Object.values(manifest?.scripts ?? {}).some((script) =>
 		/\bvite\b/.test(script),
@@ -299,32 +303,25 @@ async function resolveStylesheetPath(
 
 /**
  * The stylesheet `preset`, a theme from the playground, writes: into a file this
- * command creates, or over the stylesheet a template scaffolded moments ago. `null`
- * when it is declined. Overwriting a stylesheet someone already has would be the
- * one destructive thing `init` does, and a flag on a setup command is not where a
- * person expects to lose work, so against the app's own entry the preset is
- * declined, loudly, with the theme printed so it can be pasted deliberately.
+ * command creates, or over the stylesheet a template scaffolded moments ago — or
+ * the theme, `declined`. Overwriting a stylesheet someone already has would be
+ * the one destructive thing `init` does, and a flag on a setup command is not
+ * where a person expects to lose work, so against the app's own entry the preset
+ * is declined, loudly, with the theme printed so it can be pasted deliberately.
  */
 function presetEdit(
 	path: string,
 	shown: string,
-	preset: string,
+	preset: Preset,
 	original: string | null,
-	owner: StylesheetOwner,
-): FileEdit | null {
+): { readonly edit: FileEdit } | { readonly declined: string } {
 	if (original === null) {
-		return {
-			path,
-			content: preset,
-			said: [created(`stylesheet: ${shown} (from --preset)`)],
-		};
+		const said = [created(`stylesheet: ${shown} (from --preset)`)];
+		return { edit: { path, content: preset.css, said } };
 	}
-	if (owner === "app") return null;
-	return {
-		path,
-		content: preset,
-		said: [replaced(`the template's stylesheet with --preset: ${shown}`)],
-	};
+	if (preset.onExisting === "decline") return { declined: preset.css };
+	const said = [replaced(`the template's stylesheet with --preset: ${shown}`)];
+	return { edit: { path, content: preset.css, said } };
 }
 
 /**
@@ -393,10 +390,9 @@ async function importedStylesheet(
 /** The name a new Vite config takes: TypeScript where the project writes it, else the module kind it is. */
 function chooseViteConfigName(context: CliContext, entries: readonly EntryModule[]): string {
 	const { manifest, dependencies, files } = context.project();
-	const typeScriptEntry = ["src/main.ts", "src/main.tsx"].map((name) => resolve(context.cwd, name));
 	if (
 		TSCONFIG_FILES.some((name) => files.has(name)) ||
-		entries.some((entry) => typeScriptEntry.includes(entry.path)) ||
+		entries.some((entry) => TYPESCRIPT_MODULE_RE.test(entry.path)) ||
 		dependencies.has("typescript")
 	) {
 		return "vite.config.ts";

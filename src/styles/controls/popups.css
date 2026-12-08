@@ -1,0 +1,101 @@
+/*
+ * Popups: the surface of a panel and of a modal window, the veil behind a
+ * modal, and the rows of a popup list with their mark and caption.
+ */
+
+/* The surface of a panel that pops out of a control, or of a card that stands
+   on the page as one: 10px corners, the sunken fill and the extra-large lift,
+   in the body type. It grows out of the point its positioner names, and a
+   panel that takes the focus itself rings inside its edge. Forced colours drop
+   the fill and the lift, so the panel keeps its edge (`forced-edge`). */
+@utility popup-surface {
+	@a focus-ring-inset forced-edge rounded-xl bg-component-on-sunken shadow-extra-large font-sans
+		text-body-sm text-primary-foreground;
+	transform-origin: var(--popper-transform-origin, center);
+}
+
+/* The surface of a modal window, a dialog's: 16px corners, the modal fill and
+   the default lift, in the body type, on the modal layer as its veil is
+   (`modal-veil`). The window takes the focus itself, so it rings inside its
+   edge. Forced colours drop the fill and the lift, so the window keeps its
+   edge (`forced-edge`). Where it stands and how wide it is are the part's. */
+@utility modal-surface {
+	@a focus-ring-inset forced-edge z-modal rounded-2xl bg-modal shadow-default font-sans
+		text-body-sm text-primary-foreground;
+}
+
+/* The veil behind a modal window, a dialog's or a sheet's: the overlay fill
+   over the whole screen, on the modal layer under the window. It fades in as
+   it arrives, and out while it says `data-state="closed"`, both on
+   `--veil-duration` and `--veil-ease`: the normal duration on the standard
+   curve, unless the part sets its own, as a sheet that travels does. */
+@utility modal-veil {
+	@a fixed inset-0 z-modal bg-overlay animate-overlay-in;
+	animation-duration: var(--veil-duration, var(--duration-normal));
+	animation-timing-function: var(--veil-ease, var(--ease-standard));
+	transition: opacity var(--veil-duration, var(--duration-normal))
+		var(--veil-ease, var(--ease-standard));
+
+	&[data-state="closed"] {
+		@a opacity-0;
+	}
+}
+
+/* A row of a popup list, a listbox's or a menu's: the `md` control height
+   (`--control-height-md`) or taller, 6px corners, medium words. A row that
+   refuses, `data-disabled`, greys its ink. A finger gets rows of the touch
+   height (`--touch-height`). */
+@utility popup-row {
+	@a paint-transition relative flex items-center gap-2 py-1 ps-2 pe-4 rounded-md
+		text-primary-foreground font-medium cursor-pointer select-none;
+	@a data-disabled:control-disabled;
+	min-height: var(--control-height-md);
+
+	@media (pointer: coarse) {
+		min-height: var(--touch-height);
+	}
+}
+
+/* The row of a popup list that a key would take: the quiet fill, and in forced
+   colours, which paint the fill as the list, the focus ring inside its edge.
+   The skin says which row that is: a menu's row that holds focus. */
+@utility popup-row-marked {
+	@a bg-transparent-hover;
+
+	@media (forced-colors: active) {
+		@a focus-ring-inside;
+	}
+}
+
+/* A row of a listbox, whose focus stays in its field or on its button: the
+   popup row (`popup-row`), marked while it is `data-active`. */
+@utility option-row {
+	@a popup-row;
+	@a data-active:popup-row-marked;
+}
+
+/* The mark that says which row of a popup list is the chosen one: a 16px
+   check 8px in from the end of the row (`option-row`), as a menu's radio row
+   draws it, in the secondary ink, centred on the row. In a row that refuses, `data-disabled`, it greys as the row's
+   words do (`control-disabled`), in forced colours too. An icon inside fills
+   it, and anything else sits at its centre. It stands out of the flow, so the
+   row holds the column for it, whether or not the row is the chosen one, and
+   the words of every row start on one line. */
+@utility option-indicator {
+	@a absolute end-2 top-1/2 -translate-y-1/2 inline-flex items-center justify-center size-4
+		text-secondary-foreground;
+
+	& > svg {
+		@a size-full;
+	}
+
+	[data-disabled] > & {
+		@a control-disabled;
+	}
+}
+
+/* The name of a group of rows in a popup list: a small uppercase caption. */
+@utility option-caption {
+	@a px-2 pt-1.5 pb-0.5 font-sans text-caption-sm font-medium uppercase tracking-wider
+		text-secondary-foreground select-none;
+}

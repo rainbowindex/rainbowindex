@@ -8,7 +8,7 @@
  * diagnostic — a compile's warnings, a plan's coded lines, a stop — said once,
  * on stderr, with the page that explains its code linked once, whichever
  * command said it; and every other line, to stdout or stderr. Only what runs
- * before a context exists, the entry's help and version, prints for itself.
+ * before a context exists, the help and the version, prints for itself.
  */
 
 import { type Diagnostic, DiagnosticError, diagnostic } from "../diagnostics.js";
@@ -87,6 +87,15 @@ export interface Terminal extends Report {
 	 * threw — prefixed, to stderr, with what was thrown after it.
 	 */
 	problem(text: string, cause?: unknown): void;
+}
+
+/**
+ * Say `line` through `out` in the tense the run is in — what was done, or on a
+ * dry run what would be — and a diagnostic as a diagnostic, the same in both.
+ */
+export function speak(out: Terminal, line: Said, dryRun: boolean): void {
+	if ("diagnostic" in line) out.report(line.diagnostic);
+	else out.line(dryRun ? line.planned : line.done);
 }
 
 /**

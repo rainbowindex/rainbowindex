@@ -1,19 +1,20 @@
 /**
- * The test harness is used, not copied. Every helper in `helpers/` that says
- * it is "the one place" for something is held to it here: a suite that writes
- * the activation line out, reads the checkout by a path of its own, runs the
- * PostCSS plugin by hand, spies on the console beside `captureConsole`, or
- * declares its own `themeOf` is a place where the helper's rule — every
- * warning reaches the test, nothing reaches the network, one spelling of a
- * fixture — can silently stop holding, and where a change to the helper does
- * not reach.
+ * The test harness is used, not copied. Each rule here names a kit helper and
+ * the concept it owns — the activation line, a path into the checkout, a
+ * span read, a theme read, a report's codes, an order, a timing — and finds
+ * every suite that writes that concept again in its own words: a copy, under
+ * any name, by any spelling the rule's shape reads. A copy is where the
+ * helper's guarantee — every warning reaches the test, a null span fails by
+ * name, nothing reaches the network, one spelling of a fixture — silently
+ * stops holding, and where a change to the helper does not reach.
  *
  * Each rule reads what a suite's code says — the strings it writes, the calls
- * it makes, the names it declares — by containment (`holdCanonical`,
- * helpers/policy.ts): a copy is found inside a longer literal and whatever it
- * is named, and a comment that quotes one is not one. A copy whose text is
- * the test's subject is `allowed`, with the reason. A rule may also hold
- * `pending` counts while copies are moved, exact as every guard's are
+ * it makes, the names it declares and imports, what it takes off a call's
+ * result — by containment (`holdCanonical`, helpers/policy.ts): a copy is
+ * found inside a longer literal and whatever it is named, and a comment that
+ * quotes one is not one. A rule finds the spellings its shape describes, and
+ * no others. A copy whose text is the test's subject is `allowed`, with the
+ * reason. The copies still to move are `pending`, an exact count per file
  * (`holdRule`), so the list only shrinks.
  */
 
@@ -36,11 +37,18 @@ const declared = (name: string, home: string): Canonical => ({
 });
 
 /**
- * A `.map` that reads each problem's code out of a list: `codesOf`, written
- * again — `(d) => d.code`, `({ code }) => code` or `({ code: c }) => c`.
+ * A `.map` that reads each problem's code or message out of a list: `codesOf`
+ * or `messagesOf`, written again — `(d) => d.code`, `({ message }) => message`
+ * or `({ code: c }) => c`.
  */
-const READS_CODES =
-	/^\(?\s*(?:\{\s*code\s*(?::\s*(\w+)\s*)?\}|\w+)\s*\)?\s*=>\s*(?:(?:\w+\.)?code|\1)$/;
+const READS_REPORTED =
+	/^\(?\s*(?:\{\s*(?:code|message)\s*(?::\s*(\w+)\s*)?\}|\w+)\s*\)?\s*=>\s*(?:(?:\w+\.)?(?:code|message)|\1)$/;
+
+/** The fields a loud reader's result says what it reported in: taking one of them reads the report. */
+const REPORT = ["codes", "warnings", "diagnostics", "sink"];
+
+/** A position found by hand: `indexOf`, `lastIndexOf`, `findIndex`. */
+const POSITION = /\b(?:indexOf|lastIndexOf|findIndex)\(/;
 
 /** A path into the checkout spelled from the suite's own place, or from `REPO_ROOT` by hand. */
 const CHECKOUT_PATH = /^new URL\(\s*["'`](?:\.\.\/){2}/;
@@ -53,7 +61,7 @@ const CANONICAL: readonly Canonical[] = [
 		...TESTS,
 		// The line, whole or as the head of a longer literal: `'@import
 		// "rainbowindex";\n@color { … }'` is the copy most suites wrote.
-		helper: "ACTIVATE or entry() (helpers/test-project.ts)",
+		helper: "entry() (helpers/test-project.ts)",
 		literal: ACTIVATION,
 		home: "helpers/test-project.ts",
 		allowed: [
@@ -88,6 +96,33 @@ const CANONICAL: readonly Canonical[] = [
 	declared("ACTIVATE", "helpers/test-project.ts"),
 	{
 		...TESTS,
+		// An entry is written `entry(css)`; the line on its own is read only where
+		// the line itself is what the test looks for.
+		helper: "entry() (helpers/test-project.ts), not the line spliced in by hand",
+		imports: "ACTIVATE",
+		home: "helpers/test-project.ts",
+		allowed: [
+			{
+				where: "artifacts/cli-migrate.test.ts",
+				why: "the subject: the line the migrator writes into the built package's output",
+			},
+			{
+				where: "artifacts/cli-quickstart.test.ts",
+				why: "the subject: the line the quick start's stylesheet holds",
+			},
+			{ where: "core/harness.test.ts", why: "the rule above: the line every copy is found by" },
+			{
+				where: "editor/editor-entry.test.ts",
+				why: "the subject: that the editor reads the line itself as an activation",
+			},
+			{
+				where: "migrate/migrate-imports.test.ts",
+				why: "the subject: the marker as one row of what the migrator keeps",
+			},
+		],
+	},
+	{
+		...TESTS,
 		helper: "repoPath or readRepoFile (helpers/repo.ts)",
 		call: /./,
 		args: (args) => args.some((arg) => CHECKOUT_PATH.test(joined(arg))),
@@ -111,12 +146,6 @@ const CANONICAL: readonly Canonical[] = [
 		// However the formatter wraps the list.
 		args: ([plugins]) => plugins !== undefined && /^\[\s*rainbowindex\(/.test(plugins),
 		home: "helpers/postcss.ts",
-		allowed: [
-			{
-				where: "integrations/postcss-rebuild.test.ts",
-				why: "the subject: a watched rebuild, one processor run again",
-			},
-		],
 	},
 	{
 		...TESTS,
@@ -130,25 +159,75 @@ const CANONICAL: readonly Canonical[] = [
 	{
 		...TESTS,
 		// Which list a `.map((d) => d.code)` reads — a sink's, or a result's own
-		// `diagnostics` — is not on the page; `codesOf` and `ownCodes` say.
-		helper: "codesOf or ownCodes (helpers/diagnostics.ts)",
+		// `diagnostics` — is not on the page; `codesOf`, `messagesOf` and
+		// `ownCodes` say.
+		helper: "codesOf, messagesOf or ownCodes (helpers/diagnostics.ts)",
 		call: "map",
-		args: ([read]) => read !== undefined && READS_CODES.test(read),
+		args: ([read]) => read !== undefined && READS_REPORTED.test(read),
 		home: "helpers/diagnostics.ts",
 		allowed: [
 			{
+				where: "artifacts/package.test.ts",
+				why: "ESLint's lint messages, not reported problems",
+			},
+			{
 				where: "core/diagnostics-parity.test.ts",
 				why: "rows of docs/diagnostics.md and its hand-on table, not reported problems",
+			},
+			{ where: "helpers/css-parse.ts", why: "lightningcss's warnings, not reported problems" },
+		],
+	},
+	{
+		...TESTS,
+		// A loud reader's theme, taken by member or destructured, with what
+		// reading it said left unread: `themeOf` throws on a warning,
+		// `defaultTheme()` is the empty sheet's, and `readTheme` is for asserting
+		// on one.
+		helper: "themeOf or shippedDefaults, or readTheme with its codes asserted (helpers/theme.ts)",
+		takes: "theme",
+		from: /(?:^|\.)(?:readTheme|analyzeProjectCSS)$/,
+		unread: REPORT,
+		home: "helpers/theme.ts",
+		allowed: [
+			{
+				where: "editor/editor-entry.test.ts",
+				why: "the subject: the published editor entry's analysis, read by its own swatch reader",
+			},
+			{
+				where: "merge/published.test.ts",
+				why: "the subject: a fresh module graph's own analysis, which the kit's cached graph is not",
 			},
 		],
 	},
 	{
 		...TESTS,
-		// `readTheme(css).theme` reads the theme and drops what reading it said:
-		// `themeOf` throws on a warning, and `readTheme` is for asserting on one.
-		helper: "themeOf, or readTheme with its codes asserted (helpers/theme.ts)",
-		member: /^readTheme\([\s\S]*\)\.theme$/,
+		// The analysis by hand, whose report is a field a suite has to remember
+		// to read. A suite whose subject is the analysis itself imports it.
+		helper: "themeOf or readTheme (helpers/theme.ts)",
+		imports: "analyzeProjectCSS",
 		home: "helpers/theme.ts",
+		allowed: [
+			{ where: "compile/analyze-sink.test.ts", why: "the subject: the analysis and its sink" },
+			{
+				where: "core/diagnostics-api.test.ts",
+				why: "the subject: an analysis is one of the results that carry `diagnostics`",
+			},
+			{
+				where: "helpers/diagnostics.test.ts",
+				why: "the kit's report readers, read over an analysis's own fields",
+			},
+		],
+	},
+	{
+		...TESTS,
+		// The same for a class: `declsOf` throws on a warning, and
+		// `resolveClass` is for asserting on one.
+		helper: "declsOf, or resolveClass with its codes asserted (helpers/resolve.ts)",
+		takes: "decls",
+		from: "resolveClass",
+		unread: REPORT,
+		home: "helpers/resolve.ts",
+		allowed: [{ where: "helpers/resolve.test.ts", why: "the reader's own suite: what it returns" }],
 	},
 	declared("themeOf", "helpers/theme.ts"),
 	// Compiled CSS is read back in one place, parsed (helpers/compiled-css.ts).
@@ -195,18 +274,12 @@ const CANONICAL: readonly Canonical[] = [
 		call: /^expect\.string(?:Matching|Containing)$/,
 		args: ([text]) => /RI-\d{4}/.test(text ?? ""),
 		home: "helpers/diagnostics.ts",
-		allowed: [
-			{
-				where: "cli/cli-say.test.ts",
-				why: "the terminal's own reading: that no code is read out of an error's text",
-			},
-			{ where: "helpers/vite.test.ts", why: "Vite's logger, which carries text alone" },
-		],
+		allowed: [{ where: "helpers/vite.test.ts", why: "Vite's logger, which carries text alone" }],
 	},
 	{
 		...TESTS,
-		// The scanned build written out — sheet, resolver, cwd, a silent
-		// `onInvalidPattern` — inherits the Google font resolver.
+		// The scanned build written out — sheet, resolver, cwd — inherits the
+		// Google font resolver.
 		helper: "scannedBuild (helpers/stylesheet.ts)",
 		call: "compileScannedProject",
 		args: ([options]) => options?.includes("stylesheetOf(") === true,
@@ -225,6 +298,16 @@ const CANONICAL: readonly Canonical[] = [
 		helper: "compileFunctions or functionValue (helpers/functions.ts)",
 		imports: "compileCSSFunctions",
 		home: "helpers/functions.ts",
+	},
+	{
+		...TESTS,
+		// The same for any stage: a `Report` the test threads by hand, and reads
+		// only if it remembers to.
+		helper: "hearing (helpers/diagnostics.ts)",
+		imports: "collect",
+		from: /(?:^|\/)src\/report\.js$/,
+		home: "helpers/diagnostics.ts",
+		allowed: [{ where: "root/report.test.ts", why: "the subject: `collect` itself" }],
 	},
 	{
 		...TESTS,
@@ -256,10 +339,62 @@ const CANONICAL: readonly Canonical[] = [
 	},
 	{
 		...TESTS,
-		// A span read through a cast crashes on a null span instead of failing.
+		// Any span spread into `slice`: through a cast it crashes on a null span
+		// instead of failing, and with a null check it is `spanText` again.
 		helper: "spanned or spanText (helpers/spans.ts)",
-		code: /\.slice\(\s*\.\.\.\(?[\w.[\]]+\s+as\s+(?:readonly\s+)?\[number,\s*number\]\)?\s*\)/,
+		call: "slice",
+		args: (args) => args.length === 1 && args[0].startsWith("..."),
 		home: "helpers/spans.ts",
+	},
+	{
+		...TESTS,
+		// Whitespace runs folded to one space: `collapse`, under another name.
+		helper: "collapse (helpers/compiled-css.ts), not a fold of its own",
+		call: /(?:^|\.)replace(?:All)?$/,
+		args: ([pattern, by]) => pattern === String.raw`/\s+/g` && /^(["'`]) \1$/.test(by ?? ""),
+		home: "helpers/compiled-css.ts",
+	},
+	{
+		...TESTS,
+		// The utilities' CSS joined by hand off a compile the kit already joins.
+		helper: "compileClasses(…).css (helpers/rules.ts)",
+		call: "rulesOf",
+		args: ([result]) => /^compileClasses\(/.test(result ?? ""),
+		home: "helpers/rules.ts",
+	},
+	{
+		...TESTS,
+		// A wall-clock bound holds only on the machine it was measured on.
+		helper: "expectLinear (helpers/linear.ts)",
+		call: "performance.now",
+		home: "helpers/linear.ts",
+	},
+	{
+		...TESTS,
+		// Two positions compared by hand pass when the first is missing: -1 is
+		// before every position.
+		helper: "expectInOrder (helpers/order.ts)",
+		call: new RegExp(
+			String.raw`^expect\([\s\S]*${POSITION.source}[\s\S]*\)\.(?:not\.)?toBe(?:Less|Greater)Than(?:OrEqual)?$`,
+		),
+		args: ([other]) => POSITION.test(other ?? ""),
+		home: "helpers/order.ts",
+	},
+	{
+		...TESTS,
+		// Compiled CSS read by pattern in the suites of the compile itself.
+		helper: "the compiled-CSS readers (helpers/compiled-css.ts)",
+		under: "compile",
+		call: /(?:^|\.)match(?:All)?$/,
+		home: "helpers/compiled-css.ts",
+	},
+	{
+		...TESTS,
+		// The printed lines, through the names they were passed on under.
+		helper: "printedMessagesOf or printedMessages (helpers/console.ts)",
+		imports: /^(?:printedMessages|printedOf)$/,
+		from: /(?:^\.|\/helpers)\/(?:cli|dist)\.js$/,
+		home: "helpers/console.ts",
 	},
 	{
 		...TESTS,

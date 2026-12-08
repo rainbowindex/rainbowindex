@@ -38,11 +38,12 @@ export interface DarkModeConfig {
 /** The default strategy, shared and frozen — it is replaced, never mutated. */
 const DEFAULT_DARK_VARIANT: DarkVariantStrategy = Object.freeze({ kind: "media" as const });
 
-export const DEFAULT_DARK_CONFIG: DarkModeConfig = {
+/** Dark mode before `@color dark` says anything. Frozen: every theme copies it. */
+export const DEFAULT_DARK_CONFIG: Readonly<DarkModeConfig> = Object.freeze({
 	mode: "auto",
 	// 0 → dark keeps the light stop's chroma exactly (same tone in both modes).
 	// Raise it via `@color dark { chroma-boost }` for punchier dark-mode colors.
 	chromaBoost: 0,
 	hueShift: 0,
 	variant: DEFAULT_DARK_VARIANT,
-};
+});

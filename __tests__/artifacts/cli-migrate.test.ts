@@ -12,8 +12,10 @@
  */
 
 import { beforeEach, describe, expect, it } from "vitest";
-import { linkedConsumer, runDist, runDistStatus } from "../helpers/dist.js";
-import { ACTIVATE, read, testProject } from "../helpers/test-project.js";
+import { expectRules, rulesFor } from "../helpers/compiled-css.js";
+import { withCode } from "../helpers/diagnostics.js";
+import { linkedConsumer, runDistOk, runDistStatus } from "../helpers/dist.js";
+import { ACTIVATE, entry, read, testProject } from "../helpers/test-project.js";
 
 const ENTRY = `@import "tailwindcss";
 @plugin "@tailwindcss/typography";
@@ -61,7 +63,7 @@ beforeEach(() => {
 
 describe("migrate tailwind", () => {
 	it("translates without touching the original", () => {
-		const out = runDist(project, ["migrate", "tailwind", "src/**/*.tsx"]);
+		const out = runDistOk(project, ["migrate", "tailwind", "src/**/*.tsx"]).stdout;
 		expect(out).toContain("Migrated src/index.css");
 		expect(out).toContain("Nothing was overwritten");
 
@@ -78,7 +80,7 @@ describe("migrate tailwind", () => {
 	});
 
 	it("checks the project's real classes against the migrated theme", () => {
-		const out = runDist(project, ["migrate", "tailwind", "src/**/*.tsx"]);
+		const out = runDistOk(project, ["migrate", "tailwind", "src/**/*.tsx"]).stdout;
 		// Only `prose-lg` should fail — it comes from the typography plugin,
 		// which the report already lists as needing a person.
 		expect(out).toMatch(/1 of \d+ classes in your source don't resolve/);
@@ -94,40 +96,49 @@ describe("migrate tailwind", () => {
 	});
 
 	it("leaves an entry that builds", () => {
-		runDist(project, ["migrate", "tailwind", "src/**/*.tsx"]);
-		const css = runDist(project, ["build", "src/**/*.tsx", "--css", "src/index.rainbowindex.css"]);
-		for (const rule of [
-			".bg-brand-500",
-			".rounded-card",
-			".text-hero",
-			".font-display",
-			".shadow-md",
-			".animate-shimmer",
-		]) {
-			expect(css, rule).toContain(`${rule} {`);
-		}
+		runDistOk(project, ["migrate", "tailwind", "src/**/*.tsx"]);
+		const css = runDistOk(project, [
+			"build",
+			"src/**/*.tsx",
+			"--css",
+			"src/index.rainbowindex.css",
+		]).stdout;
+		expectRules(css, [
+			"bg-brand-500",
+			"rounded-card",
+			"text-hero",
+			"font-display",
+			"shadow-md",
+			"animate-shimmer",
+		]);
 		// The dark strategy came across: `dark:` follows the class, not the media
 		// query, which is what the Tailwind project had.
-		expect(css).toContain(".dark");
+		const dark = rulesFor(css, "dark:bg-brand-700");
+		expect(dark.map(({ wrappers, selector }) => ({ wrappers, selector }))).toEqual([
+			{ wrappers: [], selector: ":where(.dark, .dark *) .dark\\:bg-brand-700" },
+		]);
 	});
 
 	it("--write applies it and keeps the original", () => {
-		const out = runDist(project, ["migrate", "tailwind", "--write"]);
+		const out = runDistOk(project, ["migrate", "tailwind", "--write"]).stdout;
 		expect(out).toContain("Applied.");
 		expect(read(project, "src/index.css")).toContain(ACTIVATE.trimEnd());
 		expect(read(project, "src/index.css.tailwind.bak")).toBe(ENTRY);
 	});
 
-	it("says so when there is nothing to migrate", () => {
-		const empty = testProject({ "src/index.css": ACTIVATE });
-		const { status, stdout, stderr } = runDistStatus(empty, ["migrate", "tailwind"]);
-		expect(status).not.toBe(0);
-		expect(`${stdout}${stderr}`).toContain("No Tailwind CSS entry found");
-	});
-
-	it("rejects an unknown source", () => {
-		const { status, stdout, stderr } = runDistStatus(project, ["migrate", "bootstrap"]);
-		expect(status).not.toBe(0);
-		expect(`${stdout}${stderr}`).toContain('Unknown migration source "bootstrap"');
+	it.each([
+		[
+			"stops when there is nothing to migrate",
+			["tailwind"],
+			"RI-1624",
+			"No Tailwind CSS entry found",
+		],
+		["refuses an unknown source", ["bootstrap"], "RI-1621", 'Unknown migration source "bootstrap"'],
+	])("%s", (_name, args, code, message) => {
+		const root = args[0] === "tailwind" ? testProject({ "src/index.css": entry() }) : project;
+		const run = runDistStatus(root, ["migrate", ...args]);
+		// Exit 1, a stop, and not 70, a crash: said once, with its code.
+		expect([run.status, run.printedCodes()]).toEqual([1, [code]]);
+		expect(withCode(run.printed(), code)).toEqual([expect.stringContaining(message)]);
 	});
 });

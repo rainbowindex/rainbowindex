@@ -9,7 +9,7 @@
  * that does is merge/index.ts.
  */
 
-import { classTokens } from "../chars.js";
+import { cssWords } from "../css/whitespace.js";
 import { diagnostic } from "../diagnostics.js";
 import { CONSOLE, DEV_CONSOLE, throttled } from "../report.js";
 import type { ClassInput } from "./index.js";
@@ -86,26 +86,8 @@ const warnNonStringInput = (input: unknown): void =>
 // ---------------------------------------------------------------------------
 
 /**
- * The cache key of inputs that are all strings or falsy, read straight off the
- * arguments: their non-empty strings joined with "\x00" — "" when there are
- * none. Null when an input is anything else, whose key is the class list it
- * flattens to.
- */
-export function rawKeyOf(inputs: readonly ClassInput[]): string | null {
-	let key = "";
-	for (const input of inputs) {
-		if (typeof input === "string") {
-			if (input !== "") key = key === "" ? input : `${key}\x00${input}`;
-		} else if (input) {
-			return null;
-		}
-	}
-	return key;
-}
-
-/**
  * The classes of `inputs`, in order: strings split as a class attribute is
- * ({@link classTokens}), arrays read in place, falsy holes skipped — within the
+ * ({@link cssWords}), arrays read in place, falsy holes skipped — within the
  * caps above, each of which warns when it drops something.
  */
 export function flattenInputs(inputs: readonly ClassInput[]): string[] {
@@ -141,7 +123,7 @@ function pushClasses(result: string[], input: string): boolean {
 	// on ASCII whitespace only. A token holding a space matches no class the
 	// compiler emits, so a bracket does not keep one whole; a no-break space is
 	// part of the class beside it, as the browser reads it.
-	for (const cls of classTokens(input)) {
+	for (const cls of cssWords(input)) {
 		if (result.length >= MAX_TOTAL_CLASSES) {
 			warnTotalClasses();
 			return false;

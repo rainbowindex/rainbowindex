@@ -9,6 +9,7 @@ import { analyzeMerge } from "../../src/merge/analyze.js";
 import { createRi } from "../../src/merge/index.js";
 import { BRAND_COLOR } from "../helpers/fixture-css.js";
 import { snapshotOf } from "../helpers/merge.js";
+import { rows } from "../helpers/rows.js";
 
 /** The shipped defaults' snapshot: no colour, no type scale, no custom utility. */
 const shipped = snapshotOf();
@@ -112,10 +113,16 @@ describe("analyzeMerge — theme snapshots", () => {
 		expect(partial.dropped).toEqual([]);
 		expect(partial.output).toBe("card p-8");
 	});
+
+	test("a custom utility with only nested rules drops nothing", () => {
+		// `bg-noise` fell through to the `bg` prefix and claimed background-color.
+		const nested = snapshotOf(`${BRAND_COLOR}@utility bg-noise { &::before { opacity: 0.5; } }`);
+		expect(analyzeMerge(["bg-brand-500", "bg-noise"], nested).dropped).toEqual([]);
+	});
 });
 
 describe("analyzeMerge — output parity with ri()", () => {
-	const cases: string[][] = [
+	const cases: readonly (readonly string[])[] = [
 		["px-2", "py-1", "px-4"],
 		["px-2", "py-1", "p-4"],
 		["flex", "flex"],
@@ -127,10 +134,13 @@ describe("analyzeMerge — output parity with ri()", () => {
 		["text-lg", "text-brand-500"],
 	];
 
-	test.each(cases.map((c) => [c.join(" "), c] as const))("%s", (_label, classes) => {
-		const bound = createRi(snapshot);
-		expect(analyzeMerge(classes, snapshot).output).toBe(bound(...classes));
-	});
+	const bound = createRi(snapshot);
+	rows(
+		cases.map((classes) => [classes.join(" "), classes] as const),
+		(_label, classes) => {
+			expect(analyzeMerge(classes, snapshot).output).toBe(bound(...classes));
+		},
+	);
 
 	test("kept indices reproduce the output", () => {
 		for (const classes of cases) {

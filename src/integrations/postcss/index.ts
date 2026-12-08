@@ -2,11 +2,15 @@ import { resolve as resolvePath } from "node:path";
 import type { Plugin, PluginCreator } from "postcss";
 import { stop } from "../../diagnostics.js";
 import { nodeReading, type ProjectReading } from "../../project/project.js";
-import { type OptionFields, readOptions } from "../options.js";
+import { type OptionFields, projectRoot, readIntegrationOptions } from "../options.js";
 import { postcssPlugin } from "./plugin.js";
 
 export interface RainbowIndexOptions {
 	sources?: string[];
+	/**
+	 * The project's folder: absolute, or relative to the directory the build
+	 * runs in, which is also the default.
+	 */
 	cwd?: string;
 	/**
 	 * Import aliases, `{ "@": "./src" }`: a key names a specifier exactly, or as
@@ -23,7 +27,7 @@ export interface RainbowIndexOptions {
 /** The options, field by field (integrations/options.ts). */
 const OPTION_FIELDS: OptionFields<RainbowIndexOptions> = {
 	sources: "string[]",
-	cwd: "absolute path",
+	cwd: "project folder",
 	aliases: "alias map",
 };
 
@@ -44,17 +48,17 @@ function aliasesAt(
 
 /**
  * The reading of a plugin that runs outside a bundler: the Node reading
- * (project/project.ts) of `cwd`, or of the directory a pass runs in when none
- * was given, with the aliases given in code made absolute there. Made per
- * pass: what is worth keeping between passes, the project read, is kept by
- * project.ts, which owns that lifetime.
+ * (project/project.ts) of the folder `cwd` names, read from the directory a
+ * pass runs in ({@link projectRoot}), with the aliases given in code made
+ * absolute there. Made per pass: what is worth keeping between passes, the
+ * project read, is kept by project.ts, which owns that lifetime.
  */
 function nodeReadings(
 	cwd: string | undefined,
 	aliases: RainbowIndexOptions["aliases"],
 ): () => ProjectReading {
 	return () => {
-		const root = cwd ?? process.cwd();
+		const root = projectRoot(cwd);
 		return nodeReading(root, { aliases: aliasesAt(aliases, root) });
 	};
 }
@@ -81,11 +85,11 @@ function withViteSignpost(plugin: Plugin): Plugin & { name: string; config(): ne
 
 /**
  * The PostCSS plugin, for a project that registers it itself. An option it cannot
- * use stops it where it is made, with RI-0002. Without a `cwd` each pass is rooted
- * at the directory it runs in, read when it runs.
+ * use stops it where it is made, with RI-0002. Each pass is rooted at the folder
+ * `cwd` names, read from the directory it runs in when it runs.
  */
 const rainbowindex: PluginCreator<RainbowIndexOptions> = (given) => {
-	const { cwd, aliases, sources } = readOptions(
+	const { cwd, aliases, sources } = readIntegrationOptions(
 		given,
 		OPTION_FIELDS,
 		"rainbowindex PostCSS plugin option",

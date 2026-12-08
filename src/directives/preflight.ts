@@ -6,7 +6,8 @@
 import { diagnostic } from "../diagnostics.js";
 import { type PreflightConfig, perPreflightCategory } from "../theme/preflight.js";
 import type { DirectiveVariant, PreludeSpec, ResolveContext } from "./foundation.js";
-import { aFlag, listed, type OptionSchema, option, readBodyOptions } from "./options.js";
+import { aFlag, type OptionSchema, option, readBodyOptions } from "./options.js";
+import { settles } from "./rows.js";
 
 /** A preflight category: on or off. */
 const category = option(aFlag, (key, value) =>
@@ -16,14 +17,12 @@ const category = option(aFlag, (key, value) =>
 	),
 );
 
-const PREFLIGHT_CATEGORIES = perPreflightCategory(category);
-
 const PREFLIGHT_OPTIONS: OptionSchema<PreflightConfig> = {
-	options: PREFLIGHT_CATEGORIES,
-	unknown: (key) =>
+	options: perPreflightCategory(category),
+	unknown: (key, _value, _about, takes) =>
 		diagnostic(
 			"RI-1054",
-			`Unknown @preflight category "${key}". The categories are ${listed(PREFLIGHT_CATEGORIES)}. The entry was ignored.`,
+			`Unknown @preflight category "${key}". The categories are ${takes()}. The entry was ignored.`,
 		),
 };
 
@@ -35,7 +34,7 @@ const PREFLIGHT_OFF: DirectiveVariant = {
 	about: "preflight off",
 	keys: "options",
 	body: {
-		refused: true,
+		kind: "refused",
 		drops: "body",
 		say: () =>
 			diagnostic(
@@ -43,10 +42,7 @@ const PREFLIGHT_OFF: DirectiveVariant = {
 				"@preflight off takes no body, because it turns every category off. The body was ignored.",
 			),
 	},
-	resolve: ({ theme }) => {
-		theme.preflight = perPreflightCategory(false);
-		return [];
-	},
+	resolve: settles("preflight", () => perPreflightCategory(false)),
 };
 
 /**
@@ -55,11 +51,14 @@ const PREFLIGHT_OFF: DirectiveVariant = {
  */
 export const PREFLIGHT_PRELUDE: PreludeSpec = {
 	keywords: { off: PREFLIGHT_OFF },
-	otherwise: (written) =>
-		diagnostic(
-			"RI-1054",
-			`Unknown @preflight option "${written}". Write \`@preflight;\` for every category, or \`@preflight off;\` for none. It was read as \`@preflight;\`.`,
-		),
+	otherwise: {
+		kind: "refuse",
+		say: (written) =>
+			diagnostic(
+				"RI-1054",
+				`Unknown @preflight option "${written}". Write \`@preflight;\` for every category, or \`@preflight off;\` for none. It was read as \`@preflight;\`.`,
+			),
+	},
 };
 
 /**
@@ -67,18 +66,15 @@ export const PREFLIGHT_PRELUDE: PreludeSpec = {
  *
  * - `@preflight;`             → all on
  * - `@preflight off;`         → all off ({@link PREFLIGHT_PRELUDE})
- * - `@preflight { core: on; forms: off; }` → selective, merged onto the config so far
+ * - `@preflight { core: on; forms: off; }` → selective, over the config so far
  *
- * Selective bodies merge onto the config accumulated from earlier @preflight
+ * Selective bodies read over the config accumulated from earlier @preflight
  * directives, so `@preflight { forms: off; }` followed by `@preflight {
  * interactive: off; }` disables both. Bare and `off` forms are absolute and
  * reset every flag.
  */
-export function readPreflight({ theme, stated, entries, report }: ResolveContext): void {
+export function readPreflight({ theme, stated, entries, report }: ResolveContext): PreflightConfig {
 	// A body of comments alone states no category, as an empty one does.
-	if (!stated) {
-		theme.preflight = perPreflightCategory(true);
-		return;
-	}
-	Object.assign(theme.preflight, readBodyOptions(PREFLIGHT_OPTIONS, entries, report));
+	if (!stated) return perPreflightCategory(true);
+	return { ...theme.preflight, ...readBodyOptions(PREFLIGHT_OPTIONS, entries, report) };
 }

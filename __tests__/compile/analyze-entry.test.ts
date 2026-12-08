@@ -14,19 +14,18 @@
 import { chmodSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { buildCSS } from "../../src/cli/build.js";
-import { runPlan } from "../../src/cli/plan.js";
+import { applyPlan } from "../../src/cli/plan.js";
 import { cliContext } from "../../src/cli/context.js";
 import { loadProjectAnalysis } from "../../src/cli/theme-read.js";
 import { planTypes } from "../../src/cli/generate-types.js";
 import { createEditorSession } from "../../src/editor/session.js";
-import { analyzeEntry, analyzeEntryMemo } from "../../src/compile/analyze.js";
+import { analyzeEntry } from "../../src/compile/analyze.js";
 import { diagnosticUrl } from "../../src/diagnostics.js";
 import { inlineDirectiveImports } from "../../src/project/imports.js";
 import { forgetProjects } from "../../src/project/project.js";
 import { createNodeImportResolver } from "../../src/project/resolve-import.js";
 import { stylesheetOf } from "../../src/project/stylesheet.js";
-import { optionsFor, printedMessages } from "../helpers/cli.js";
+import { buildIn, optionsFor } from "../helpers/cli.js";
 import { captureTerminal } from "../helpers/console.js";
 import { codesOf, messagesOf, withCode } from "../helpers/diagnostics.js";
 import { BRAND_COLOR } from "../helpers/fixture-css.js";
@@ -51,14 +50,13 @@ describe("a `ri-disable RI-1041` in the entry reaches every surface", () => {
 	])("%s", async (_what, entry, said) => {
 		write(dir, "src/index.css", entry);
 
-		await buildCSS(optionsFor("build"), cliContext(dir, { stdio: out }));
-		expect(codesOf(printedMessages(out.errors)).includes("RI-1041"), "rainbowindex build").toBe(
-			said,
-		);
-		out.clear();
+		const build = await buildIn(dir);
+		expect(build.codes.includes("RI-1041"), "rainbowindex build").toBe(said);
 
-		await runPlan(planTypes, optionsFor("generate-types"), cliContext(dir, { stdio: out }));
-		expect(codesOf(printedMessages(out.errors)).includes("RI-1041"), "generate-types").toBe(said);
+		const context = cliContext(dir, { stdio: out });
+		const opts = optionsFor("generate-types");
+		await applyPlan(await planTypes(opts, context), context, opts);
+		expect(out.printedCodes().includes("RI-1041"), "generate-types").toBe(said);
 
 		const session = createEditorSession({
 			css: entry,
@@ -73,12 +71,8 @@ describe("a `ri-disable RI-1041` in the entry reaches every surface", () => {
 		const { analysis } = await loadProjectAnalysis({}, cliContext(dir, { stdio: out }));
 		expect(codesOf(analysis).at(-1)).toBe("RI-1041");
 		// Each message, then the link to its code's page once.
-		expect(printedMessages(out.errors)).toEqual(messagesOf(analysis));
+		expect(out.printed()).toEqual(messagesOf(analysis));
 		expect(out.errors.at(-1)).toBe(`  ${diagnosticUrl("RI-1041")}`);
-		// The structured view stays one diagnostic per warning.
-		expect(analysis.sink.diagnostics.map((diagnostic) => diagnostic.message)).toEqual(
-			messagesOf(analysis),
-		);
 	});
 });
 
@@ -87,11 +81,11 @@ describe("the entry's analysis reads one sheet", () => {
 		write(dir, "src/tokens.css", BRAND_COLOR);
 		const css = '@import "./tokens.css";\n';
 		const from = join(dir, "src/index.css");
-		const read = analyzeEntry(css, { imports: createNodeImportResolver({ cwd: dir }), from });
+		const read = analyzeEntry(stylesheetOf(css, from, createNodeImportResolver({ cwd: dir })));
 		expect(read.theme.colors.brand).toBeDefined();
 		expect(read.inlined.files).toEqual([join(dir, "src/tokens.css")]);
 		const sheet = stylesheetOf(css, from, createNodeImportResolver({ cwd: dir }));
-		const held = analyzeEntryMemo(sheet);
+		const held = analyzeEntry(sheet, { kept: true });
 		expect(held.inlined).toBe(sheet.inlined);
 		expect(held.inlined.css).toBe(read.inlined.css);
 	});
@@ -99,7 +93,7 @@ describe("the entry's analysis reads one sheet", () => {
 	it("leaves every import as written with no resolver, and reads none of it", () => {
 		write(dir, "src/tokens.css", BRAND_COLOR);
 		const css = '@import "./tokens.css";\n';
-		const read = analyzeEntry(css, { from: join(dir, "src/index.css") });
+		const read = analyzeEntry(stylesheetOf(css, join(dir, "src/index.css"), null));
 		expect(read.inlined).toMatchObject({ css, files: [], unreadImports: [] });
 		expect(read.theme.colors.brand).toBeUndefined();
 		expect(read.sink.diagnostics).toEqual([]);

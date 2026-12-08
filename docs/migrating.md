@@ -11,13 +11,13 @@ Nothing is overwritten. The translated entry is written beside the original as `
 
 ## Differences to expect
 
-Your classes keep resolving, and most render as they did. These are the differences you're most likely to see:
+Your classes keep resolving, and most render as they did. These are the differences you're most likely to see, and the list `migration-report.md` links rather than repeats:
 
 - **Directional utilities emit logical properties.** `pl-4` is `padding-inline-start`, not `padding-left`. Identical in LTR, mirrored in RTL.
 - **`hover:` has no `@media (hover: hover)` around it,** so it also applies on a device whose primary input can't hover.
 - **`before:` and `after:` don't set `content`.** `before:block` renders in Tailwind. Here it needs `before:content-['']`.
 - **Color tokens are one `light-dark()` declaration**, not a `:root` block plus a `.dark` block.
-- **Nothing ships unnamed.** The preset restores Tailwind's scales. Without it, only what you declare exists.
+- **Nothing ships unnamed.** The preset restores Tailwind's scales. Without it, only what you declare exists, besides the [elevation shadows](theming.md#elevation-shadows) Rainbow Index ships.
 
 [Differences from Tailwind](utilities.md#differences-from-tailwind) has the full list.
 
@@ -43,7 +43,7 @@ Tailwind v4 puts its theme in CSS and so does Rainbow Index, which makes most of
 | `--drop-shadow-glow`, `--inset-shadow-*`, `--text-shadow-*`, a bare `--drop-shadow` | one `@utility drop-shadow-glow { … }` per size, its body what `drop-shadow-[…]` compiles to |
 | `@custom-variant name (…)` | `@custom name (…)`, unless a built-in variant answers `name`: [see below](#a-variant-named-like-a-built-in) |
 | `@utility` | carried through, with `--value(<type>)` rewritten to `var(--value)` |
-| `--color-*: initial` (a cleared namespace) | one `initial` removal per token the preset ships |
+| `--color-*: initial` (a cleared namespace) | one `initial` removal per token the preset ships, and per [elevation shadow](theming.md#elevation-shadows) for `--shadow-*` |
 | `--color-red-500: initial` (one token) | `@color { red-500: initial; }` |
 | `@source` | rebased: Tailwind resolves a pattern from the stylesheet, Rainbow Index from the project root |
 
@@ -126,7 +126,7 @@ Everything below is reported in `migration-report.md`, with what to do instead.
 - **`@variant`** applied to a rule body. Write the variant on the class instead.
 - **Options on the Tailwind import.** `prefix(tw)` (there's no class prefix here), `important`, `source(…)` and `theme(…)`, and `@theme inline`.
 - **Namespaced steps and per-token descriptors.** A named `--spacing-*` step (`@spacing` sets only `base`), and a per-size `--text-lg--font-weight` or `--tracking-lg--letter-spacing`. A `--spacing-*` property is still written into `:root`, so your own `var(--spacing-header)` keeps resolving. What it doesn't get is an `h-header` utility.
-- **A cleared namespace with no tokens to remove.** `--drop-shadow-*: initial`, and the 2 other families the preset ships as `@utility` blocks: an `@utility` is deleted rather than removed, so there's no removal to write. `--*: initial`, which cleared Tailwind's whole default theme, is the same answer one step up: delete the preset import and only your own directives exist. Both are reported with that as the step.
+- **A cleared namespace with no tokens to remove.** `--drop-shadow-*: initial`, and the 2 other families the preset ships as `@utility` blocks: an `@utility` is deleted rather than removed, so there's no removal to write. `--*: initial`, which cleared Tailwind's whole default theme, is the same answer one step up: delete the preset import. The elevation shadows, which Rainbow Index ships without the preset, get one `initial` removal each, so your own directives are all that's left. Both are reported with that as the step.
 - **A clear of something built in rather than shipped.** `--font-*` and `--font-sans` (an undeclared `@font` slot falls back to the system stack), `--spacing` and `--spacing-*` (`@spacing` has a built-in base step, and `base: initial` isn't a length), `--container-*` (the ladder is built in) and the `white` and `black` half of `--color-*`, which are color keywords rather than `@color` entries. The removals a `--color-*: initial` does reach are still written. What no removal reaches is reported, so `font-sans`, `p-4`, `max-w-sm` and `bg-white` still resolving is something you read rather than discover.
 - **`@source not inline(…)`**, and brace expansion inside `inline(…)`: each word is added as written, so `inline("p-{1,2}")` is reported rather than expanded.
 

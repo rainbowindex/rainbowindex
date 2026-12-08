@@ -6,7 +6,6 @@
  * so IO-free consumers (the `rainbowindex/editor` entry, browser bundles) can
  * import activation checks without pulling the directive resolver — whose graph
  * reaches Node-only font machinery — into their module graph.
- * __tests__/directives/activation.test.ts holds that list.
  *
  * Every question here is answered from one walk of the text
  * ({@link activationProfile}), which a caller asking several of them of one
@@ -15,7 +14,7 @@
 
 import { isCSSAtRuleNamed } from "../css/at-rules.js";
 import { readImportTarget } from "../css/imports.js";
-import type { Span } from "../css/top-level.js";
+import type { Span } from "../diagnostics.js";
 import { BoundedMap } from "../memo.js";
 import { walkStylesheet } from "./at-rules.js";
 import {
@@ -44,8 +43,8 @@ interface ActivationAtRule {
 /**
  * Every at-rule in `src`, in order, outside comments and strings — the walk
  * every question below is answered from. An `@apply` is one as PostCSS reads it.
- * Held for the last text asked about: the compiler asks several of them of one
- * stylesheet in a row (compile/analyze.ts, project/entry-kind.ts).
+ * Held for the last text asked about, since several of them are asked of one
+ * stylesheet in a row.
  */
 function activationProfile(src: string): readonly ActivationAtRule[] {
 	return PROFILES.getOrCreate(src, (text) => {
@@ -129,8 +128,8 @@ export function entryActivationSource(src: string): string | null {
  *
  * That import is the one statement in the language that means "build a
  * stylesheet here" and nothing else — every documented entry carries it, and
- * nothing that only consumes a theme has a reason to. {@link referenceSettlesKind}
- * reads it as the signal it is.
+ * nothing that only consumes a theme has a reason to, so it is read as the
+ * signal it is.
  */
 export function hasRIImportActivation(src: string): boolean {
 	return activationProfile(src).some(importsRI);

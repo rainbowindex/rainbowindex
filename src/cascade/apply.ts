@@ -4,9 +4,7 @@
  * compile pipeline's check of a stylesheet's own `@apply`. One step — check the
  * list, resolve each class, report what does not resolve, put the rest in
  * cascade order ({@link resolveAppliedClasses}) — so no two of them can differ
- * in any of it. The two that emit then sort the classes into the rules they
- * share ({@link bucketAppliedClasses}), so a stylesheet rule and a utility's
- * body put the same classes in the same rules.
+ * in any of it. Where the classes then go is the plan's (cascade/apply-plan.ts).
  *
  * Each takes the classes already parsed, and the utility layer as the surface
  * holds it ({@link AppliedUtilities}): the cascade sits below that layer and
@@ -15,7 +13,7 @@
  */
 
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
-import type { CSSDeclaration, DeclarationTree, UtilityResult } from "../utilities/result.js";
+import type { UtilityResult } from "../utilities/result.js";
 import type { ParsedUtility } from "../utilities/result.js";
 import { type Diagnostic, diagnostic } from "../diagnostics.js";
 import type { Report } from "../report.js";
@@ -26,7 +24,6 @@ import {
 	type UnresolvedClass,
 	unknownVariant,
 } from "./resolve-class.js";
-import type { VariantWrapper } from "./wrappers.js";
 
 /**
  * The utility layer as an applied class list reads it, handed down by the
@@ -117,103 +114,4 @@ export function resolveAppliedClasses(
 		if (found !== null) report.report(found);
 	}
 	return { applied: applied.sort((a, b) => compareCascadeKeys(a.order, b.order)), failed };
-}
-
-/** The classes whose variant wrappers emit one rule, and what that rule holds. */
-export interface VariantBucket extends DeclarationTree {
-	wrappers: readonly VariantWrapper[];
-	/** The child selector its classes declare under, which every class in it shares. */
-	readonly nestedSelector?: string;
-}
-
-/**
- * One statement's resolved classes by the rule their declarations are emitted
- * in: the rule the statement stands in, a rule under a built-in's child
- * selector (`divide-*`, `space-*`), or a variant rule.
- *
- * The classes arrive in cascade order ({@link resolveAppliedClasses}), so every
- * bucket fills in that order, and the variant buckets are created in it: one
- * rule per variant stack, placed where its earliest class is — `@apply md:p-8
- * sm:p-2` emits the sm rule first, as a class attribute does, so md still wins
- * from md up. Within a class, declarations keep the order its generator wrote.
- *
- * The buckets are one statement's, and cascade order is the order inside one:
- * each surface emits a statement's rules after those of the statements before
- * it in the same rule, so across `@apply` lines the order they are written
- * decides — `@a hover:…; @a active:…;` puts the press after the pointer.
- */
-export interface AppliedBuckets {
-	base: DeclarationTree;
-	nested: Map<string, CSSDeclaration[]>;
-	variants: Map<string, VariantBucket>;
-}
-
-/**
- * Sort one statement's classes into the rules they emit
- * ({@link AppliedBuckets}), for a stylesheet `@apply`
- * (integrations/postcss/apply.ts) and a custom utility's body
- * (cascade/custom-body.ts), so `refused:(a b)` is one rule on both, and neither
- * can come to emit the classes of one variant as two.
- */
-export function bucketAppliedClasses(applied: readonly ResolvedClass[]): AppliedBuckets {
-	const buckets: AppliedBuckets = {
-		base: { declarations: [], nested: [] },
-		nested: new Map(),
-		variants: new Map(),
-	};
-	for (const { result, wrappers } of applied) {
-		const { declarations, nestedSelector } = result;
-		if (wrappers.length === 0 && nestedSelector === undefined) {
-			buckets.base.declarations.push(...declarations);
-			buckets.base.nested.push(...result.nested);
-		} else if (wrappers.length === 0 && nestedSelector !== undefined) {
-			// `nestedSelector` comes only from built-ins, which carry no nested blocks.
-			let list = buckets.nested.get(nestedSelector);
-			if (!list) {
-				list = [];
-				buckets.nested.set(nestedSelector, list);
-			}
-			list.push(...declarations);
-		} else {
-			const key = variantKey(wrappers, nestedSelector);
-			let bucket = buckets.variants.get(key);
-			if (!bucket) {
-				bucket = { wrappers, nestedSelector, declarations: [], nested: [] };
-				buckets.variants.set(key, bucket);
-			}
-			bucket.declarations.push(...declarations);
-			bucket.nested.push(...result.nested);
-		}
-	}
-	return buckets;
-}
-
-/**
- * What of a wrapper is in {@link variantKey}: everything that changes what it
- * emits or how `@apply` treats it — the selector, the at-rule,
- * `@starting-style`, the group or peer test, and the `alternate` a `dark:` under
- * the appearance strategy emits — as `[selector, atRule, startingStyle,
- * relational, alternate]`, null where the form has none. A switch over every
- * form, so a form added to {@link VariantWrapper} is a type error here until it
- * is decided. A state keys as the selector it is a reading of: what the
- * selector says when that is all it says emits nothing of its own.
- */
-function keyFieldsOf(w: VariantWrapper): unknown[] {
-	switch (w.kind) {
-		case "state":
-			return [w.selector, null, null, null, null];
-		case "selector":
-			return [w.selector, null, null, w.relational ?? null, null];
-		case "at-rule":
-			return [w.selector ?? null, w.atRule, null, null, null];
-		case "starting-style":
-			return [null, null, true, null, null];
-		case "alternate":
-			return [w.selector, null, null, null, keyFieldsOf(w.alternate)];
-	}
-}
-
-/** The bucket a class's variant rule joins: classes whose wrappers emit the same rule share one. */
-function variantKey(wrappers: readonly VariantWrapper[], nestedSelector?: string): string {
-	return JSON.stringify([wrappers.map(keyFieldsOf), nestedSelector ?? null]);
 }

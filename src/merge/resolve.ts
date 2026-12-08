@@ -26,18 +26,19 @@ import {
 	takesHint,
 } from "../vocabulary/roots.js";
 import {
-	COLOR_OR_OWN_ROOTS,
-	type ColorOrOwnRoot,
-	namedColorOrOwn,
-} from "../vocabulary/root-readings.js";
-import {
 	type ArbitraryParts,
 	arbitraryParts,
 	headOf,
 	isUnreadable,
 } from "../vocabulary/arbitrary.js";
 import { isColorValue } from "../vocabulary/colors.js";
-import { arbitraryRole } from "../vocabulary/own-value.js";
+import {
+	arbitraryRole,
+	COLOR_OR_OWN_ROOTS,
+	type ColorOrOwnRoot,
+	namedColorOrOwn,
+} from "../vocabulary/own-value.js";
+import { NON_COLOR_TYPES } from "../vocabulary/value-types.js";
 import {
 	isFontFamilyValue,
 	isGradientPositionValue,
@@ -110,7 +111,7 @@ const isNamedColor: ValueTest = (value, snapshot) => isColorValue(value, null, s
 
 /**
  * A colour-or-width root — border and its sides, outline, stroke, decoration,
- * the rings — read as its row reads it (vocabulary/root-readings.ts): an
+ * the rings — read as its row reads it (vocabulary/own-value.ts): an
  * arbitrary value is the colour or the root's own as `arbitraryRole` tells them
  * apart, and a named value is asked the colour and the ladder's step in the
  * row's order, and guessed when it is neither (`otherwise`): with no theme,
@@ -139,7 +140,7 @@ const colorOnly: ValueReading = (_value, _snapshot, parts) =>
 /**
  * The shadow families: a whole shadow, or its color. A shadow has no arbitrary
  * value type to infer, so the split is "does this read as a color"
- * (`shadow`, vocabulary/own-value.ts) — `shadow-[red]` is the color and `shadow-[0_0_2px_red]`
+ * (`any`, vocabulary/own-value.ts) — `shadow-[red]` is the color and `shadow-[0_0_2px_red]`
  * the shadow, where Tailwind 4.3.3 draws the same line. A named value is the
  * colour when it names one. Their own value takes an alpha, because it has a
  * color of its own for the alpha to reach.
@@ -153,7 +154,7 @@ function colorOrShadow(hasInitial: boolean): ValueReading {
 		const color =
 			parts === null
 				? (hasInitial && value === "initial") || isNamedColor(value, snapshot)
-				: arbitraryRole(parts, "shadow") === "color";
+				: arbitraryRole(parts, "any") === "color";
 		return color ? "color" : "value";
 	};
 }
@@ -164,12 +165,13 @@ function colorOrShadow(hasInitial: boolean): ValueReading {
  * (utilities/effects/masks.ts): the class is the stop's color at that alpha, or
  * nothing when the value does not read as a color. A custom property is the
  * position's, as Tailwind reads it, so `mask-linear-from-(--x)/50` is nothing:
- * the stop's colour reads the value as a shadow's does (`shadow`,
- * vocabulary/own-value.ts), as the engine's colour target does.
+ * a value that reads as a colour is the stop's colour, and anything else is the
+ * stop's own (`any`, vocabulary/own-value.ts), as the engine's colour target
+ * reads it.
  */
 const maskStop: ValueReading = (value, _snapshot, parts) => {
 	if (parts !== null && parts.modifier !== null) {
-		return arbitraryRole(parts, "shadow") === "color" ? "color" : null;
+		return arbitraryRole(parts, "any") === "color" ? "color" : null;
 	}
 	return isMaskStopPositionValue(value, parts) ? "position" : "color";
 };
@@ -193,7 +195,7 @@ const READINGS: Readonly<Record<string, ValueReading>> = {
 	text: (value, snapshot, parts) => {
 		const base = beforeModifier(value);
 		if (parts === null && snapshot.textSizes.has(base)) return "size";
-		if (parts === null || arbitraryRole(parts, "text") === "color") return "color";
+		if (parts === null || arbitraryRole(parts, NON_COLOR_TYPES.text) === "color") return "color";
 		return base === value ? "font-size" : "size";
 	},
 	// Font-stack-shaped arbitraries (font-[Georgia,_serif]) are the family,

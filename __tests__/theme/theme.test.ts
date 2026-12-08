@@ -1,45 +1,21 @@
 /**
  * What a theme is before any directive runs (theme/defaults.ts): the colour
- * palette and the spacing base, and no named scale; dark mode and the
- * preflight at their defaults, and nothing else settled.
+ * palette, the spacing base and the elevation shadows, and no other named
+ * scale; dark mode and the preflight at their defaults, and nothing else
+ * settled.
  */
 
 import { describe, expect, it } from "vitest";
 import { resolveDirectives } from "../../src/directives/resolver.js";
 import { defaultTheme } from "../../src/theme/defaults.js";
-import { DEFAULT_COLORS } from "../../src/theme/colors.js";
-import { splitColorStop } from "../../src/vocabulary/colors.js";
+import { DEFAULT_COLORS } from "../../src/theme/color/colors.js";
+import { DEFAULT_SHADOWS } from "../../src/theme/elevation.js";
+import { VALUE_TEXT } from "../../src/css/lexer.js";
+import { splitTopLevel } from "../../src/css/top-level.js";
 import { DEFAULT_DARK_CONFIG } from "../../src/theme/dark-mode.js";
 import { DEFAULT_PREFLIGHT } from "../../src/theme/preflight.js";
 import { rows } from "../helpers/rows.js";
 import { NEUTRAL } from "../helpers/fixture-colors.js";
-
-describe("splitColorStop", () => {
-	it("reads a stop from 1 to 999", () => {
-		expect(splitColorStop("grey-1")).toEqual(["grey", 1]);
-		expect(splitColorStop("grey-276")).toEqual(["grey", 276]);
-		expect(splitColorStop("grey-999")).toEqual(["grey", 999]);
-		expect(splitColorStop("card-2x-100")).toEqual(["card-2x", 100]);
-	});
-
-	it("reads no stop from 0, 1000, a leading zero or a name with no number", () => {
-		// The poles are paper and ink, and a stop is written without a leading
-		// zero, as the class grammar reads it (vocabulary/colors.ts).
-		for (const name of [
-			"grey-0",
-			"grey-1000",
-			"grey-0450",
-			"grey-5e2",
-			"grey-50.5",
-			"grey",
-			"-500",
-			// The palette is a CSS name, what `@color` admits as a key.
-			"a.b-500",
-		]) {
-			expect(splitColorStop(name)).toBeNull();
-		}
-	});
-});
 
 describe("DEFAULT_COLORS", () => {
 	it("ships only the achromatic theme palette", () => {
@@ -57,8 +33,8 @@ describe("the scales defaultTheme() starts with", () => {
 	const start = defaultTheme();
 
 	// Every field of the theme ships empty — every token comes from a directive —
-	// but the two defaults, so a field a theme gains is held to it on the day it
-	// lands. That no class answers a token a bare theme lacks is
+	// but the shipped defaults, so a field a theme gains is held to it on the day
+	// it lands. That no class answers a token a bare theme lacks is
 	// no-default-scales.test.ts's, end to end.
 	describe("ships no named scale", () => {
 		rows(
@@ -69,6 +45,7 @@ describe("the scales defaultTheme() starts with", () => {
 			{
 				spacing: "the spacing base ships (below)",
 				colors: "the achromatic palette ships (below)",
+				shadows: "the elevation shadows ship (below)",
 				darkConfig: "no scale: dark mode's settings, at their defaults (below)",
 				preflight: "no scale: the preflight's categories, at their defaults (below)",
 				corner: "no scale: no corner shape until @rounded names one",
@@ -89,6 +66,60 @@ describe("the scales defaultTheme() starts with", () => {
 	});
 });
 
+describe("the elevation shadows", () => {
+	const layersOf = (name: string): string[] =>
+		splitTopLevel(DEFAULT_SHADOWS[name] ?? "", ",", VALUE_TEXT).map((layer) => layer.trim());
+	/** The layers that lift the box: every layer but the inset ones and the 1px edges. */
+	const dropsOf = (name: string): string[] =>
+		layersOf(name).filter(
+			(layer) => !layer.startsWith("inset ") && !layer.startsWith("0 0 0 1px "),
+		);
+	const STEPS = ["1", "2", "3", "4", "5", "6", "7"];
+
+	it("are px, the steps 1 to 7 and the inset steps 1 and 2", () => {
+		expect(new Set(Object.keys(DEFAULT_SHADOWS))).toEqual(
+			new Set(["px", ...STEPS, "1-inset", "2-inset"]),
+		);
+	});
+
+	it("stack one drop a step, so a step's number is how many drops it holds", () => {
+		expect(dropsOf("px")).toEqual([]);
+		for (const step of STEPS) expect(dropsOf(step), step).toHaveLength(Number(step));
+		for (const step of STEPS.slice(1)) {
+			expect(dropsOf(step).slice(0, -1), step).toEqual(dropsOf(String(Number(step) - 1)));
+		}
+		expect(dropsOf("1-inset")).toEqual(dropsOf("1"));
+		expect(dropsOf("2-inset")).toEqual(dropsOf("2"));
+	});
+
+	it("give every layer a light and a dark colour, so a step follows color-scheme on its own", () => {
+		for (const [name, value] of Object.entries(DEFAULT_SHADOWS)) {
+			for (const layer of layersOf(name))
+				expect(layer, `${name}: ${value}`).toMatch(/ light-dark\(.+\)$/);
+		}
+	});
+
+	it("draw the light mode's hairline outside the box, and inside it on an inset step", () => {
+		const outside = "0 0 0 1px light-dark(oklch(0 0 0 / 0.06), oklch(0 0 0 / 0))";
+		const inside = "inset 0 0 0 1px light-dark(oklch(0 0 0 / 0.06), oklch(1 0 0 / 0.06))";
+		for (const step of ["px", ...STEPS]) {
+			expect(layersOf(step), step).toContain(outside);
+			expect(layersOf(step), step).not.toContain(inside);
+		}
+		for (const step of ["1-inset", "2-inset"]) {
+			expect(layersOf(step), step).toContain(inside);
+			expect(layersOf(step), step).not.toContain(outside);
+		}
+	});
+
+	it("are copied into each theme from a frozen scale", () => {
+		expect(Object.isFrozen(DEFAULT_SHADOWS)).toBe(true);
+		const start = defaultTheme();
+		expect(start.shadows).not.toBe(DEFAULT_SHADOWS);
+		expect(start.shadows).toEqual(DEFAULT_SHADOWS);
+	});
+});
+
 describe("defaultTheme()", () => {
 	it("is what a stylesheet with no directives resolves to, every field of it", () => {
 		expect(defaultTheme()).toEqual(resolveDirectives([]));
@@ -102,11 +133,26 @@ describe("defaultTheme()", () => {
 	});
 
 	it("is a fresh copy every call, which nothing two themes share can change", () => {
-		const a = defaultTheme();
-		const b = defaultTheme();
+		const a: Record<string, unknown> = defaultTheme();
+		const b: Record<string, unknown> = defaultTheme();
 		expect(a).not.toBe(b);
 		expect(a.darkConfig).not.toBe(DEFAULT_DARK_CONFIG);
 		expect(a.preflight).not.toBe(DEFAULT_PREFLIGHT);
-		expect(a.customUtilities).not.toBe(b.customUtilities);
+		// Every field that holds an object — a scale, a list, a config — is each
+		// theme's own.
+		const objects = Object.keys(a).filter(
+			(field) => typeof a[field] === "object" && a[field] !== null,
+		);
+		expect(objects).toEqual(
+			expect.arrayContaining([
+				"colors",
+				"spacing",
+				"shadows",
+				"fonts",
+				"darkConfig",
+				"customUtilities",
+			]),
+		);
+		expect(objects.filter((field) => a[field] === b[field])).toEqual([]);
 	});
 });

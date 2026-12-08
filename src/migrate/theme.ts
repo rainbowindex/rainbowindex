@@ -10,18 +10,18 @@
  * theme-place.ts's.
  *
  * {@link readTailwindTheme} is how the preset generator reads Tailwind's own
- * `theme.css` too (scripts/lib/tailwind-theme.mjs), so the preset and a migrated
- * project agree on what every declaration says.
+ * `theme.css` too, so the preset and a migrated project agree on what every
+ * declaration says.
  */
 
-import { trimCSSWhitespace } from "../chars.js";
+import { trimCSSWhitespace } from "../css/whitespace.js";
 import { scanAtRules } from "../css/at-rules.js";
 import { commentsIn, firstCode, withoutComments } from "../css/comments.js";
 import { STYLESHEET } from "../css/lexer.js";
-import { type Declaration as CSSDeclaration, parseDeclaration } from "../css/rule-body.js";
+import { type Declaration, parseDeclaration } from "../css/rule-body.js";
 import { splitTopLevel } from "../css/top-level.js";
 import { BARE_SCALE_KEY } from "../theme/scales.js";
-import type { Declaration, Keyframes, ShadowFamily } from "./model.js";
+import type { Keyframes, ShadowFamily, ThemeDeclaration } from "./model.js";
 import { type ShadowKey, shadowKey } from "./shadows.js";
 import type { NamespaceStepKind } from "./steps.js";
 
@@ -71,7 +71,7 @@ const UNSUPPORTED_NAMESPACES: ReadonlyArray<{
 
 /** A `@theme` body, read. */
 interface ThemeBody {
-	readonly declarations: readonly Declaration[];
+	readonly declarations: readonly ThemeDeclaration[];
 	readonly keyframes: readonly Keyframes[];
 	/** At-rules and statements with no translation, as written. */
 	readonly carried: readonly string[];
@@ -119,7 +119,7 @@ export function readThemeBody(body: string): ThemeBody {
 
 	// Each declaration as it is read, with the comments that belong to it so far:
 	// one on the line a declaration ended on is that declaration's.
-	const read: Array<{ declaration: CSSDeclaration; before: string[]; after: string[] }> = [];
+	const read: Array<{ declaration: Declaration; before: string[]; after: string[] }> = [];
 	for (const statement of splitTopLevel(rest, ";", STYLESHEET)) {
 		const code = trimCSSWhitespace(withoutComments(statement, STYLESHEET));
 		// A declaration is read as every declaration is (css/rule-body.ts): CSS

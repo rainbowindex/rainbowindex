@@ -12,9 +12,9 @@ import { createClassInspector } from "../engine/inspector.js";
 import { MISSING } from "../project/file-miss.js";
 import { inlineDirectiveImports } from "../project/imports.js";
 import type { ImportResolver } from "../project/resolver.js";
+import { stylesheetOf } from "../project/stylesheet.js";
 import { hasUnreadImport } from "./imports.js";
 import { animatedNames } from "./keyframes.js";
-import type { ClassCheck } from "./report.js";
 
 /**
  * Whether anything the entry imports animates with a given `@keyframes` name —
@@ -61,6 +61,22 @@ export interface AuthoredClasses {
 	readonly files: number;
 }
 
+/** How the project's own classes fare against the migrated theme. */
+export interface ClassCheck {
+	/**
+	 * Whether `rainbowindex/tailwind.css` was read. It carries Tailwind's own
+	 * scales, and without it every `text-sm` and `shadow-md` in the project
+	 * reads as unresolved — a report that would be alarming and wrong — so the
+	 * check is made only when it was.
+	 */
+	readonly presetResolved: boolean;
+	/** The classes that do not resolve, grouped by why. */
+	readonly rejected: ReadonlyMap<string, readonly string[]>;
+	/** How many distinct classes were checked, and across how many files. */
+	readonly scanned: number;
+	readonly files: number;
+}
+
 /**
  * The `authored` classes checked against the migrated entry `css`, read as the
  * file it is about to be at `from`, with its imports.
@@ -76,7 +92,7 @@ export function checkClasses(
 	read: { readonly from: string; readonly imports: ImportResolver },
 	{ classes, files }: AuthoredClasses,
 ): ClassCheck {
-	const analysis = analyzeEntry(css, read);
+	const analysis = analyzeEntry(stylesheetOf(css, read.from, read.imports));
 	const presetResolved = !analysis.inlined.unreadImports.some(
 		({ specifier }) => classifySpecifier(specifier) === "preset",
 	);

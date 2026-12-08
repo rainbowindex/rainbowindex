@@ -87,7 +87,7 @@ export default function App() {
 
 ### What doesn't ship by default
 
-The package ships 2 scales: the neutral `theme` color and the `0.25rem` spacing base. Breakpoints, text sizes, weights, leading, tracking, radii, shadows, blur, easing, animations and fluid ranges start empty, so `sm:flex`, `text-lg`, `font-bold`, `shadow-md` and `rounded-lg` compile to nothing until a directive names them. The fixed color names `black`, `white`, `paper`, `ink`, `transparent`, `current` and `inherit` are always there, and `blue-500` doesn't exist until you declare it.
+The package ships 3 scales: the neutral `theme` color, the `0.25rem` spacing base and an [elevation scale](docs/theming.md#elevation-shadows) of shadows that follows light and dark: `shadow-px` and `shadow-1` to `shadow-7`. Breakpoints, text sizes, weights, leading, tracking, radii, blur, easing, animations, fluid ranges and every other shadow name start empty, so `sm:flex`, `text-lg`, `font-bold`, `shadow-md` and `rounded-lg` compile to nothing until a directive names them. The fixed color names `black`, `white`, `paper`, `ink`, `transparent`, `current` and `inherit` are always there, and `blue-500` doesn't exist until you declare it.
 
 An unknown variant warns with `[RI-1004]`. An unknown utility gets no warning from the build, so install the extension or turn on the lint rules. See [When a class doesn't resolve](docs/getting-started.md#when-a-class-doesnt-resolve).
 
@@ -385,7 +385,7 @@ const session = createEditorSession({ css: themeCss });
 
 session.diagnostics;                     // positioned problems in the CSS input
 session.inspector.validate("felx");      // { ok: false, reason: "unknown-utility", offender: "felx", suggestion: "flex" }
-session.inspector.explain("px-4");       // parsed structure, generated CSS and sort key
+session.inspector.explain("px-4");       // parsed structure, declarations, selector and generated CSS
 session.enumerate();                     // ~5,900 probe-verified completions, plus templates
 session.analyzeMerge(["px-2", "px-4"]);  // which classes ri() drops, and what overrode them
 session.swatch("brand", 500);            // light and dark oklch and hex, for completions
@@ -428,7 +428,7 @@ Warnings are deduplicated per compile and capped at 200, with the last 20 slots 
 
 ## Benchmarks
 
-Measured against a generated 10,000-file codebase (12.75 MB of source, 13,507 distinct classes), with Rainbow Index loading its Tailwind preset so all 3 engines compile the same strings. The note under the table says which run each column comes from.
+Measured against a generated 10,000-file codebase (12.75 MB of source, 13,507 distinct classes), with Rainbow Index loading its Tailwind preset so all 3 engines compile the same strings. The note under the table says when and where each column was measured.
 
 | Engine | Cold build | Rebuild (watched) | Rebuild (unchanged) | Rebuild (1 file) | Scan only | Output | Peak RSS |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -438,7 +438,7 @@ Measured against a generated 10,000-file codebase (12.75 MB of source, 13,507 di
 
 **Rainbow Index produces the smallest stylesheet of the 3, and Tailwind beats it on every timing.** On a cold build the gap to Tailwind is about 2.6×, and on a watched rebuild, what you pay when you save a file, it's about 3.3×. Against UnoCSS, Rainbow Index wins cold build, output size and peak memory, and UnoCSS wins every rebuild column and the scan. Peak memory against Tailwind is a tie: 358 MB against 357 MB is noise, not a result.
 
-**Where these numbers come from.** **Output** doesn't depend on the machine, so that column is the current one, measured 2026-09-18: 954,219 bytes for rainbowindex, 1,054,402 for Tailwind, 1,051,111 for UnoCSS. The recorded runs measured 982 KB (1,005,466 bytes) for rainbowindex, so the 5.1% drop postdates them. Tailwind's and UnoCSS's byte counts are unchanged across all 3 runs. Every **timing** and the **peak RSS** column is the 2026-09-07 record: an Apple M4 (10 cores) on Node.js 24.20.0. Treat them as the shape of the gap, not as what today's compiler does on your hardware. Timings only compare within one run, and the next recorded run replaces the table whole.
+**Where these numbers come from.** **Output** doesn't depend on the machine, so that column is the current one, measured 2026-09-18: 954,219 bytes for rainbowindex, 1,054,402 for Tailwind, 1,051,111 for UnoCSS. Every **timing** and the **peak RSS** column comes from one run of `pnpm bench` on 2026-09-07, on an Apple M4 (10 cores) with Node.js 24.20.0. That run measured 982 KB (1,005,466 bytes) for rainbowindex, so the 5.1% drop came after it, and the same byte counts as today for Tailwind and UnoCSS. The run isn't kept in the repository: `pnpm bench` writes its own to `bench/results/`, on your machine. Treat the timings as the shape of the gap, not as what today's compiler does on your hardware. Timings only compare within one run, so a new run replaces the table whole.
 
 **Rebuild (watched)** is the column that describes a dev server. Each engine runs its own watch path over the tree on disk and is told which file changed. The other 2 rebuild columns hand each engine the whole file list on every iteration, which compares full-rebuild cost fairly and models a dev server badly. Rainbow Index's 138 ms is an upper bound: watch mode also drops a per-file `stat()` worth about 24 ms of it, which the harness can't reach through public API.
 
@@ -464,7 +464,7 @@ pnpm bench --sizes=1k,10k
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, the test layout, how to add a utility and how `RI-NNNN` codes are allocated. Security reports go through [SECURITY.md](SECURITY.md).
 
-[docs/stability.md](docs/stability.md) says what's already a contract before 1.0, what warning a change gives you and which runtimes are supported.
+[docs/stability.md](docs/stability.md) says what's a contract under semver, what warning a change gives you and which runtimes are supported.
 
 ## License
 

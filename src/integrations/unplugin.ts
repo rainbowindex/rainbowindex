@@ -14,25 +14,24 @@
  *
  * The snapshot comes off disk rather than out of a `transform` hook, because
  * these bundlers hand CSS to a loader chain this plugin is not part of: the
- * project's entry, found and read through the Node reading of `cwd`
- * (project/project.ts) — the one `rainbowindex generate-snapshot` and a
- * PostCSS plugin given no `aliases` read through — so they publish one theme.
+ * client theme (compile/client-theme.ts) of the project's entry, found and read
+ * through the Node reading of `cwd` (project/project.ts), as a PostCSS plugin
+ * given no `aliases` reads it, so the two publish one theme.
  */
 
 import { createUnplugin, type UnpluginFactory, type UnpluginInstance } from "unplugin";
 import { clientTheme } from "../compile/client-theme.js";
 import { nodeReading } from "../project/project.js";
-import { type OptionFields, readOptions } from "./options.js";
+import { type OptionFields, projectRoot, readIntegrationOptions } from "./options.js";
 import { moduleFile, SNAPSHOT_IDS, snapshotModule } from "./snapshot-module.js";
 
 const SNAPSHOT = SNAPSHOT_IDS.unplugin;
 
 export interface RainbowIndexUnpluginOptions {
 	/**
-	 * The project the CSS entries are found under: the name the PostCSS plugin
-	 * and the lint rules give the same option. Absolute, or relative to the
-	 * directory the bundler runs in, which is also the default: every one of
-	 * these bundlers is invoked from the project.
+	 * The project the CSS entries are found under: absolute, or relative to the
+	 * directory the bundler runs in, which is also the default, since every one
+	 * of these bundlers is invoked from the project.
 	 */
 	cwd?: string;
 }
@@ -43,7 +42,7 @@ export interface RainbowIndexUnpluginOptions {
  * stops the plugin where it is made, with RI-0002.
  */
 const OPTION_FIELDS: OptionFields<RainbowIndexUnpluginOptions> = {
-	cwd: "string",
+	cwd: "project folder",
 };
 
 /**
@@ -77,12 +76,12 @@ const keepSnapshotModule = (compiler: { options: { module: { rules: unknown[] } 
 export const unpluginFactory: UnpluginFactory<RainbowIndexUnpluginOptions | undefined> = (
 	given,
 ) => {
-	const options = readOptions<RainbowIndexUnpluginOptions>(
+	const options = readIntegrationOptions<RainbowIndexUnpluginOptions>(
 		given,
 		OPTION_FIELDS,
 		"rainbowindex bundler plugin option",
 	);
-	const reading = nodeReading(options.cwd ?? process.cwd());
+	const reading = nodeReading(projectRoot(options.cwd));
 	const snapshot = snapshotModule(SNAPSHOT);
 
 	return {
@@ -90,7 +89,7 @@ export const unpluginFactory: UnpluginFactory<RainbowIndexUnpluginOptions | unde
 		enforce: "post",
 
 		resolveId(id: string) {
-			return id === SNAPSHOT.id ? SNAPSHOT.resolvedId : null;
+			return snapshot.resolveId(id);
 		},
 
 		loadInclude(id: string) {

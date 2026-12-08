@@ -1,14 +1,52 @@
 /**
- * The memo shapes the engine, the compile pipeline and `ri()` share — the one
- * home of a cache policy: one value per key object, held weakly; a map that
- * makes room at its cap; and a two-generation map that keeps its hot keys.
+ * The memo shapes and their cache policies: one value per key object, held
+ * weakly; a map that makes room at its cap; a bounded map per key object; a
+ * two-generation map that keeps its hot keys; and a value computed on its
+ * first read. Each memo that computes on a miss takes the one get-or-compute
+ * step, {@link getOrCreate}, so a computed `undefined` is held everywhere.
  *
- * The theme-keyed memos rest on one contract: a resolved theme object is never
- * mutated after it is built, and a rebuild that reads byte-identical CSS gets
- * the same object back. That contract has one home, the paragraph above
- * `analyzeProjectCSSMemo` in compile/analyze.ts; every cache here is keyed on
- * it and none restates it.
+ * A memo keyed on an object is only as right as that object is unchanging: a
+ * key here is an object nothing mutates once it is built, a resolved theme
+ * above all.
  */
+
+/** What {@link getOrCreate} reads and writes: a `Map`, a `WeakMap`, a {@link BoundedMap}. */
+export interface MemoStore<K, V> {
+	get(key: K): V | undefined;
+	has(key: K): boolean;
+	set(key: K, value: V): unknown;
+}
+
+/**
+ * The value under `key` in `store`, computed and stored the first time the key
+ * is read. A computed `undefined` is stored like any other value, so it is not
+ * computed again.
+ */
+export function getOrCreate<K, V>(store: MemoStore<K, V>, key: K, compute: (key: K) => V): V {
+	let value = store.get(key);
+	if (value === undefined && !store.has(key)) {
+		value = compute(key);
+		store.set(key, value);
+	}
+	return value as V;
+}
+
+/**
+ * A value computed the first time it is read, and the same value after: for
+ * one a module would otherwise build at load, or keep in a `let` of its own.
+ * A compute that throws is tried again on the next read.
+ */
+export function lazy<T>(compute: () => T): () => T {
+	let computed = false;
+	let value: T;
+	return () => {
+		if (!computed) {
+			value = compute();
+			computed = true;
+		}
+		return value;
+	};
+}
 
 /**
  * One value per key object, computed the first time the object is seen and
@@ -17,14 +55,20 @@
  */
 export function weakMemo<K extends object, V>(compute: (key: K) => V): (key: K) => V {
 	const memo = new WeakMap<K, V>();
-	return (key) => {
-		let value = memo.get(key);
-		if (value === undefined && !memo.has(key)) {
-			value = compute(key);
-			memo.set(key, value);
-		}
-		return value as V;
-	};
+	return (key) => getOrCreate(memo, key, compute);
+}
+
+/**
+ * A {@link BoundedMap} of at most `cap` entries per key object, made the first
+ * time the object is asked for and dropped with it ({@link weakMemo}): the
+ * cache for answers about an object nothing mutates — a resolved theme above
+ * all — asked under keys of their own, such as class names and variants, which
+ * may be unbounded.
+ */
+export function perThemeCache<Owner extends object, K, V>(
+	cap: number,
+): (owner: Owner) => BoundedMap<K, V> {
+	return weakMemo(() => new BoundedMap<K, V>(cap));
 }
 
 /** How a {@link BoundedMap} makes room for a new key at its cap. */
@@ -71,14 +115,9 @@ export class BoundedMap<K, V> extends Map<K, V> {
 		return super.set(key, value);
 	}
 
-	/** The value under `key`, computed and stored the first time the key is read. */
+	/** The value under `key`, computed and stored the first time the key is read ({@link getOrCreate}). */
 	getOrCreate(key: K, compute: (key: K) => V): V {
-		let value = this.get(key);
-		if (value === undefined && !this.has(key)) {
-			value = compute(key);
-			this.set(key, value);
-		}
-		return value as V;
+		return getOrCreate(this, key, compute);
 	}
 }
 

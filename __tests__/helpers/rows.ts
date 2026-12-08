@@ -14,17 +14,19 @@
  * `toEqual` on a record ignores key order, and order is part of what a family
  * writes — a slot before the chain that reads it, the prefixed spelling before
  * the standard one, the width before the height — so the kit compares the
- * declarations as entries, and a row written out of order fails. The order of
- * rules in emitted text is held the same way ({@link expectInOrder}): a pair of
- * `indexOf` calls passes when the text it is about is missing.
+ * declarations as entries, and a row written out of order fails.
+ *
+ * A rule held over a list rather than a table — every class a sweep writes —
+ * is one list of what broke it ({@link faults}), asserted empty: the failure
+ * names every offender, not the first.
  */
 
 import { expect, test } from "vitest";
 import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
-import type { CSSDeclaration } from "../../src/utilities/result.js";
 import type { StaticTable } from "../../src/utilities/static-table.js";
-import { declsOf, resolveClass } from "./resolve.js";
-import { defaultTheme } from "./theme.js";
+import { quiet } from "./diagnostics.js";
+import { asEmitted, type Emitted, resolveClass } from "./resolve.js";
+import { shippedDefaults } from "./theme.js";
 
 /** A table keyed by name: a record, a map, or a list of `[name, value]` entries. */
 export type Table<V> =
@@ -51,7 +53,7 @@ function entriesOf<V>(table: Table<V>): (readonly [string, V])[] {
  * row (the exception has outlived its row: drop it), and a table with no row
  * left to test.
  *
- *     rows(Object.entries(defaultTheme()), (field, value) => …, {
+ *     rows(Object.entries(shippedDefaults()), (field, value) => …, {
  *     	spacing: "the spacing base ships",
  *     });
  */
@@ -76,21 +78,32 @@ export function rows<V>(
 	test.each(kept)("%s", (name, value) => run(name, value));
 }
 
-/** One declaration a class emits, `[property, value]`; an important one reads `<value> !important`. */
-export type Emitted = readonly [property: string, value: string];
+export type { Emitted } from "./resolve.js";
 
 /**
- * What `cls` emits under `theme`, in the order it emits it, or null when
- * nothing answers the class: {@link declsOf}'s record as entries, so it throws
- * on a class that warns as `declsOf` does.
+ * What `cls` emits under `theme`, in the order it emits it, a property set
+ * twice listed twice, or null when nothing answers the class
+ * (`ResolvedUtility.emitted`). A class that warns throws: assert on the
+ * warning through `resolveClass`, which returns it.
  */
-export function emitted(cls: string, theme: ResolvedTheme = defaultTheme()): Emitted[] | null {
-	const decls = declsOf(cls, theme);
-	return decls === null ? null : Object.entries(decls);
+export function emitted(
+	cls: string,
+	theme: ResolvedTheme = shippedDefaults(),
+): readonly Emitted[] | null {
+	const resolved = resolveClass(cls, theme);
+	return quiet(`emitted("${cls}")`, "resolveClass()", resolved, resolved.emitted);
 }
 
-/** Every declaration a class sets, property → value in the order it sets them; null for a class nothing answers. */
-export type Declarations = Readonly<Record<string, string>> | null;
+/**
+ * What one row of an {@link emits} table says a class sets, in the order it
+ * sets it: a record, or `[property, value]` entries where a property is set
+ * twice. Null for a class nothing answers.
+ */
+export type Declarations = Readonly<Record<string, string>> | readonly Emitted[] | null;
+
+/** A row's declarations as entries. */
+const rowEntries = (decls: Exclude<Declarations, null>): readonly Emitted[] =>
+	Array.isArray(decls) ? decls : Object.entries(decls);
 
 /** What every row of an {@link emits} table shares besides its declarations. */
 export interface Emission {
@@ -106,38 +119,32 @@ export interface Emission {
 
 /**
  * One test per row: the class resolves under `theme` to exactly the row's
- * declarations, in the order the row writes them, reporting exactly
- * `expected.codes` (nothing, unless stated) and, when stated, nesting under
- * `expected.nestedSelector`.
+ * declarations, in the order the row writes them — a property it sets twice
+ * included, so a row that sets one twice is written as entries — reporting
+ * exactly `expected.codes` (nothing, unless stated) and, when stated, nesting
+ * under `expected.nestedSelector`.
  *
  *     emits([
  *     	["size-4", { width: "calc(4 * var(--spacing))", height: "calc(4 * var(--spacing))" }],
  *     	["object-left-top", null],
  *     ]);
- *     emits(dividers, defaultTheme(), { nestedSelector: BETWEEN_CHILDREN });
- *     emits(fullSpaces, defaultTheme(), { codes: ["RI-1018"] });
+ *     emits(dividers, shippedDefaults(), { nestedSelector: BETWEEN_CHILDREN });
+ *     emits(fullSpaces, shippedDefaults(), { codes: ["RI-1018"] });
  */
 export function emits(
 	table: Table<Declarations>,
-	theme: ResolvedTheme = defaultTheme(),
+	theme: ResolvedTheme = shippedDefaults(),
 	expected: Emission = {},
 ): void {
 	rows(table, (cls, decls) => {
 		const resolved = resolveClass(cls, theme);
 		expect(resolved.codes, "what it reported").toEqual(expected.codes ?? []);
-		expect(resolved.decls === null ? null : Object.entries(resolved.decls)).toEqual(
-			decls === null ? null : Object.entries(decls),
-		);
+		expect(resolved.emitted).toEqual(decls === null ? null : rowEntries(decls));
 		if (expected.nestedSelector !== undefined) {
 			expect(resolved.result?.nestedSelector).toBe(expected.nestedSelector);
 		}
 	});
 }
-
-const asEmitted = ({ property, value, important }: CSSDeclaration): Emitted => [
-	property,
-	important ? `${value} !important` : value,
-];
 
 /**
  * One test per class a family's static table lists: read through the parser
@@ -146,30 +153,35 @@ const asEmitted = ({ property, value, important }: CSSDeclaration): Emitted => [
  * reading answers the name first (a colour-first root's theme colour, a
  * ladder), and none of the family's statics is a name only the table knows.
  */
-export function everyStatic(table: StaticTable, theme: ResolvedTheme = defaultTheme()): void {
+export function everyStatic(table: StaticTable, theme: ResolvedTheme = shippedDefaults()): void {
 	rows(table, (cls, result) => {
-		const { result: answered, warnings } = resolveClass(cls, theme);
-		expect(warnings).toEqual([]);
-		expect(answered?.declarations.map(asEmitted) ?? null).toEqual(
-			result.declarations.map(asEmitted),
-		);
-		expect(answered?.nestedSelector).toBe(result.nestedSelector);
+		const resolved = resolveClass(cls, theme);
+		expect(resolved.warnings).toEqual([]);
+		expect(resolved.emitted).toEqual(result.declarations.map(asEmitted));
+		expect(resolved.result?.nestedSelector).toBe(result.nestedSelector);
 	});
 }
 
 /**
- * That each of `needles` is in `text`, in the order listed. A needle that is
- * missing fails, as an inversion does — `indexOf(a) < indexOf(b)` holds when
- * `a` is absent — so an order assertion cannot pass on text it is not about.
+ * One line per item of `items` that `check` finds fault with, `"<item>: <fault>"`,
+ * in order — `check` answers the fault, or null for none. `name` writes the
+ * item in the line. A list with no item throws, as {@link rows} refuses an
+ * empty table: a rule held over nothing passes for nothing.
+ *
+ *     expect(faults(ROOTS, (root) => (rowOf(root) ? null : "no row"))).toEqual([]);
  */
-export function expectInOrder(text: string, needles: readonly string[]): void {
-	const at = needles.map((needle) => [needle, text.indexOf(needle)] as const);
-	expect(
-		at.filter(([, index]) => index < 0).map(([needle]) => needle),
-		"not in the text",
-	).toEqual([]);
-	expect(
-		[...at].sort((a, b) => a[1] - b[1]).map(([needle]) => needle),
-		"in the text, out of order",
-	).toEqual(needles);
+export function faults<T>(
+	items: Iterable<T>,
+	check: (item: T) => string | null,
+	name: (item: T) => string = String,
+): string[] {
+	const found: string[] = [];
+	let checked = 0;
+	for (const item of items) {
+		checked++;
+		const fault = check(item);
+		if (fault !== null) found.push(`${name(item)}: ${fault}`);
+	}
+	if (checked === 0) throw new Error("a fault list over nothing");
+	return found;
 }

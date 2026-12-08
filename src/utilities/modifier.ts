@@ -16,7 +16,7 @@ import { parseAlphaPercent, readAlpha } from "../css/alpha.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
 import { varShorthand } from "../vocabulary/grammar.js";
 import { readBracketAfterSlash } from "../vocabulary/rule-text.js";
-import { trimCSSWhitespace } from "../chars.js";
+import { trimCSSWhitespace } from "../css/whitespace.js";
 
 /**
  * The alpha a modifier names, as a clamped percentage number or as CSS text the

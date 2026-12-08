@@ -38,9 +38,9 @@ import { convertPathToPattern } from "tinyglobby";
 import { type Diagnostic, diagnostic } from "../diagnostics.js";
 import { readPackageManifest } from "../json-file.js";
 import { BoundedMap } from "../memo.js";
+import { nodeModulesFolders } from "../paths.js";
 import { stampOnDisk } from "../project/disk.js";
-import { type Kept, keptIn, StampLog } from "../project/stamps.js";
-import { DEPENDENCY_FOLDER } from "../project/css-entry.js";
+import { type Kept, kept, type ReadLog } from "../project/stamps.js";
 import { validateGlobPattern, withoutDotSlash } from "./glob-utils.js";
 
 /**
@@ -89,8 +89,7 @@ export function resetSafelistDiscoveryCache(): void {
  */
 export function discoverPackageSafelistSources(cwd: string): SafelistDiscoveryResult {
 	const cwdAbs = resolve(cwd);
-	return keptIn(discoveryCache, cwdAbs, stampOnDisk, () => {
-		const log = new StampLog(stampOnDisk);
+	return kept(discoveryCache, cwdAbs, stampOnDisk, (log) => {
 		const consumer = join(cwdAbs, "package.json");
 		log.tried(consumer);
 		// No consumer package.json — nothing to discover. Not an error; rainbowindex
@@ -100,10 +99,7 @@ export function discoverPackageSafelistSources(cwd: string): SafelistDiscoveryRe
 			name,
 			manifest: findDepPackageJson(cwdAbs, name, log),
 		}));
-		return {
-			value: installed.length === 0 ? EMPTY : runDiscovery(installed),
-			stamps: log.stamps,
-		};
+		return installed.length === 0 ? EMPTY : runDiscovery(installed);
 	}).value;
 }
 
@@ -190,16 +186,10 @@ function runDiscovery(installed: readonly Installed[]): SafelistDiscoveryResult 
 				);
 				continue;
 			}
-			// Resolve the glob against the dep's own (escaped) root. tinyglobby
-			// accepts absolute globs, so we just join + normalise.
-			const absolute = posix.normalize(`${depRoot}/${withoutDotSlash(pattern)}`);
-			if (absolute !== depRoot && !absolute.startsWith(`${depRoot}/`)) {
-				invalid(
-					`Invalid rainbowindex.safelistSources entry "${pattern}" in ${depName}: it resolves outside the package root. Use a pattern inside the package.`,
-				);
-				continue;
-			}
-			globs.push(absolute);
+			// Resolve the glob against the dep's own (escaped) root, which a
+			// relative pattern with no `..` stays inside. tinyglobby accepts
+			// absolute globs, so we just join + normalise.
+			globs.push(posix.normalize(`${depRoot}/${withoutDotSlash(pattern)}`));
 		}
 	}
 
@@ -207,21 +197,19 @@ function runDiscovery(installed: readonly Installed[]): SafelistDiscoveryResult 
 }
 
 /**
- * Walk up from `cwd` looking for `node_modules/<depName>/package.json`.
- * Returns the first hit, or null if none found, with every place looked at
- * stamped into `log`. Handles scoped packages because `depName` carries its
- * scope (`@scope/pkg`) and joins cleanly.
+ * Walk up from `cwd` looking for `node_modules/<depName>/package.json`, in
+ * each `node_modules` folder Node's resolver would look in
+ * ({@link nodeModulesFolders}). Returns the first hit, or null if none found,
+ * with every place looked at stamped into `log`. Handles scoped packages
+ * because `depName` carries its scope (`@scope/pkg`) and joins cleanly.
  */
-function findDepPackageJson(cwd: string, depName: string, log: StampLog): string | null {
-	let dir = cwd;
-	while (true) {
-		const candidate = join(dir, DEPENDENCY_FOLDER, depName, "package.json");
+function findDepPackageJson(cwd: string, depName: string, log: ReadLog): string | null {
+	for (const folder of nodeModulesFolders(cwd)) {
+		const candidate = join(folder, depName, "package.json");
 		log.tried(candidate);
 		if (existsSync(candidate)) return candidate;
-		const parent = dirname(dir);
-		if (parent === dir) return null;
-		dir = parent;
 	}
+	return null;
 }
 
 function realpathOrFallback(path: string): string {

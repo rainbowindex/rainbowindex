@@ -7,11 +7,10 @@
  * engine emits for the same value written as the family's arbitrary utility —
  * `drop-shadow-[0_0_8px_red]` for `--drop-shadow-glow: 0 0 8px red` — so the
  * colour slot and the composed filter or shadow chain are the engine's own and
- * cannot drift from it (oracle.ts). The migrator writes a project's sizes this
- * way, and the preset generator (scripts/generate-preset.mjs) Tailwind's.
+ * cannot drift from it (oracle.ts).
  */
 
-import type { Declaration as CSSDeclaration } from "../css/rule-body.js";
+import type { Declaration } from "../css/rule-body.js";
 import { SHADOW_FAMILIES, type ShadowFamily } from "./model.js";
 import { arbitraryUtilityBody } from "./oracle.js";
 
@@ -43,6 +42,6 @@ export function shadowKey(key: string): ShadowKey | null {
 export function shadowDeclarations(
 	family: ShadowFamily,
 	value: string,
-): readonly CSSDeclaration[] | null {
+): readonly Declaration[] | null {
 	return /[[\]]/.test(value) ? null : arbitraryUtilityBody(family, value);
 }

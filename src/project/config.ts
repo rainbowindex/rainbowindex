@@ -7,9 +7,10 @@
  * wrong stylesheet. Any other field is read past.
  */
 
-import { type Diagnostic, DiagnosticError, diagnostic } from "../diagnostics.js";
+import { type Diagnostic, diagnostic } from "../diagnostics.js";
 import { isJSONObject, parseJSONC } from "../jsonc.js";
 import { isAbsolutePath, staysInside } from "../paths.js";
+import { type FileMiss, missClause } from "./file-miss.js";
 
 export const CONFIG_FILE = "rainbowindex.json";
 
@@ -21,29 +22,14 @@ export interface LookupConfig {
 	readonly aliases?: Readonly<Record<string, string>>;
 }
 
-/** RI-1613, for the file at `path`, as a diagnostic. */
+/** RI-1613, for the file at `path`. */
 function configProblem(path: string, reason: string): Diagnostic {
 	return diagnostic("RI-1613", `${reason}.`, { file: path });
 }
 
-/** RI-1613, for the file at `path`, to throw where a command stops. */
-function invalidConfig(path: string, reason: string): DiagnosticError {
-	return new DiagnosticError(configProblem(path, reason));
-}
-
-/** RI-1613 for a file that is there and could not be read, with why. */
-export function unreadableConfig(path: string, why: string): Diagnostic {
-	return configProblem(path, `couldn't be read (${why})`);
-}
-
-/** A path inside the project: `css` is written to, so it may not leave it. */
-function projectPath(value: unknown, field: string, path: string): string | undefined {
-	if (value === undefined) return undefined;
-	if (typeof value !== "string" || value.trim() === "") {
-		throw invalidConfig(path, `\`${field}\` isn't a path`);
-	}
-	if (!staysInside(value)) throw invalidConfig(path, `\`${field}\` leaves the project`);
-	return value;
+/** RI-1613 for a file that is there and could not be read, with why (`missClause`). */
+export function unreadableConfig(path: string, miss: FileMiss): Diagnostic {
+	return configProblem(path, missClause(miss));
 }
 
 /**
@@ -98,29 +84,10 @@ export function readAliasMap(
 	return { aliases };
 }
 
-/** `aliases` in `rainbowindex.json` ({@link readAliasMap}), or RI-1613. */
-function validAliases(value: unknown, path: string): Readonly<Record<string, string>> | undefined {
-	if (value === undefined) return undefined;
-	const read = readAliasMap(value, false);
-	if ("problem" in read) throw invalidConfig(path, read.problem);
-	return read.aliases;
-}
-
-/** The file's value as read ({@link parseJSONC}): an object, or RI-1613. */
-function configObject(value: unknown, path: string): Readonly<Record<string, unknown>> {
-	if (value === undefined) throw invalidConfig(path, "isn't JSON");
-	if (!isJSONObject(value)) throw invalidConfig(path, "isn't an object");
-	return value;
-}
-
-/** The fields the entry lookup reads, validated. */
-function lookupFields(raw: Readonly<Record<string, unknown>>, path: string): LookupConfig {
-	return { css: projectPath(raw.css, "css", path), aliases: validAliases(raw.aliases, path) };
-}
-
 /**
- * {@link parseProjectConfig}, for a reader that does not stop: the file's fields
- * or RI-1613, one of them `null`.
+ * The lookup's `css` and `aliases`, validated, or RI-1613 for the first thing
+ * wrong with the file: one of them `null`. No other field is read, so no other
+ * field can stop a build.
  */
 export function readProjectConfig(
 	text: string,
@@ -128,18 +95,25 @@ export function readProjectConfig(
 ):
 	| { readonly config: LookupConfig; readonly problem: null }
 	| { readonly config: null; readonly problem: Diagnostic } {
-	try {
-		return { config: parseProjectConfig(text, path), problem: null };
-	} catch (err) {
-		if (err instanceof DiagnosticError) return { config: null, problem: err.diagnostic };
-		throw err;
-	}
+	const read = configFields(parseJSONC(text));
+	return "problem" in read
+		? { config: null, problem: configProblem(path, read.problem) }
+		: { config: read, problem: null };
 }
 
 /**
- * The lookup's `css` and `aliases`, validated: RI-1613 is thrown. No other field
- * is read, so no other field can stop a build.
+ * The fields of a parsed file ({@link parseJSONC}), or what is wrong with the
+ * first that cannot be used: `css` is written to, so it is a path that stays
+ * inside the project; `aliases` is {@link readAliasMap}'s.
  */
-function parseProjectConfig(text: string, path: string): LookupConfig {
-	return lookupFields(configObject(parseJSONC(text), path), path);
+function configFields(raw: unknown): LookupConfig | { readonly problem: string } {
+	if (raw === undefined) return { problem: "isn't JSON" };
+	if (!isJSONObject(raw)) return { problem: "isn't an object" };
+	const { css, aliases } = raw;
+	if (css !== undefined) {
+		if (typeof css !== "string" || css.trim() === "") return { problem: "`css` isn't a path" };
+		if (!staysInside(css)) return { problem: "`css` leaves the project" };
+	}
+	const read = aliases === undefined ? { aliases: undefined } : readAliasMap(aliases, false);
+	return "problem" in read ? read : { css, aliases: read.aliases };
 }

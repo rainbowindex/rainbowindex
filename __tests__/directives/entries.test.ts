@@ -10,6 +10,7 @@ import { FLAT_SCALES } from "../../src/theme/scales.js";
 import { collapse } from "../helpers/compiled-css.js";
 import { readKeyValues } from "../helpers/directive-bodies.js";
 import { readTheme, themeOf } from "../helpers/theme.js";
+import { ownEntries } from "./kit.js";
 
 describe("a flat body", () => {
 	it.each([
@@ -60,7 +61,7 @@ describe("a flat body", () => {
 		);
 		expect(codes).toEqual([]);
 		// The continuation line did not become a broken entry of its own.
-		expect(Object.keys(theme.shadows)).toEqual(["card"]);
+		expect(Object.keys(ownEntries(theme, "shadows"))).toEqual(["card"]);
 		expect(collapse(theme.shadows.card)).toContain("0 4px 8px");
 	});
 
@@ -162,7 +163,7 @@ describe("a block in a body", () => {
 		);
 		expect(codes).toEqual([]);
 		expect(theme.customUtilities.map((u) => u.name)).toEqual(["rounded-glow"]);
-		expect(theme.radii).toEqual({});
+		expect(ownEntries(theme, "radii")).toEqual({});
 	});
 
 	it.each([
@@ -176,19 +177,19 @@ describe("a block in a body", () => {
 		);
 		expect(codes).toEqual([]);
 		expect(theme.customUtilities.map((u) => u.name)).toEqual([`${directive}-glow`]);
-		expect(theme[FLAT_SCALES[directive].field]).toEqual({ soft: "1px" });
+		expect(ownEntries(theme, FLAT_SCALES[directive].field)).toEqual({ soft: "1px" });
 	});
 
 	it("after a scale entry's value is reported, and the entries after it survive", () => {
 		const { theme, codes } = readTheme("@shadow { card: 0 1px red { a: b; } soft: 0 0 1px blue; }");
 		expect(codes).toEqual(["RI-1053"]);
-		expect(theme.shadows).toEqual({ soft: "0 0 1px blue" });
+		expect(ownEntries(theme, "shadows")).toEqual({ soft: "0 0 1px blue" });
 	});
 
 	it("is reported in a body that takes none", () => {
 		const { theme, codes } = readTheme("@breakpoint { glow { x: 1px; } tab: 40rem; }");
 		expect(codes).toEqual(["RI-1053"]);
-		expect(theme.breakpoints).toEqual({ tab: "40rem" });
+		expect(ownEntries(theme, "breakpoints")).toEqual({ tab: "40rem" });
 	});
 
 	it("does not swallow the entry after it", () => {
@@ -196,7 +197,7 @@ describe("a block in a body", () => {
 			"@rounded { roof-minus-\\* { border-radius: 0; } hut: 8px; }",
 		);
 		expect(codes).toEqual([]);
-		expect(theme.radii).toEqual({ hut: "8px" });
+		expect(ownEntries(theme, "radii")).toEqual({ hut: "8px" });
 	});
 });
 
@@ -245,7 +246,9 @@ describe("a malformed entry", () => {
 
 	it("keeps the value of a slot's declaration a block follows", () => {
 		// `no family:` would be false of a slot that writes one.
-		const { theme } = readTheme('@font { sans { family: "Inter" { a: b; } } }');
+		const theme = themeOf('@font { sans { family: "Inter" { a: b; } } }', {
+			expecting: ["RI-1217"],
+		});
 		expect(theme.fonts).toEqual([expect.objectContaining({ slot: "sans", family: "Inter" })]);
 	});
 

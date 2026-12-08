@@ -2,10 +2,10 @@
  * `ri()` conflict claims for static utilities — the full-class-name table.
  *
  * GENERATED FILE — `pnpm gen claims` writes it, and
- * `__tests__/generated.test.ts` fails when it is not what the script produces.
- * Do not edit: every claim below is the set of properties the generators emit
- * for that class, so the engine and its claim cannot drift apart. The
- * deliberate exceptions, and the reason each one exists, live in
+ * `__tests__/core/generated.test.ts` fails when it is not what the script
+ * produces. Do not edit: every claim below is the set of properties the utility
+ * families emit for that class, so the engine and its claim cannot drift apart.
+ * The deliberate exceptions, and the reason each one exists, live in
  * `scripts/claims/ledgers.mjs`.
  *
  * Kept apart from prefix-props.generated.ts because the two answer different questions:

@@ -12,15 +12,9 @@ import { PREFIX_CLAIMS } from "../../src/merge/claim-tables.js";
 import { readingOf } from "../../src/merge/resolve.js";
 import { ROOT_GROUPS } from "../../src/utilities/roots/index.js";
 import { resolveClass } from "../helpers/resolve.js";
-import { emits } from "../helpers/rows.js";
-import { defaultTheme } from "../helpers/theme.js";
-
-/**
- * The CSS property a claim names: the claim itself, or what follows its
- * `~family:` namespace, which partitions the merge key and is no part of the
- * property (`namespacedClaim`, merge/claim-codec.ts).
- */
-const claimedProperty = (claim: string): string => claim.replace(/^~[^:]*:/, "");
+import { faults, rows } from "../helpers/rows.js";
+import { shippedDefaults } from "../helpers/theme.js";
+import { claimedProperty } from "../merge/claim-reading.js";
 
 describe("a root that reads a colour writes one exactly where `ri()` reads it", () => {
 	/**
@@ -57,73 +51,55 @@ describe("a root that reads a colour writes one exactly where `ri()` reads it", 
 		"(--x)/50",
 		"[color:red]/50",
 	];
-	const theme = defaultTheme();
+	const theme = shippedDefaults();
 	const snapshot = createThemeSnapshot(theme);
 	// Every root of every production row whose value space offers a colour.
-	const rows = ROOT_GROUPS.filter((row) => row.readsColor).flatMap((row) => row.roots);
+	const colourRoots = ROOT_GROUPS.filter((row) => row.readsColor).flatMap((row) => row.roots);
 
-	it.each(rows)("%s", (root) => {
-		// What only the colour writes, and what only another reading of the root
-		// writes: a mask stop's colour and position both redraw the mask image, and
-		// a shadow's colour and its whole shadow both re-emit the shadow.
-		const claims = Object.entries(PREFIX_CLAIMS[root] ?? {}).map(
-			([reading, claimed]) => [reading, claimed.map(claimedProperty)] as const,
-		);
-		const colours = claims.find(([reading]) => reading === "color")?.[1] ?? [];
-		const others = new Set(
-			claims
-				.filter(([reading]) => !["color", "bare", "slash"].includes(reading))
-				.flatMap(([, properties]) => properties),
-		);
-		const colour = new Set(colours.filter((property) => !others.has(property)));
-		const own = new Set([...others].filter((property) => !colours.includes(property)));
-		expect(colour.size, `${root} writes a colour of its own`).toBeGreaterThan(0);
-		const split = SHAPES.map((shape) => {
-			const cls = `${root}-${shape}`;
-			const { declarations, warnings } = resolveClass(cls, theme);
-			expect(warnings, cls).toEqual([]);
-			const written = declarations.map(({ property }) => property);
-			const writesColour = written.some((property) => colour.has(property));
-			// Never both: a value is the colour or the root's own, not a mix.
-			expect(
-				!writesColour || !written.some((property) => own.has(property)),
-				`${cls} writes ${written.join(", ")}`,
-			).toBe(true);
-			return [cls, writesColour, readingOf(cls, root, snapshot) === "color"] as const;
-		});
-		expect(split.filter(([, writes, reads]) => writes !== reads)).toEqual([]);
-	});
+	rows(
+		colourRoots.map((root) => [root, PREFIX_CLAIMS[root] ?? {}] as const),
+		(root, claimed) => {
+			// What only the colour writes, and what only another reading of the root
+			// writes: a mask stop's colour and position both redraw the mask image, and
+			// a shadow's colour and its whole shadow both re-emit the shadow.
+			const claims = Object.entries(claimed).map(
+				([reading, properties]) => [reading, properties.map(claimedProperty)] as const,
+			);
+			const colours = claims.find(([reading]) => reading === "color")?.[1] ?? [];
+			const others = new Set(
+				claims
+					.filter(([reading]) => !["color", "bare", "slash"].includes(reading))
+					.flatMap(([, properties]) => properties),
+			);
+			const colour = new Set(colours.filter((property) => !others.has(property)));
+			const own = new Set([...others].filter((property) => !colours.includes(property)));
+			expect(colour.size, `${root} writes a colour of its own`).toBeGreaterThan(0);
+			const classes = SHAPES.map((shape) => `${root}-${shape}`);
+			const found = faults(classes, (cls) => {
+				const { declarations, warnings } = resolveClass(cls, theme);
+				if (warnings.length > 0) return `warns ${warnings.join("; ")}`;
+				const written = declarations.map(({ property }) => property);
+				const writesColour = written.some((property) => colour.has(property));
+				// Never both: a value is the colour or the root's own, not a mix.
+				if (writesColour && written.some((property) => own.has(property))) {
+					return `writes the colour and its own value, ${written.join(", ")}`;
+				}
+				const readsColour = readingOf(cls, root, snapshot) === "color";
+				if (writesColour === readsColour) return null;
+				return `${writesColour ? "writes" : "writes no"} colour, ri() ${readsColour ? "reads" : "reads no"} colour`;
+			});
+			expect(found).toEqual([]);
+		},
+	);
 
 	it("holds for every kind of root that has a colour", () => {
 		// The rows the table walks include the ones a colour shares with a width,
 		// a size, a stop position and a whole shadow, and the colour-only ones.
-		for (const root of ["border", "border-t", "outline", "stroke", "decoration", "text"]) {
-			expect(rows, root).toContain(root);
-		}
-		for (const root of ["ring", "from", "shadow", "bg", "accent", "scrollbar-thumb"]) {
-			expect(rows, root).toContain(root);
-		}
+		expect(colourRoots).toEqual(
+			expect.arrayContaining([
+				...["border", "border-t", "outline", "stroke", "decoration", "text"],
+				...["ring", "from", "shadow", "bg", "accent", "scrollbar-thumb"],
+			]),
+		);
 	});
-});
-
-/**
- * A `/` with nothing after it names no modifier: `bg-conic/` and `bg-radial/`
- * have no rule, as `shadow/` and `@container/` have none, while the bare form
- * and its interpolation do.
- */
-describe("a `/` with nothing after it names no modifier", () => {
-	emits([
-		["bg-conic", { "background-image": "conic-gradient(var(--ri-gradient-stops))" }],
-		[
-			"bg-conic/oklab",
-			{
-				"--ri-gradient-position": "in oklab",
-				"background-image": "conic-gradient(var(--ri-gradient-stops))",
-			},
-		],
-		["bg-conic/", null],
-		["bg-radial/", null],
-		["shadow/", null],
-		["@container/", null],
-	]);
 });

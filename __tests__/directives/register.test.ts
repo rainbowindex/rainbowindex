@@ -5,18 +5,11 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { type PropertyValues, ownDeclarations, readCSS } from "../helpers/compiled-css.js";
 import { withCode } from "../helpers/diagnostics.js";
-import { runPostcss } from "../helpers/postcss.js";
-import { quietProject } from "../helpers/test-project.js";
+import { compileStylesheet } from "../helpers/stylesheet.js";
+import { entry } from "../helpers/test-project.js";
 import { readTheme, themeOf } from "../helpers/theme.js";
-
-const cwd = quietProject();
-
-/** The stylesheet a build of `css` emits. */
-async function built(css: string): Promise<string> {
-	const { css: out } = await runPostcss(css, { cwd });
-	return out;
-}
 
 describe("@register", () => {
 	it("grouped name list shares one definition across all names", () => {
@@ -135,8 +128,18 @@ describe("@register", () => {
 });
 
 describe("@register in a build", () => {
+	/** The `@property` rules a build of `css` emits, in order: each name, with what its rule declares. */
+	async function emitted(css: string): Promise<[string, PropertyValues][]> {
+		const compiled = await compileStylesheet(entry(css));
+		const rules: [string, PropertyValues][] = [];
+		readCSS(compiled.css).walkAtRules("property", (rule) => {
+			rules.push([rule.params, ownDeclarations(rule)]);
+		});
+		return rules;
+	}
+
 	it("emits one @property rule per registered name", async () => {
-		const css = await built(`
+		const rules = await emitted(`
 			@register --ri-scroll-mask-top, --ri-scroll-mask-bottom {
 				syntax: "<length>";
 				inherits: false;
@@ -144,27 +147,29 @@ describe("@register in a build", () => {
 			}
 			[data-ui="x"] { @apply block; }
 		`);
-		const blocks = [...css.matchAll(/@property\s+(--ri-scroll-mask-\w+)/g)].map((m) => m[1]);
-		expect(blocks).toEqual(["--ri-scroll-mask-top", "--ri-scroll-mask-bottom"]);
-		expect(css).toContain(`@property --ri-scroll-mask-top {`);
-		expect(css).toContain(`  syntax: "<length>";`);
-		expect(css).toContain(`  inherits: false;`);
-		expect(css).toContain(`  initial-value: 0px;`);
+		const definition = { syntax: '"<length>"', inherits: "false", "initial-value": "0px" };
+		expect(rules).toEqual([
+			["--ri-scroll-mask-top", definition],
+			["--ri-scroll-mask-bottom", definition],
+		]);
 	});
 
 	it("a registered property is emitted even when no utility references it", async () => {
-		const css = await built(`@register --standalone { syntax: "<number>"; initial-value: 0; }`);
-		expect(css).toContain("@property --standalone {");
+		const rules = await emitted(`@register --standalone { syntax: "<number>"; initial-value: 0; }`);
+		// `inherits` is a descriptor `@property` requires, written at its default.
+		expect(rules).toEqual([
+			["--standalone", { syntax: '"<number>"', inherits: "false", "initial-value": "0" }],
+		]);
 	});
 
 	it("does not duplicate a @property the engine also emits for its own vars", async () => {
 		// `mask-t-from-50%` makes the engine register --ri-mask-top-from-position.
 		// Registering the same name via @register must not produce two blocks.
-		const css = await built(`
+		const rules = await emitted(`
 			@register --ri-mask-top-from-position { syntax: "<length-percentage>"; initial-value: 0%; }
 			.m { @apply mask-t-from-50%; }
 		`);
-		const count = [...css.matchAll(/@property\s+--ri-mask-top-from-position\b/g)].length;
-		expect(count).toBe(1);
+		const names = rules.map(([name]) => name);
+		expect(names.filter((name) => name === "--ri-mask-top-from-position")).toHaveLength(1);
 	});
 });

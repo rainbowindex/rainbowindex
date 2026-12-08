@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { LAYOUT } from "../../src/utilities/layout.js";
-import { emitted, emits, everyStatic, expectInOrder, rows } from "./rows.js";
+import { resolveClass } from "./resolve.js";
+import { emitted, emits, everyStatic, faults, rows } from "./rows.js";
+import { themeOf } from "./theme.js";
+
+/** A utility that sets one property twice: a fallback, then the value that wins where it is read. */
+const FALLBACK = themeOf("@utility fallback { width: 100vh; width: 100dvh; }");
 
 describe("rows", () => {
 	const seen: string[] = [];
@@ -62,6 +67,13 @@ describe("emitted", () => {
 		expect(emitted("not-a-utility")).toBeNull();
 	});
 
+	it("lists a property set twice twice, in order", () => {
+		expect(emitted("fallback", FALLBACK)).toEqual([
+			["width", "100vh"],
+			["width", "100dvh"],
+		]);
+	});
+
 	it("throws on a class that warns, as declsOf does", () => {
 		expect(() => emitted("fluid-nope")).toThrow(/resolveClass/);
 	});
@@ -74,6 +86,26 @@ describe("emits", () => {
 	]);
 });
 
+describe("emits, with a row written as entries", () => {
+	emits(
+		[
+			[
+				"fallback",
+				[
+					["width", "100vh"],
+					["width", "100dvh"],
+				],
+			],
+		],
+		FALLBACK,
+	);
+
+	it("fails a record row for a class that sets a property twice", () => {
+		const resolved = resolveClass("fallback", FALLBACK);
+		expect(resolved.emitted).not.toEqual(Object.entries(resolved.decls ?? {}));
+	});
+});
+
 describe("everyStatic", () => {
 	const some = Object.fromEntries(
 		["flex", "sr-only", "box-decoration-clone"].map((cls) => [cls, { ...LAYOUT.statics }[cls]!]),
@@ -81,17 +113,23 @@ describe("everyStatic", () => {
 	everyStatic(some);
 });
 
-describe("expectInOrder", () => {
-	it("holds needles found in the order listed", () => {
-		expectInOrder(".a { } .b { } .c { }", [".a", ".c"]);
+describe("faults", () => {
+	it("lists each item a check finds fault with, by name, in order", () => {
+		expect(faults([1, 2, 3, 4], (n) => (n % 2 === 0 ? "even" : null))).toEqual([
+			"2: even",
+			"4: even",
+		]);
+		expect(
+			faults(
+				[{ id: "a" }],
+				() => "bad",
+				({ id }) => id,
+			),
+		).toEqual(["a: bad"]);
 	});
 
-	it("fails on a needle the text does not hold, which a pair of indexOf calls passes", () => {
-		expect(() => expectInOrder(".b { }", [".a", ".b"])).toThrow(/not in the text/);
-	});
-
-	it("fails on an inversion", () => {
-		expect(() => expectInOrder(".b { } .a { }", [".a", ".b"])).toThrow(/out of order/);
+	it("refuses a list with nothing to check", () => {
+		expect(() => faults([], () => null)).toThrow("a fault list over nothing");
 	});
 });
 

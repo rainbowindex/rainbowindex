@@ -1,13 +1,14 @@
 /**
  * `src/merge/static-props.generated.ts` is generated: `scripts/generate-claims.mjs`
- * resolves every static through the resolvers, and `__tests__/generated.test.ts`
+ * resolves every static through the resolvers, and `__tests__/core/generated.test.ts`
  * fails when the checked-in file is not what it produces. Whether each row is
  * the set its class emits is the sweep in merge-parity-props.test.ts.
  *
  * What is left to hold, read from the engine independently of the generator:
  * every name the parser keeps whole has a row unless its root claims it, and
  * the generated NAMES_WITH_NO_NEGATIVE names value forms whose `-` spelling
- * really does compile to nothing.
+ * really does compile to nothing. That the `-` spelling claims nothing either,
+ * whatever utility a project writes over the name, is claim-divergences.test.ts's.
  */
 
 import { describe, expect, test } from "vitest";
@@ -15,13 +16,10 @@ import { BUILTIN_STATIC_PROPS, NAMES_WITH_NO_NEGATIVE } from "../../src/merge/cl
 import { wholeNamesOf } from "../../src/utilities/roots/index.js";
 import { STATIC_CLASS_NAMES } from "../../src/utilities/statics.js";
 import { acceptsNegative } from "../../src/vocabulary/roots.js";
-import { claimsFor } from "../helpers/merge.js";
-import { resolveClass } from "../helpers/resolve.js";
-
-const claims = claimsFor();
+import { emitsOf } from "./claim-reading.js";
 
 /** Whether `name` compiles to at least one declaration under the shipped defaults. */
-const emits = (name: string): boolean => resolveClass(name).order.length > 0;
+const emits = (name: string): boolean => emitsOf(name).length > 0;
 
 describe("src/merge/static-props.generated.ts", () => {
 	test("holds a row for every static, and every whole name a resolver answers", () => {
@@ -51,7 +49,6 @@ describe("src/merge/static-props.generated.ts", () => {
 			if (!acceptsNegative(name)) wrong.push(`${name}: its root does not negate`);
 			if (!emits(name)) wrong.push(`${name}: the positive form emits nothing either`);
 			if (emits(`-${name}`)) wrong.push(`-${name}: it does emit`);
-			if (claims(`-${name}`).length > 0) wrong.push(`-${name}: it still claims`);
 		}
 		expect(wrong).toEqual([]);
 		expect(NAMES_WITH_NO_NEGATIVE.size).toBeGreaterThan(20);

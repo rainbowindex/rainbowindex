@@ -4,11 +4,10 @@
  * under `node_modules`, so a bare `rainbowindex/…` specifier resolves through
  * the package's own `exports` map to `dist/`.
  *
- * Only the artifacts suite (`pnpm test:artifacts`, which builds first) runs
- * the CLI. The installed checkout ({@link linkedConsumer}) is every suite's
- * that needs a bare specifier to resolve, and what that specifier reaches is
- * `dist/`, which `pnpm test` does not build: so a unit suite that reaches it —
- * `integrations/unplugin`, `vite-hmr` and `vite-css-modules` — runs under
+ * The built CLI runs only under `pnpm test:artifacts`, which builds first.
+ * The installed checkout ({@link linkedConsumer}) is every suite's that needs a
+ * bare specifier to resolve, and what that specifier reaches is `dist/`, which
+ * `pnpm test` does not build: so a unit suite that reaches it runs under
  * {@link describeOnBuild}, which says when the build it would stand on is not
  * there. Everything else runs against `src/`.
  */
@@ -16,16 +15,19 @@
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, statSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { describe, type TestOptions } from "vitest";
-import { printedMessages } from "./console.js";
+import { describe, expect, type TestOptions } from "vitest";
+import { type PrintedReads, printedReadsOf } from "./console.js";
 import { REPO_ROOT, repoPath, sourceFiles } from "./repo.js";
 import { type ProjectFiles, type TestProjectOptions, testProject } from "./test-project.js";
 
 /** The built CLI, as the package's `bin` names it. */
 export const DIST_CLI = repoPath("dist/cli.mjs");
 
-/** How one run of the built CLI ended. */
-export interface DistRun {
+/**
+ * How one run of the built CLI ended, and what it printed, read as an
+ * in-process command's capture is: `run.printedCodes()`, `run.said()`.
+ */
+export interface DistRun extends PrintedReads {
 	readonly status: number | null;
 	readonly stdout: string;
 	readonly stderr: string;
@@ -43,30 +45,24 @@ export function runDistStatus(
 		timeout,
 	});
 	if (run.error !== undefined) throw run.error;
-	return { status: run.status, stdout: run.stdout, stderr: run.stderr };
+	const { status, stdout, stderr } = run;
+	return { status, stdout, stderr, ...printedReadsOf(stdout, stderr) };
 }
 
 /**
- * The messages a run of the built CLI printed, from the stderr it captured
- * whole: read as an in-process command's are (`CapturedConsole.printed`).
+ * Run `rainbowindex <args>` in `cwd`, assert it exits 0 — failing with what it
+ * printed to stderr — and answer the run.
+ *
+ *     expect(runDistOk(root, ["scan", "src/App.tsx"]).stdout).toContain("flex");
  */
-export const printedOf = (stderr: string): string[] =>
-	printedMessages(stderr.trimEnd().split("\n"));
-
-/**
- * Run `rainbowindex <args>` in `cwd` and answer its stdout; a run that exits
- * other than 0 throws, with what it printed to stderr.
- */
-export function runDist(
+export function runDistOk(
 	cwd: string,
 	args: readonly string[],
 	options: { timeout?: number } = {},
-): string {
-	const { status, stdout, stderr } = runDistStatus(cwd, args, options);
-	if (status !== 0) {
-		throw new Error(`rainbowindex ${args.join(" ")} exited with ${status}:\n${stderr}`);
-	}
-	return stdout;
+): DistRun {
+	const run = runDistStatus(cwd, args, options);
+	expect(run.status, `rainbowindex ${args.join(" ")}:\n${run.stderr}`).toBe(0);
+	return run;
 }
 
 /** Start `rainbowindex <args>` in `cwd` and leave it running, for a command that does not end (`--watch`). */

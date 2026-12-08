@@ -12,14 +12,16 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { createTokenUsage, recordTokenReferences } from "../../src/theme/token-refs.js";
+import { createTokenUsage, recordTokenReferences } from "../../src/theme/tokens/token-refs.js";
 import { FLAT_SCALES, type FlatScaleDirective } from "../../src/theme/scales.js";
 import { listThemeTokens } from "../../src/editor/tokens.js";
+import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
 import { enumerateClassNames, UTILITY_VALUE_SPACES } from "../../src/utilities/enumerate.js";
 import { themeValue } from "../helpers/functions.js";
 import { compileStylesheet } from "../helpers/stylesheet.js";
 import { SCALE_VALUES } from "../helpers/directive-samples.js";
-import { readTheme, themeOf } from "../helpers/theme.js";
+import { readTheme, shippedDefaults, themeOf } from "../helpers/theme.js";
+import { added, ownEntries, sampleSheet } from "./kit.js";
 
 const ROWS = (Object.keys(FLAT_SCALES) as FlatScaleDirective[]).map((directive) => ({
 	directive,
@@ -28,7 +30,7 @@ const ROWS = (Object.keys(FLAT_SCALES) as FlatScaleDirective[]).map((directive) 
 }));
 
 describe.each(ROWS)("@$directive", ({ directive, field, usage: used, sample }) => {
-	const css = `@${directive} { probe: ${sample}; }`;
+	const css = sampleSheet(directive, "probe");
 	// Read in each case rather than while the suite is collected, so a read that
 	// throws fails its row, not the file.
 	const read = () => readTheme(css);
@@ -36,11 +38,12 @@ describe.each(ROWS)("@$directive", ({ directive, field, usage: used, sample }) =
 	it("merges its entries into its theme record", () => {
 		const { theme, codes } = read();
 		expect(codes).toEqual([]);
-		expect(theme[field]).toEqual({ probe: sample });
+		expect(ownEntries(theme, field)).toEqual({ probe: sample });
 	});
 
 	it("is listed in the editor's theme tokens", () => {
-		expect(listThemeTokens(read().theme)[field]).toEqual({ probe: sample });
+		const listed = (theme: ResolvedTheme) => listThemeTokens(theme)[field];
+		expect(added(listed(read().theme), listed(shippedDefaults()))).toEqual({ probe: sample });
 	});
 
 	it("is a token family whose variables `:root` writes when read", async () => {
@@ -70,7 +73,7 @@ describe.each(FAMILY_ROWS)(
 	({ directive, family, field, sample }) => {
 		it("offers its names as classes", () => {
 			expect(UTILITY_VALUE_SPACES.get(family)?.kinds).toContain(directive);
-			const names = enumerateClassNames(themeOf(`@${directive} { probe: ${sample}; }`)).classes.map(
+			const names = enumerateClassNames(themeOf(sampleSheet(directive, "probe"))).classes.map(
 				(c) => c.name,
 			);
 			expect(names).toContain(`${family}-probe`);
@@ -83,10 +86,11 @@ describe.each(FAMILY_ROWS)(
 
 		it("cuts a block whose name it refuses out of the body, so its declarations are no entries", () => {
 			// Left in place, the brace-blind entry reader read `color: red` as a token.
-			const { theme } = readTheme(
+			const { theme, codes } = readTheme(
 				`@${directive} { probe: ${sample};\n\tbad.name-* { color: red; }\n\tother: ${sample}; }`,
 			);
-			expect(theme[field]).toEqual({ probe: sample, other: sample });
+			expect(codes).toEqual(["RI-1035"]);
+			expect(ownEntries(theme, field)).toEqual({ probe: sample, other: sample });
 		});
 	},
 );

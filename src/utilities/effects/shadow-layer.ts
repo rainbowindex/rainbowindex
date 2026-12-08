@@ -21,20 +21,21 @@
  * Verified in a browser, not reasoned about. Tailwind inlines for the same
  * reason.
  *
- * The slot's name is a parameter: which custom properties the engine uses, and
- * what a `/alpha` does to them, are shadow-slots.ts's. The value is read
- * like every other value the compiler reads — its layers by the lexer, a layer's
+ * The slot's name is a parameter, so the grammar knows no slot by name: which
+ * slots the engine uses, and what a `/alpha` does to one, are not its to say.
+ * The value is read like every other value the compiler reads — its layers by the lexer, a layer's
  * words by css/top-level.ts and calls by css/calls.ts, a trailing `!important` by css/rule-body.ts —
  * and the keyword lists come from css/keywords.ts.
  */
 
-import { COLOR_FUNCTIONS, CSS_WIDE_KEYWORDS, keyword, MATH_FUNCTIONS } from "../../css/keywords.js";
+import { COLOR_FUNCTIONS, CSS_WIDE_KEYWORDS, MATH_FUNCTIONS } from "../../css/keywords.js";
 import { VALUE_TEXT } from "../../css/lexer.js";
 import { splitTopLevel, topLevelCSSWordSpans } from "../../css/top-level.js";
 import { startsWithNumber } from "../../css/numbers.js";
 import { splitImportant } from "../../css/rule-body.js";
 import { type Call, callAt, varArgument } from "../../css/calls.js";
-import { trimCSSWhitespace } from "../../chars.js";
+import { asciiLowercase } from "../../chars.js";
+import { trimCSSWhitespace } from "../../css/whitespace.js";
 
 /**
  * The math functions the shadow grammar counts as an
@@ -105,7 +106,7 @@ function colorPosition(tokens: readonly Token[]): Token | "implied" | null {
 		} else if (startsWithNumber(token.text)) {
 			// An offset, or a blur or spread radius.
 			lengths++;
-		} else if (!SHADOW_KEYWORDS.has(keyword(token.text))) {
+		} else if (!SHADOW_KEYWORDS.has(asciiLowercase(token.text))) {
 			others.push(token);
 		}
 	}

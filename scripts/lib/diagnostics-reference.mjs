@@ -2,8 +2,9 @@
 
 /**
  * How the diagnostics reference, `docs/diagnostics.md`, is read: its table, which
- * is where a code is named and explained. The `RiCode` generator and the docs
- * tests read it through here.
+ * is where a code is named and explained, and the two lists that name the codes
+ * the warning stream never carries — the console's, and the ones no comment
+ * reaches.
  */
 
 import { proseLines } from "./docs.mjs";
@@ -100,6 +101,52 @@ export function devOnlyCodes(markdown) {
 	for (const code of codes) {
 		if (!emitted.has(code)) {
 			throw new Error(`docs/diagnostics.md lists ${code} as dev-only, but no row emits it.`);
+		}
+	}
+	return codes;
+}
+
+/** The line that opens the list of codes no comment reaches. */
+const UNREACHED_LEAD = "Comments don't reach these either:";
+
+/** A code the list names for one case of it: "the `RI-1404` for a candidate that can't be read". */
+const ONE_CASE_RE = /\b[Tt]he `(RI-\d{4})` for\b/g;
+
+/**
+ * The codes the reference says no `ri-disable` comment reaches, in the order
+ * its "Comments don't reach these either" list names them: the bullets right
+ * after that line, which the `RiCode` generator turns into
+ * `UNSILENCEABLE_CODES`. A code the list names for one case only — written
+ * "the `RI-NNNN` for …" — is left out, because a comment still reaches its
+ * other cases. A missing list throws, and so does a code no row emits.
+ *
+ * @param {string} markdown The text of docs/diagnostics.md.
+ * @returns {string[]}
+ */
+export function unsilenceableCodes(markdown) {
+	const lines = markdown.split("\n");
+	const lead = lines.indexOf(UNREACHED_LEAD);
+	if (lead === -1) throw new Error(`docs/diagnostics.md: no "${UNREACHED_LEAD}" list`);
+	let first = lead + 1;
+	while (lines[first]?.trim() === "") first++;
+	let end = first;
+	while (lines[end]?.startsWith("- ")) end++;
+	if (end === first) throw new Error(`docs/diagnostics.md: "${UNREACHED_LEAD}" has no bullets`);
+	const list = lines.slice(first, end).join("\n");
+	const oneCase = new Set([...list.matchAll(ONE_CASE_RE)].map((match) => match[1]));
+	const emitted = new Set(
+		diagnosticRows(markdown)
+			.filter((row) => row.emitted)
+			.map((row) => row.code),
+	);
+	const codes = [...new Set([...list.matchAll(/`(RI-\d{4})`/g)].map((match) => match[1]))].filter(
+		(code) => !oneCase.has(code),
+	);
+	for (const code of codes) {
+		if (!emitted.has(code)) {
+			throw new Error(
+				`docs/diagnostics.md lists ${code} as out of a comment's reach, but no row emits it.`,
+			);
 		}
 	}
 	return codes;

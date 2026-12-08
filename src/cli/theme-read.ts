@@ -1,43 +1,38 @@
 /**
- * The project's entry and theme as a command reads them: `build`, which compiles
- * the entry, and the commands that write something from the theme —
- * `generate-types`, `generate-snapshot`, `generate-tokens`, `preload-fonts`. Each
- * says what the read raised the same way, the lookup's findings first, and the
- * three `generate-*` commands write their files through {@link themeFilePlan}.
+ * The project's entry and theme as a command reads them: the entry, for a
+ * command that compiles it, and the theme a client bundle publishes
+ * (`clientTheme`), for one that writes something from it — through
+ * {@link themeFilePlan} when what it writes is files. Whatever the read raised
+ * is said the same way by every command, the lookup's findings first.
  */
 
 import { resolve } from "node:path";
-import { analyzeEntryMemo, type EntryAnalysis } from "../compile/analyze.js";
-import { type ProjectEntryRead, readProjectEntry } from "../compile/client-theme.js";
+import type { EntryAnalysis } from "../compile/analyze.js";
+import { clientTheme, type ProjectEntryRead } from "../compile/client-theme.js";
 import type { Diagnostic } from "../diagnostics.js";
-import { nodeReading } from "../project/project.js";
+import { nodeReading, type ProjectReading } from "../project/project.js";
+import type { Report } from "../report.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
 import type { CliContext } from "./context.js";
 import { type GeneratedFormat, generatedFile } from "./generated.js";
 import { type Plan, plan } from "./plan.js";
 import type { Said } from "./say.js";
 
-/** The entry the project's lookup settles on, read. */
-export interface EntryRead extends ProjectEntryRead {
-	/**
-	 * Says through the context's report what the lookup found (`findings`), then
-	 * what `sink` holds: what was made of the entry.
-	 */
-	say(sink: { readonly diagnostics: readonly Diagnostic[] }): void;
+/** The project in `cwd` as a command reads it, with the entry `--css` names, if it names one. */
+export function readingOf(opts: { cssFile?: string }, cwd: string): ProjectReading {
+	return nodeReading(cwd, { named: opts.cssFile });
 }
 
-export function readThemeEntry(
-	opts: { cssFile?: string },
-	{ cwd, out: report }: CliContext,
-): EntryRead {
-	const read = readProjectEntry(nodeReading(cwd, { named: opts.cssFile }));
-	return {
-		...read,
-		say(sink) {
-			for (const found of read.findings) report.report(found);
-			for (const found of sink.diagnostics) report.report(found);
-		},
-	};
+/**
+ * Say through `out` what the lookup found besides the entry (`findings`), then
+ * what `sink` holds: what was made of the entry.
+ */
+export function sayRead(
+	out: Report,
+	{ findings }: Pick<ProjectEntryRead, "findings">,
+	sink: { readonly diagnostics: readonly Diagnostic[] },
+): void {
+	for (const found of [...findings, ...sink.diagnostics]) out.report(found);
 }
 
 /**
@@ -45,16 +40,15 @@ export function readThemeEntry(
  * `@import` problems among them. `source` names the entry the way a generated
  * file's header does.
  */
-export async function loadProjectAnalysis(
+export function loadProjectAnalysis(
 	opts: { cssFile?: string },
 	context: CliContext,
-): Promise<{ analysis: EntryAnalysis; source: string }> {
-	const entry = readThemeEntry(opts, context);
-	const analysis = analyzeEntryMemo(entry.sheet);
-	entry.say(analysis.sink);
+): { analysis: EntryAnalysis; source: string } {
+	const theme = clientTheme(readingOf(opts, context.cwd));
+	sayRead(context.out, theme, theme.analysis.sink);
 	return {
-		analysis,
-		source: entry.entryPath === null ? "no CSS entry found" : context.show(entry.entryPath),
+		analysis: theme.analysis,
+		source: theme.entryPath === null ? "no CSS entry found" : context.show(theme.entryPath),
 	};
 }
 
@@ -98,7 +92,7 @@ export function themeFilePlan<O extends { cssFile?: string; output?: string }>(
 	spec: ThemeFileSpec<O>,
 ): (opts: O, context: CliContext) => Promise<Plan> {
 	return async (opts, context) => {
-		const { analysis, source } = await loadProjectAnalysis(opts, context);
+		const { analysis, source } = loadProjectAnalysis(opts, context);
 		const path = resolve(context.cwd, opts.output ?? spec.file);
 		const notes: Said[] = [];
 		const files = spec.files(

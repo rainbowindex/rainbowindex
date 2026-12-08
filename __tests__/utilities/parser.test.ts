@@ -38,6 +38,13 @@ describe("what the parser cuts off a class", () => {
 			{ variants: ["placeholder"], utility: "text", value: "gray-400" },
 		],
 		["@sidebar/sm:flex-col", { variants: ["@sidebar/sm"], utility: "flex-col", value: null }],
+		// An arbitrary variant is one variant, whatever its brackets hold.
+		["[&_p]:mt-4", { variants: ["[&_p]"], utility: "mt", value: "4" }],
+		["[&>*]:flex", { variants: ["[&>*]"], utility: "flex", value: null }],
+		[
+			"[@media(width>=123px)]:flex",
+			{ variants: ["[@media(width>=123px)]"], utility: "flex", value: null },
+		],
 		// A trailing `!`, with or without variants; `raw` is the class as written.
 		["p-4!", { important: true, utility: "p", value: "4" }],
 		["hover:bg-red-500!", { important: true, variants: ["hover"], utility: "bg" }],

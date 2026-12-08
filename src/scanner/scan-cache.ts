@@ -5,8 +5,8 @@
  * A rebuild reads the same files as the build before it, and almost all of them
  * have not changed. So each file's scan is kept, keyed on its path and checked
  * against its size and modification time, and the class union is kept as a
- * multiset that re-folds only the files whose scan changed: a rebuild re-reads
- * what was edited and re-counts only its classes.
+ * multiset that re-folds only the files whose scan changed (class-union.ts): a
+ * rebuild re-reads what was edited and re-counts only its classes.
  *
  * Checking still costs one `stat()` per file — two thousand of them to learn
  * that one changed — and the glob that lists the files walks the tree again.
@@ -28,12 +28,15 @@
  */
 
 import { readFile, stat } from "node:fs/promises";
-import { resolve } from "node:path";
+import { relative, resolve, sep } from "node:path";
 import { type Diagnostic, diagnostic } from "../diagnostics.js";
-import { errorMessage, withTimeout } from "../io.js";
+import { withTimeout } from "../io.js";
 import { BoundedMap } from "../memo.js";
-import type { Report } from "../report.js";
+import { DEPENDENCY_FOLDER } from "../project/folders.js";
 import { type FileScan, scanFile } from "./class-extraction.js";
+import { type ClassUnion, unionOf } from "./class-union.js";
+import { unreadableSource } from "./read-source.js";
+import { GLOB_MAGIC_RE } from "./source-files.js";
 
 /** Skip files larger than 1 MB to prevent OOM on accidentally matched binary/generated files. */
 export const MAX_FILE_SIZE = 1_048_576;
@@ -77,9 +80,6 @@ function planKey(plan: ScanPlan): string {
 	return [plan.cwd, plan.patterns.join("\0"), plan.ignore.join("\0")].join("\u0001");
 }
 
-/** Characters that make a path segment a pattern rather than a folder name. */
-const GLOB_MAGIC_RE = /[*?[\]{}()!]/;
-
 /**
  * The folder a glob matches only below: its segments up to the first one that
  * is a pattern. A watcher that covers it reports every file the glob could
@@ -101,29 +101,6 @@ function globBase(cwd: string, pattern: string): string {
  */
 const MAX_CACHES = 8;
 
-/** RI-1403: a source file a scan could not read, and went past. */
-function unreadableSource(file: string, err: unknown): Diagnostic {
-	return diagnostic(
-		"RI-1403",
-		`Couldn't read this source file, so it was skipped. (${errorMessage(err)})`,
-		{ file },
-	);
-}
-
-/**
- * What the source file at `path` holds, or `null`, said with RI-1403, when it
- * cannot be read: the one read of a single source outside a cached scan, for
- * the CLI commands that read files one by one (cli/scan.ts, cli/migrate.ts).
- */
-export async function readSource(path: string, report: Report): Promise<string | null> {
-	try {
-		return await readFile(path, "utf-8");
-	} catch (err) {
-		report.report(unreadableSource(path, err));
-		return null;
-	}
-}
-
 /**
  * One file's scan — its classes, what reading it raised and its RI-1411 count
  * ({@link FileScan}) — or why it could not be read: RI-1403, RI-1405.
@@ -133,7 +110,13 @@ export type FileScanResult =
 	| { readonly ok: false; readonly failure: Diagnostic };
 
 interface KeptScan {
-	/** What the file was read at, or `null` when only a watcher vouches for the scan. */
+	/**
+	 * What the file was read at, or `null` when only a watcher vouches for the
+	 * scan. Not project/stamps.ts' `Kept`, whose stamps a host's synchronous
+	 * `StampOf` takes, an mtime alone: a scan stats each source asynchronously,
+	 * beside the others and under a timeout, and holds its size for RI-1405
+	 * already.
+	 */
 	readonly stamp: { readonly mtimeMs: number; readonly size: number } | null;
 	/** The watch that last vouched for it — see {@link ScanCache.watch}. */
 	readonly watch: number;
@@ -148,23 +131,6 @@ interface KeptScan {
 interface Moment {
 	readonly changes: number;
 	readonly watch: number;
-}
-
-/**
- * Running union of per-file scan results, held as a multiset so a rebuild pays
- * only for the files that changed. Re-unioning from scratch costs one Set.add
- * per class occurrence — 480k adds to rediscover the same 420 classes on a
- * 2000-file project — and an edit to one file would pay all of it.
- *
- * `counts` is what makes the incremental step sound: a class stays in the union
- * until the last file mentioning it stops doing so. `results` is index-aligned
- * with the scanned file list, and a kept scan is returned by identity, so
- * `results[i] !== previous[i]` marks exactly the files to re-fold.
- */
-interface ClassUnion {
-	results: readonly FileScanResult[];
-	readonly counts: Map<string, number>;
-	readonly classes: Set<string>;
 }
 
 /**
@@ -322,28 +288,14 @@ export class ScanCache {
 	/**
 	 * The classes of every result, folded into the union kept for `plans` — the
 	 * passes that listed the files, so two entries scanning different trees
-	 * each keep their own rather than restarting one another's.
-	 *
-	 * A list of a different length restarts the union: the index alignment the
-	 * diff relies on is gone. Any other reshuffle is still correct, because the
-	 * multiset is a sum over slots — it just re-folds more slots than it needs to.
+	 * each keep their own rather than restarting one another's ({@link unionOf}).
 	 */
 	union(plans: readonly ScanPlan[], results: readonly FileScanResult[]): ReadonlySet<string> {
 		const key = plans.map(planKey).join("\u0002");
 		const kept = this.unions.get(key);
-		if (kept === undefined || kept.results.length !== results.length) {
-			const union: ClassUnion = { results, counts: new Map(), classes: new Set() };
-			for (const result of results) fold(union, result, 1);
-			this.unions.set(key, union);
-			return union.classes;
-		}
-		for (let i = 0; i < results.length; i++) {
-			if (kept.results[i] === results[i]) continue;
-			fold(kept, kept.results[i], -1);
-			fold(kept, results[i], 1);
-		}
-		kept.results = results;
-		return kept.classes;
+		const union = unionOf(kept, results);
+		if (union !== kept) this.unions.set(key, union);
+		return union.classes;
 	}
 
 	/** Hand trust to a watcher: see {@link attachWatcher}. */
@@ -380,21 +332,6 @@ function sameClasses(before: FileScanResult | undefined, after: FileScanResult):
 	if (before.classes.size !== after.classes.size) return false;
 	for (const cls of after.classes) if (!before.classes.has(cls)) return false;
 	return true;
-}
-
-/** Fold one file's classes into the multiset; `delta` is +1 to add, -1 to drop. */
-function fold(union: ClassUnion, result: FileScanResult, delta: 1 | -1): void {
-	if (!result.ok) return;
-	for (const cls of result.classes) {
-		const next = (union.counts.get(cls) ?? 0) + delta;
-		if (next > 0) {
-			union.counts.set(cls, next);
-			if (delta === 1) union.classes.add(cls);
-		} else {
-			union.counts.delete(cls);
-			union.classes.delete(cls);
-		}
-	}
 }
 
 const caches = new BoundedMap<string, ScanCache>(MAX_CACHES, { evict: "oldest" });
@@ -444,4 +381,23 @@ export function attachWatcher(
 		watcher.off("unlinkDir", folderDeleted);
 		detach();
 	};
+}
+
+/**
+ * Whether `path` lies where a watcher of the project at `root` reports nothing,
+ * so its `covers` ({@link attachWatcher}) must answer no: outside the root,
+ * whose relative path climbs out by `..`, or under a hidden folder, the
+ * dependency folder, or a folder `extra` names, at any depth.
+ */
+export function inIgnoredFolder(
+	root: string,
+	path: string,
+	extra: readonly string[] = [],
+): boolean {
+	return relative(root, path)
+		.split(sep)
+		.some(
+			(segment) =>
+				segment === DEPENDENCY_FOLDER || segment.startsWith(".") || extra.includes(segment),
+		);
 }

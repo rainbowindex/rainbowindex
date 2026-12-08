@@ -11,16 +11,35 @@
 
 import { describe, expect, it } from "vitest";
 import { withCode } from "../helpers/diagnostics.js";
-import { nestedSlot, readFontSlots } from "../helpers/directive-bodies.js";
+import { nestedSlot, parseFontBody } from "../helpers/directive-bodies.js";
 import { file, slotOf, styleText } from "../helpers/fonts.js";
 import { compileStylesheet } from "../helpers/stylesheet.js";
 import { readTheme } from "../helpers/theme.js";
 
 describe("an @font slot", () => {
+	// A face's own options are read once, as the slot's defaults are, before
+	// the slot's kind is known: a Google or referenced slot drops its faces,
+	// but an option no face takes is still reported, ahead of what the kind
+	// then says about the faces (RI-1204 for Google).
+	it("reports a face option no slot knows, in a Google or a referenced slot as in a local one", () => {
+		const face = 'face { src: url("/a.woff2"); bogus: 1; }';
+		const unknown = 'Unknown @font option "bogus" in slot "sans". The entry was ignored.';
+		const local = parseFontBody(`sans { family: "Brand"; ${face} }`);
+		expect(local.codes).toEqual(["RI-1217"]);
+		expect(local.warnings).toEqual([expect.stringContaining(unknown)]);
+		const google = parseFontBody(`sans { family: "Roboto"; from: google; ${face} }`);
+		expect(google.codes).toEqual(["RI-1217", "RI-1204"]);
+		expect(google.warnings[0]).toContain(unknown);
+		const reference = parseFontBody(`sans { family: var(--brand); ${face} }`);
+		expect(reference.codes).toEqual(["RI-1217", "RI-1217"]);
+		expect(reference.warnings[0]).toContain(unknown);
+	});
+
 	it("gives a provider's face the slot's descriptors", () => {
 		const { slot, codes } = nestedSlot(
 			'"Inter" from google',
 			"weight: 100 900; display: optional;",
+			"google",
 		);
 		expect(codes).toEqual([]);
 		expect(slot.face.weight?.text).toBe("100 900");
@@ -31,9 +50,9 @@ describe("an @font slot", () => {
 		const { slot, codes } = nestedSlot(
 			'"Satoshi"',
 			'weight: 300 900; face: url("/fonts/Satoshi.woff2"); face { src: url("/fonts/Satoshi-Italic.woff2"); style: italic; }',
+			"local",
 		);
 		expect(codes).toEqual([]);
-		expect(slot.kind).toBe("local");
 		expect(slot.faces.map((face) => face.source)).toEqual([
 			file("/fonts/Satoshi.woff2"),
 			file("/fonts/Satoshi-Italic.woff2"),
@@ -61,18 +80,19 @@ describe("an @font slot", () => {
 	});
 
 	it("reads face blocks in a nested rule", () => {
-		const { slots, codes } = readFontSlots(
+		const { slots, codes } = parseFontBody(
 			'sans {\n\tfamily: "Satoshi";\n\tweight: 300 900;\n\tface { src: url("/fonts/Satoshi.woff2"); style: normal; }\n\tface { src: url("/fonts/Satoshi-Italic.woff2"); style: italic; }\n}',
 		);
 		expect(codes).toEqual([]);
-		expect(slots[0].kind).toBe("local");
-		expect(slots[0].faces.map((face) => styleText(face.style))).toEqual(["normal", "italic"]);
+		const { faces } = slotOf(slots[0], "local");
+		expect(faces.map((face) => styleText(face.style))).toEqual(["normal", "italic"]);
 	});
 
 	it("keeps an unquoted url(https://…) and the declaration after it", () => {
 		const { slot, codes } = nestedSlot(
 			'"Satoshi"',
 			'face: url(https://cdn.x/Satoshi.woff2); features: "cv11";',
+			"local",
 		);
 		expect(codes).toEqual([]);
 		expect(slot.faces[0].source).toEqual(file("https://cdn.x/Satoshi.woff2"));
@@ -83,6 +103,7 @@ describe("an @font slot", () => {
 		const { slot, codes } = nestedSlot(
 			'"Satoshi"',
 			'face: url("/a.woff2"); face { src: url("/b.woff2"); weight: 700; unicode-range: U+400-4FF; } unicode-range: U+0-FF;',
+			"local",
 		);
 		expect(codes).toEqual([]);
 		expect(slot.faces.map((face) => face.unicodeRange)).toEqual(["U+0-FF", "U+400-4FF"]);
@@ -229,14 +250,15 @@ describe("a face default the slot cannot take", () => {
 	// system stack, a referenced family and a stack of files said different
 	// things about one bad value. They are read once now, before the kind.
 	it.each([
-		["system", "system", ""],
-		["a referenced family", "var(--font-app)", ""],
+		["system", "system", "", "system"],
+		["a referenced family", "var(--font-app)", "", "reference"],
 		[
 			"a stack of two files",
 			"Inter",
 			'face { src: url("/a.woff2"); } face { src: url("/b.woff2"); weight: 700; }',
+			"local",
 		],
-	])("is reported once on %s", (_, family, faces) => {
-		expect(nestedSlot(family, `weight: heavy; ${faces}`).codes).toEqual(["RI-1217"]);
+	] as const)("is reported once on %s", (_, family, faces, kind) => {
+		expect(nestedSlot(family, `weight: heavy; ${faces}`, kind).codes).toEqual(["RI-1217"]);
 	});
 });

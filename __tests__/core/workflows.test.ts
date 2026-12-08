@@ -29,68 +29,17 @@
  *      nothing.
  */
 
-import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
-import { readRepoFile, repoFiles } from "../helpers/repo.js";
-
-/** js-yaml ships no types, and only `load` is read. */
-const { load } = createRequire(import.meta.url)("js-yaml") as { load(text: string): unknown };
-
-interface Step {
-	name?: string;
-	uses?: string;
-	with?: Record<string, unknown>;
-	run?: string;
-}
-
-interface Job {
-	permissions?: Record<string, string>;
-	needs?: string | string[];
-	/** A job that calls a reusable workflow names it here and has no steps. */
-	uses?: string;
-	secrets?: unknown;
-	steps?: Step[];
-}
-
-interface Workflow {
-	file: string;
-	text: string;
-	on: Record<string, unknown>;
-	permissions?: Record<string, string>;
-	jobs: Record<string, Job>;
-}
-
-interface Action {
-	file: string;
-	text: string;
-	runs: { steps?: Step[] };
-}
-
-/** A YAML file of the checkout, loaded, with its path from the root and its text. */
-const read = <T>(file: string): T & { file: string; text: string } => {
-	const text = readRepoFile(file);
-	return { ...(load(text) as T), file, text };
-};
-
-const WORKFLOW_FILES = repoFiles(".github/workflows/*.{yml,yaml}");
-const ACTION_FILES = repoFiles(".github/actions/*/action.{yml,yaml}");
-
-const workflows = WORKFLOW_FILES.map((file) => read<Omit<Workflow, "file" | "text">>(file));
-const actions = ACTION_FILES.map((file) => read<Omit<Action, "file" | "text">>(file));
-
-interface Entry {
-	workflow: Workflow;
-	id: string;
-	job: Job;
-}
-
-const jobs: Entry[] = workflows.flatMap((workflow) =>
-	Object.entries(workflow.jobs).map(([id, job]) => ({ workflow, id, job })),
-);
-
-/** A job's effective permissions: its own, else the workflow's. */
-const permissionsOf = ({ workflow, job }: Entry): Record<string, string> =>
-	job.permissions ?? workflow.permissions ?? {};
+import { type Hit, holdKnown } from "../helpers/policy.js";
+import {
+	actions,
+	type Entry,
+	jobs,
+	permissionsOf,
+	type Step,
+	workflowAt,
+	workflows,
+} from "./workflow-files.js";
 
 const writesOf = (entry: Entry): string[] =>
 	Object.entries(permissionsOf(entry))
@@ -119,7 +68,14 @@ const usesIn = (file: string): string[] => [
 
 describe(".github — supply-chain hardening", () => {
 	it("reads every workflow and local action", () => {
-		expect(workflows.length).toBeGreaterThan(0);
+		holdKnown(
+			[...workflows, ...actions].map(({ file }) => file),
+			[
+				".github/workflows/ci.yml",
+				".github/workflows/release.yml",
+				".github/actions/setup/action.yml",
+			],
+		);
 		for (const workflow of workflows) {
 			expect(Object.keys(workflow.jobs ?? {}).length, `${workflow.file}: no jobs`).toBeGreaterThan(
 				0,
@@ -141,7 +97,7 @@ describe(".github — supply-chain hardening", () => {
 	});
 
 	it("pins every action of another repository to a full commit SHA with its version in a comment", () => {
-		let pinned = 0;
+		const pinned: Hit[] = [];
 		for (const { file, text } of [...workflows, ...actions]) {
 			// A YAML loader drops comments, so the version a pin names is read from
 			// the line it is on — and every `uses:` the loader read must be on one.
@@ -153,7 +109,7 @@ describe(".github — supply-chain hardening", () => {
 			for (const [, uses, comment] of lines) {
 				// `./` is a file of this repository, at the commit being run.
 				if (uses.startsWith("./")) continue;
-				pinned++;
+				pinned.push({ where: file, text: uses });
 				expect(
 					uses,
 					`${file}: ${uses}: pin to a 40-character commit SHA, not a tag a maintainer can move`,
@@ -164,12 +120,15 @@ describe(".github — supply-chain hardening", () => {
 				).toMatch(/^v\d+(\.\d+)*$/);
 			}
 		}
-		expect(pinned).toBeGreaterThan(0);
+		holdKnown(pinned, [{ where: ".github/workflows/ci.yml", text: "actions/checkout@" }]);
 	});
 
 	it("keeps installs and dependency code out of every job holding a write permission", () => {
 		const credentialed = jobs.filter((entry) => writesOf(entry).length > 0);
-		expect(credentialed.length).toBeGreaterThan(0);
+		holdKnown(credentialed.map(label), [
+			".github/workflows/release.yml#release",
+			".github/workflows/release.yml#publish",
+		]);
 		for (const entry of credentialed) {
 			const where = `${label(entry)} holds ${writesOf(entry).join(", ")}: write`;
 			// A called workflow or a local action runs whatever it holds, so only a
@@ -224,14 +183,14 @@ describe(".github — supply-chain hardening", () => {
 });
 
 describe(".github — the release gate", () => {
-	const ci = workflows.find((w) => w.file === ".github/workflows/ci.yml");
-	const release = workflows.find((w) => w.file === ".github/workflows/release.yml");
+	const ci = workflowAt(".github/workflows/ci.yml");
+	const release = workflowAt(".github/workflows/release.yml");
 
 	it("is CI's own workflow, called whole by release.yml", () => {
-		expect(ci?.on, "ci.yml must be callable for release.yml to run it").toHaveProperty(
+		expect(ci.on, "ci.yml must be callable for release.yml to run it").toHaveProperty(
 			"workflow_call",
 		);
-		const gates = Object.entries(release?.jobs ?? {}).filter(
+		const gates = Object.entries(release.jobs).filter(
 			([, job]) => job.uses === "./.github/workflows/ci.yml",
 		);
 		expect(
@@ -243,7 +202,7 @@ describe(".github — the release gate", () => {
 		expect(gate.secrets, "pass the gate no secrets").toBeUndefined();
 	});
 
-	const all = release?.jobs ?? {};
+	const all = release.jobs;
 	const gate = Object.keys(all).find((id) => all[id].uses === "./.github/workflows/ci.yml") ?? "";
 	const needs = (id: string): string[] => [all[id]?.needs ?? []].flat();
 	const upstream = (id: string, seen = new Set<string>()): Set<string> => {
@@ -267,7 +226,7 @@ describe(".github — the release gate", () => {
 	it("waits only on jobs that hold no write token and publish nothing", () => {
 		for (const id of before) {
 			const job = all[id];
-			const writes = Object.entries(job.permissions ?? release?.permissions ?? {}).filter(
+			const writes = Object.entries(permissionsOf({ workflow: release, job })).filter(
 				([, access]) => access === "write",
 			);
 			expect(writes, `release.yml#${id} runs before the gate and holds a write token`).toEqual([]);

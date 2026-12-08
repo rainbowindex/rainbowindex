@@ -5,11 +5,12 @@
  * they hold; the tests here count the parses.
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parseRuleBody } from "../../../src/css/rule-body.js";
 import { createThemeSnapshot } from "../../../src/engine/theme-snapshot.js";
 import { parsedBody } from "../../../src/utilities/custom-index.js";
-import { resolveClass } from "../../helpers/resolve.js";
+import { spacing } from "../../helpers/emitted.js";
+import { declsOf, resolveClass } from "../../helpers/resolve.js";
 import { themeOf } from "../../helpers/theme.js";
 
 // The real parser, watched: custom-index.ts is its one caller in src/.
@@ -21,10 +22,6 @@ vi.mock("../../../src/css/rule-body.js", async (importOriginal) => {
 /** How many times a body was parsed since the test began. */
 const parsesOf = (body: string) =>
 	vi.mocked(parseRuleBody).mock.calls.filter(([parsed]) => parsed === body).length;
-
-beforeEach(() => {
-	vi.mocked(parseRuleBody).mockClear();
-});
 
 describe("a custom utility's parsed body", () => {
 	it("is parsed once for every resolution and root-info read of the utility", () => {
@@ -40,7 +37,7 @@ describe("a custom utility's parsed body", () => {
 			expect(result).toEqual({
 				declarations: [
 					{ property: "background", value: "red" },
-					{ property: "padding-inline", value: "calc(8 * var(--spacing))" },
+					{ property: "padding-inline", value: spacing("8") },
 				],
 				nested: [
 					{ selector: "&:hover", declarations: [{ property: "color", value: "blue" }], nested: [] },
@@ -57,13 +54,9 @@ describe("a custom utility's parsed body", () => {
 	});
 
 	it("is parsed afresh for a rebuilt theme whose body changed", () => {
-		expect(resolveClass("card", themeOf("@utility card { color: red; }")).decls).toEqual({
-			color: "red",
-		});
+		expect(declsOf("card", themeOf("@utility card { color: red; }"))).toEqual({ color: "red" });
 		// A watch rebuild: the same name, an edited body, a fresh theme.
-		expect(resolveClass("card", themeOf("@utility card { color: blue; }")).decls).toEqual({
-			color: "blue",
-		});
+		expect(declsOf("card", themeOf("@utility card { color: blue; }"))).toEqual({ color: "blue" });
 		expect(
 			createThemeSnapshot(themeOf("@utility card { color: blue; }")).customStaticProps.card,
 		).toEqual({ kind: "props", props: ["color"] });

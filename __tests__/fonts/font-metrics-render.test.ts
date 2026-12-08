@@ -1,7 +1,7 @@
 /**
  * The font metrics table's renderer (scripts/generate-font-metrics.mjs): what
  * it writes for a family, and the family it refuses. Whether the committed
- * table is what it renders is generated.test.ts'.
+ * table is what it renders is core/generated.test.ts's.
  */
 
 import { describe, expect, it } from "vitest";

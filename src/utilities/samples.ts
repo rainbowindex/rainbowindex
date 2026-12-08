@@ -6,30 +6,31 @@
  *
  * Two kinds of list, kept in one place so a root added has one place to look:
  *
- * - a kind's samples, offered to every root whose value space lists the kind
- *   (`candidateValues`, utilities/enumerate.ts);
- * - a row's own samples (`samples` on a row, roots/types.ts), which the parser
- *   splits and a custom functional root may take.
+ * - a kind's samples, offered to every root whose value space lists the kind;
+ * - a root's own samples ({@link SpaceFields.samples}), which the parser splits
+ *   and a custom functional root may take.
  */
 
 import { FRACTIONAL } from "./values.js";
-import { type RowValues, STATICS_ONLY, type ValueSpaceKind } from "./value-space.js";
+import type { SpaceFields, ValueSpaceKind } from "./value-space.js";
 
 /** `1` … `n`, the counts a grid family offers by name. */
 export const counts = (n: number): string[] => Array.from({ length: n }, (_, i) => String(i + 1));
 
+/** The kinds of an open space offered by its samples alone. */
+const NO_KINDS: readonly ValueSpaceKind[] = Object.freeze([]);
+
 /**
  * An open space a root is offered by its samples, and `besides`, the kinds it
  * is offered beyond them — none unless given. The kinds stand in place of what
- * the steps read (`specOf`, utilities/ladder.ts): the step's own numbers
- * are the samples, so no kind offers them again. `rotate-*` is offered its
- * angles and nothing else, `translate-*` its samples and the spacing scale.
- * Stated on the ladder that reads the space.
+ * the steps read: the step's own numbers are the samples, so no kind offers
+ * them again. `rotate-*` is offered its angles and nothing else, `translate-*`
+ * its samples and the spacing scale. Stated on the ladder that reads the space.
  */
 export function sampled(
 	samples: readonly string[],
-	besides: readonly ValueSpaceKind[] = STATICS_ONLY,
-): Required<Pick<RowValues, "kinds" | "samples">> {
+	besides: readonly ValueSpaceKind[] = NO_KINDS,
+): Required<Pick<SpaceFields, "kinds" | "samples">> {
 	return { kinds: besides, samples };
 }
 

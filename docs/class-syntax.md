@@ -6,7 +6,7 @@ This page is the grammar of a class: what you can write in a `class` attribute, 
 <button class="px-4 -mt-2 hover:bg-brand-500/50 sm:dark:underline opacity-50!"></button>
 ```
 
-`bg-brand-500` needs `@color { brand: 0.18 330; }` and `sm:` needs `@breakpoint { sm: 40rem; }`, because no scale ships until a directive names it. A class has this shape:
+`bg-brand-500` needs `@color { brand: 0.18 330; }` and `sm:` needs `@breakpoint { sm: 40rem; }`, because neither name exists until a directive names it: the package ships only a neutral palette, the spacing base and the [elevation shadows](theming.md#elevation-shadows). A class has this shape:
 
 ```
 [variant:]* [-] utility [-value] [/modifier] [!]

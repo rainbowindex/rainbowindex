@@ -9,6 +9,12 @@ describe("spanned", () => {
 		expect(spanned(CSS, null)).toBe("");
 		expect(spanned(CSS, undefined)).toBe("");
 	});
+
+	it("reads a span carried as { start, end } as it reads the tuple", () => {
+		expect(spanned(CSS, { start: 17, end: 22 })).toBe("@text");
+		const candidate = { value: "@color", start: 0, end: 6 };
+		expect(spanned(CSS, candidate)).toBe(candidate.value);
+	});
 });
 
 describe("spanText", () => {

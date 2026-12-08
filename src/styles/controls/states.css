@@ -1,0 +1,33 @@
+/* The states a control answers, each named once as a variant over the
+   attributes the headless parts write. A control's utility paints a state
+   under its name (`@a hover:pressable:bg-…`), and so can a skin or an app.
+
+   `refused` is a control that refuses a press: natively, by `:disabled`, or
+   by `data-disabled` or `aria-disabled="true"` on one that keeps its focus.
+   `pressable` is one that takes a press, so `hover:pressable:` is the pointer
+   over it and `active:pressable:` the press. A field adds the engine's own
+   `aria-invalid:` and `disabled:` to two of its own: `field-held`, under the
+   pointer while it takes input, or holding its list open, and
+   `field-focused`, keyboard focus while no list is open, since the list's
+   marked row shows where the keys are. A box that holds its field
+   (`field-host`) reads them from the `input` or `textarea` inside it:
+   `host-field` is that field, and `host-held`, `host-focused`,
+   `host-invalid` and `host-refused` the box while its field says so.
+   `chosen` is the one of a set that is chosen: a pressed toggle, the checked
+   mode of a field.
+
+   The classes one `@a` applies under one state are one rule, in the order
+   the cascade gives them, and every rule an `@a` emits comes before the
+   rules a body nests itself, wherever they stand. So each state a control
+   binds is an `@a` of its own, in the order the states win, and only a state
+   no name here covers stays a nested rule, after them. */
+@custom refused (&:is(:disabled, [data-disabled], [aria-disabled="true"]));
+@custom pressable (&:not(:disabled, [data-disabled], [aria-disabled="true"]));
+@custom field-held (&:is(:hover:where(:read-write, button:enabled), [data-state="open"]));
+@custom field-focused (&:focus-visible:where(:not([data-state="open"])));
+@custom host-field (& :is(input, textarea));
+@custom host-held (&:hover:where(:has(:read-write)));
+@custom host-focused (&:is(:has(:is(input, textarea):focus-visible), [data-state="open"]));
+@custom host-invalid (&:has(:is(input, textarea)[aria-invalid="true"]));
+@custom host-refused (&:is([data-disabled], :has(:is(input, textarea):disabled)));
+@custom chosen (&:is([data-status="pressed"], [data-status="checked"]));

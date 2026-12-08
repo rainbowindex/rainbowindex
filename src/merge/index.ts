@@ -34,14 +34,13 @@
  *   const ri = createRi(hydrateSnapshot(serialized));
  */
 
-import { flattenInputs, rawKeyOf } from "./inputs.js";
+import { flattenInputs } from "./inputs.js";
 import { OVERRIDES } from "./props.js";
-import { GenerationalMap } from "../memo.js";
 import {
 	currentReader,
 	defaultRiCache,
 	type MergeReader,
-	RI_CACHE_MAX,
+	newRiCache,
 	type RiCache,
 	readerFor,
 } from "./published.js";
@@ -61,6 +60,44 @@ export type ClassInput = string | false | null | undefined | ClassInput[];
 
 /** Maximum cache key length — oversized inputs bypass the cache to prevent memory waste. */
 const RI_CACHE_KEY_MAX_LEN = 2048;
+
+/** What a key joins its parts with: no class name contains it. */
+const KEY_SEPARATOR = "\x00";
+
+/** A call's cache key, and the classes its inputs flatten to where the key is read off them. */
+interface CacheKey {
+	/** The key, null when it is too long to keep. An empty key means the call holds no class. */
+	readonly key: string | null;
+	readonly classes?: string[];
+}
+
+/**
+ * The key one call's `inputs` are cached under, the whole of the key policy:
+ * two keys are equal only when they would merge to the same output.
+ *
+ * When every argument is a string or a falsy primitive, the key is read off the
+ * raw string arguments before any flattening or splitting, so repeat calls (the
+ * per-render common case, including the conditional pattern
+ * `ri('flex', isActive && 'bg-blue-500')`) skip the whole tokenize pipeline.
+ * Falsy arguments contribute nothing — flattening drops them — so the key omits
+ * them. Any other input (an array, a number) is keyed by the class list it
+ * flattens to, which comes back with the key. The parts are joined with
+ * {@link KEY_SEPARATOR}, and a key longer than {@link RI_CACHE_KEY_MAX_LEN} is
+ * none: such a call bypasses the cache rather than filling it.
+ */
+function cacheKeyOf(inputs: readonly ClassInput[]): CacheKey {
+	const kept = (key: string): string | null => (key.length <= RI_CACHE_KEY_MAX_LEN ? key : null);
+	let key = "";
+	for (const input of inputs) {
+		if (typeof input === "string") {
+			if (input !== "") key = key === "" ? input : `${key}${KEY_SEPARATOR}${input}`;
+		} else if (input) {
+			const classes = flattenInputs(inputs);
+			return { key: kept(classes.join(KEY_SEPARATOR)), classes };
+		}
+	}
+	return { key: kept(key) };
+}
 
 // ---------------------------------------------------------------------------
 // The merge, and the public `ri()` and `createRi()` over it
@@ -155,28 +192,13 @@ export function mergeUncached(
 }
 
 /**
- * Shared ri()/createRi() entry: one cache in front of flatten + merge.
- *
- * When every argument is a string or a falsy primitive, the cache key is built
- * from the raw string arguments before any flattening or splitting, so repeat
- * calls (the per-render common case, including the conditional pattern
- * ri('flex', isActive && 'bg-blue-500')) skip the whole tokenize pipeline.
- * Falsy arguments contribute nothing — flattenInputs drops them — so the key
- * omits them. Any other input (an array, a number) is keyed by the class list
- * it flattens to. Keys are joined with "\x00", which no class name contains, so
- * two keys are equal only when they would merge to the same output; an
- * oversized one bypasses the cache rather than filling it.
+ * Shared ri()/createRi() entry: one cache in front of flatten + merge, keyed by
+ * {@link cacheKeyOf}. All-string inputs flatten only on a miss.
  */
 function mergeFrom(inputs: ClassInput[], reader: MergeReader, cache: RiCache): string {
-	const raw = rawKeyOf(inputs);
-	// All inputs falsy (or none): flattening would yield no classes.
-	if (raw === "") return "";
-	// Inputs that are not all strings are flattened once, and keyed by the
-	// classes they flatten to; all-string inputs flatten only on a miss.
-	const flattened = raw === null ? flattenInputs(inputs) : null;
-	const key = raw ?? (flattened as string[]).join("\x00");
-	const cacheable = key.length <= RI_CACHE_KEY_MAX_LEN;
-	if (cacheable) {
+	const { key, classes: flattened } = cacheKeyOf(inputs);
+	if (key === "") return "";
+	if (key !== null) {
 		const cached = cache.get(key);
 		if (cached !== undefined) return cached;
 	}
@@ -184,7 +206,7 @@ function mergeFrom(inputs: ClassInput[], reader: MergeReader, cache: RiCache): s
 	// A lone class merges to itself, unread.
 	const output =
 		classes.length === 0 ? "" : classes.length === 1 ? classes[0] : mergeUncached(classes, reader);
-	if (cacheable) cache.set(key, output);
+	if (key !== null) cache.set(key, output);
 	return output;
 }
 
@@ -216,7 +238,7 @@ export function ri(...inputs: ClassInput[]): string {
  */
 export function createRi(snapshot?: CompilationSnapshot): (...inputs: ClassInput[]) => string {
 	const reader = readerFor(snapshot);
-	const cache: RiCache = new GenerationalMap(RI_CACHE_MAX);
+	const cache = newRiCache();
 
 	return function boundRi(...inputs: ClassInput[]): string {
 		return mergeFrom(inputs, reader, cache);

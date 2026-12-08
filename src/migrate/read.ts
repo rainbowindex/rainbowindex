@@ -9,13 +9,13 @@
  * Whatever no step reads is carried through as written.
  */
 
-import { trimCSSWhitespace } from "../chars.js";
+import { trimCSSWhitespace } from "../css/whitespace.js";
 import { scanAtRules } from "../css/at-rules.js";
 import { parentPath } from "../paths.js";
 import { headerPosition, importFacts, reportLayerStatement, translateImport } from "./imports.js";
 import { readKeyframes } from "./keyframes.js";
 import type { MigrationModel, Reading, Statement } from "./model.js";
-import { sourceTranslator } from "./sources.js";
+import { translateSource } from "./sources.js";
 import { readOpening, removeStatement } from "./statements.js";
 import { type ManualStepKind, manualStep } from "./steps.js";
 import { translateTheme } from "./theme-place.js";
@@ -43,22 +43,20 @@ function reportNoCounterpart(reading: Reading, statement: Statement): void {
 }
 
 /**
- * The step for each at-rule name, made for one run: a step that keeps state
- * across the statements it reads keeps it for that run alone. A name with none
- * is carried through as written. Looked up as written, as Tailwind reads an
- * at-rule's name.
+ * The step for each at-rule name. A name with none is carried through as
+ * written. Looked up as written, as Tailwind reads an at-rule's name. A step
+ * keeps whatever it carries from one statement to the next on the reading.
  */
-const translators = (): ReadonlyMap<string, (reading: Reading, statement: Statement) => void> =>
-	new Map([
-		["import", translateImport],
-		["layer", reportLayerStatement],
-		["theme", translateTheme],
-		["keyframes", readKeyframes],
-		["custom-variant", translateCustomVariant],
-		["source", sourceTranslator()],
-		["utility", readUtility],
-		...[...NO_COUNTERPART.keys()].map((name) => [name, reportNoCounterpart] as const),
-	]);
+const TRANSLATORS: ReadonlyMap<string, (reading: Reading, statement: Statement) => void> = new Map([
+	["import", translateImport],
+	["layer", reportLayerStatement],
+	["theme", translateTheme],
+	["keyframes", readKeyframes],
+	["custom-variant", translateCustomVariant],
+	["source", translateSource],
+	["utility", readUtility],
+	...[...NO_COUNTERPART.keys()].map((name) => [name, reportNoCounterpart] as const),
+]);
 
 /**
  * Read every statement of `input`, in source order, each by its step. `entry`
@@ -77,6 +75,7 @@ export function readTailwindEntry(input: string, entry: string | undefined): Mig
 		),
 		...importFacts(rules),
 		base: entry === undefined ? null : parentPath(entry),
+		defaultSourcesPlaced: false,
 		theme: { directives: new Map(), utilities: new Map(), root: new Map(), modifiers: [] },
 		steps: [],
 		splices: [],
@@ -90,7 +89,6 @@ export function readTailwindEntry(input: string, entry: string | undefined): Mig
 		topLevelKeyframes: [],
 		themeBlocks: [],
 	};
-	const translate = translators();
-	for (const statement of statements) translate.get(statement.rule.name)?.(reading, statement);
+	for (const statement of statements) TRANSLATORS.get(statement.rule.name)?.(reading, statement);
 	return reading;
 }

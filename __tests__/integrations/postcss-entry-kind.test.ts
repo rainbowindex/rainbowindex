@@ -14,30 +14,30 @@
  */
 
 import { basename, dirname, join } from "node:path";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BRAND_SPACING, BRAND_THEME } from "../helpers/fixture-css.js";
 import { compileScannedProject } from "../../src/compile/scan.js";
 import { compiledAs, declared, tokenLayer } from "../helpers/compiled-css.js";
 import { runPostcssFile } from "../helpers/postcss.js";
-import { ACTIVATE, testProject } from "../helpers/test-project.js";
+import { entry, testProject } from "../helpers/test-project.js";
 
 // The real scan, observed: an entry runs it and a referencing compile does not.
 vi.mock("../../src/compile/scan.js", async (original) =>
 	(await import("./observed-scan.js")).observeScan(await original()),
 );
-beforeEach(() => {
-	vi.mocked(compileScannedProject).mockClear();
-});
 
 const ENTRY = '@import "./tokens.css";\n.card {\n\t@apply px-4 bg-brand-500;\n}\n';
 
-/** The file at `path` in `root`, compiled as a bundler hands it over: its own text, imports and all. */
-const compileFile = (root: string, path = "src/styles.css") => runPostcssFile(root, path);
+/**
+ * Where each project here keeps its entry, which `runPostcssFile` compiles as a
+ * bundler hands it over: its own text, imports and all.
+ */
+const STYLES = "src/styles.css";
 
 describe("PostCSS plugin — an entry whose theme lives in an @import", () => {
 	it("compiles it as the entry it is, with no bundler pre-inlining", async () => {
 		const dir = testProject({ "src/styles.css": ENTRY, "src/tokens.css": BRAND_SPACING });
-		const { css, codes, dependencies } = await compileFile(dir);
+		const { css, codes, dependencies } = await runPostcssFile(dir, STYLES);
 
 		// The whole generated stylesheet: the project's own base, and preflight.
 		expect(compiledAs(css)).toBe("entry");
@@ -51,14 +51,16 @@ describe("PostCSS plugin — an entry whose theme lives in an @import", () => {
 	it("answers the same whether or not the partial happens to apply a class", async () => {
 		// What made the defect so easy to miss: one unrelated `@apply` in the partial
 		// put it through the plugin's own inliner, and the entry came back.
-		const bare = await compileFile(
+		const bare = await runPostcssFile(
 			testProject({ "src/styles.css": ENTRY, "src/tokens.css": BRAND_SPACING }),
+			STYLES,
 		);
-		const withApply = await compileFile(
+		const withApply = await runPostcssFile(
 			testProject({
 				"src/styles.css": ENTRY,
 				"src/tokens.css": `${BRAND_SPACING}.shared {\n\t@apply flex;\n}\n`,
 			}),
+			STYLES,
 		);
 
 		expect(compiledAs(bare.css)).toBe("entry");
@@ -72,7 +74,7 @@ describe("PostCSS plugin — an entry whose theme lives in an @import", () => {
 			"src/a.css": '@import "./tokens.css";\n',
 			"src/tokens.css": BRAND_SPACING,
 		});
-		const { css } = await compileFile(dir);
+		const { css } = await runPostcssFile(dir, STYLES);
 		expect(compiledAs(css)).toBe("entry");
 		expect(declared(css, "spacing")).toEqual(["0.5rem"]);
 	});
@@ -87,7 +89,7 @@ describe("PostCSS plugin — an entry whose theme lives in an @import", () => {
 			"src/tokens.css": `@reference "./elsewhere.css";\n${BRAND_SPACING}`,
 			"src/elsewhere.css": "@color {\n\tbrand: 0.7 30;\n}\n",
 		});
-		const { css, codes } = await compileFile(dir);
+		const { css, codes } = await runPostcssFile(dir, STYLES);
 		expect(compiledAs(css)).toBe("entry");
 		expect(declared(css, "spacing")).toEqual(["0.5rem"]);
 		expect(codes).not.toContain("RI-1617");
@@ -102,7 +104,7 @@ describe("PostCSS plugin — an entry whose theme lives in an @import", () => {
 			"src/styles.css":
 				'@import "./tokens.css";\n@import "./spacing.css";\n.card {\n\t@apply px-4 bg-brand-500;\n}\n',
 		});
-		const { css } = await compileFile(dir);
+		const { css } = await runPostcssFile(dir, STYLES);
 		expect(compiledAs(css)).toBe("entry");
 		expect(declared(css, "spacing")).toEqual(["0.5rem"]);
 	});
@@ -115,7 +117,7 @@ describe("PostCSS plugin — a component that @imports the entry", () => {
 	// spelling that was read wrong twice, and off the candidate paths it is the
 	// lookup itself that has to answer. All three are the same shape.
 	it.each([
-		["the entry carries the package import", `${ACTIVATE}${BRAND_SPACING}`, "src/styles/app.css"],
+		["the entry carries the package import", entry(BRAND_SPACING), "src/styles/app.css"],
 		["the entry activates through its own directives", BRAND_SPACING, "src/styles/app.css"],
 		["neither file is on a candidate path", BRAND_SPACING, "src/css/zz-theme.css"],
 	])("is a referencing stylesheet — %s", async (_why, theme, entryPath) => {
@@ -129,7 +131,7 @@ describe("PostCSS plugin — a component that @imports the entry", () => {
 			[entryPath]: `${theme}h1 {\n\tfont-size: 2rem;\n}\n`,
 			[component]: `@import "./${basename(entryPath)}";\n.card {\n\t@apply px-4 bg-brand-500;\n}\n`,
 		});
-		const { css } = await compileFile(dir, component);
+		const { css } = await runPostcssFile(dir, component);
 
 		expect(compiledAs(css)).toBe("referencing");
 		expect(css).not.toContain("font-size: inherit");
@@ -144,11 +146,11 @@ describe("PostCSS plugin — a component that @imports the entry", () => {
 		// The line the decision draws has not moved: an `@import` that reaches no
 		// directives changes nothing.
 		const dir = testProject({
-			"src/styles.css": `${ACTIVATE}${BRAND_SPACING}`,
+			"src/styles.css": entry(BRAND_SPACING),
 			"src/shared.css": ".shared {\n\tcolor: red;\n}\n",
 			"src/Button.module.css": '@import "./shared.css";\n.btn {\n\t@apply px-4 bg-brand-500;\n}\n',
 		});
-		const { css } = await compileFile(dir, "src/Button.module.css");
+		const { css } = await runPostcssFile(dir, "src/Button.module.css");
 		expect(compiledAs(css)).toBe("referencing");
 		expect(tokenLayer(css)).not.toEqual([]);
 		expect(compileScannedProject).not.toHaveBeenCalled();

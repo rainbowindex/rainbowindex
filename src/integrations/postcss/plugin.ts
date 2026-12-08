@@ -12,15 +12,21 @@ import {
 } from "../../compile/reference.js";
 import { compileScannedProject, type EntryCompilation } from "../../compile/scan.js";
 import { inputTooLarge, MAX_DIRECTIVE_INPUT_SIZE } from "../../directives/extract.js";
-import { type Diagnostic, DiagnosticError, diagnostic, type RiCode } from "../../diagnostics.js";
+import {
+	type Diagnostic,
+	DiagnosticError,
+	diagnostic,
+	type RiCode,
+	stop,
+} from "../../diagnostics.js";
 import { errorMessage } from "../../io.js";
 import { type ProjectReading, restsOn } from "../../project/project.js";
-import { compileCSSFunctions, hasCSSFunctions } from "../../theme/functions.js";
+import { compileCSSFunctions, hasCSSFunctions } from "../../theme/tokens/functions.js";
 import type { ResolvedTheme } from "../../theme/resolved-theme.js";
 import type { Report } from "../../report.js";
 import { processApply } from "./apply.js";
-import { decideCompile, inputOf, passOf } from "./decide.js";
-import { inlinedTreeOf, prependGenerated, stripRIDirectiveNodes } from "./tree.js";
+import { decided, inputOf, passOf } from "./decide.js";
+import { prependGenerated, stripRIDirectiveNodes } from "./tree.js";
 import { SLOT_DIRECTIVE } from "../../directives/names.js";
 
 /** RI-1037's one text: every standalone `@slot` is the same mistake. */
@@ -165,16 +171,10 @@ function pluginError(err: unknown, root: Root): Error {
 	if (err instanceof DiagnosticError) return err;
 	const message = errorMessage(err);
 	const { location, syntax } = failureDetails(err);
-	const hint = syntax
-		? " (CSS syntax error: check the CSS input near the location above)"
-		: /glob|pattern/i.test(message)
-			? " (glob or source error: check your @source patterns and the cwd passed to the plugin)"
-			: "";
-	return new DiagnosticError(
-		diagnostic(
-			"RI-0001",
-			`rainbowindex PostCSS plugin failed at ${inputOf(root).label}${location}: ${message}${hint}`,
-		),
+	const hint = syntax ? " (CSS syntax error: check the CSS input near the location above)" : "";
+	return stop(
+		"RI-0001",
+		`rainbowindex PostCSS plugin failed at ${inputOf(root).label}${location}: ${message}${hint}`,
 		{ cause: err },
 	);
 }
@@ -199,65 +199,74 @@ export function postcssPlugin(
 		postcssPlugin: "rainbowindex",
 		async Once(root: Root, { result }: { result: Result }) {
 			try {
-				const pass = passOf(readingOf());
-				const input = inputOf(root);
-				if (input.raw.length > MAX_DIRECTIVE_INPUT_SIZE) {
-					// Not read past its size, so there is no `ri-disable` to ask.
-					warn(result, [inputTooLarge(input.raw.length)]);
-					return;
-				}
-				// The applying imports go into the tree before the decision reads
-				// it, so the decision is about the text the compile will read and
-				// touches nothing itself. A skipped stylesheet has none to inline:
-				// an import that applies classes is activation, so the file
-				// importing it reaches ours through it.
-				const tree = inlinedTreeOf(root, input, pass.imports);
-				const decision = decideCompile(input, tree, pass);
-				// What the lookup found about this file, which every surface
-				// reports as the lookup gave it, whatever the stylesheet's own
-				// comments say: ahead of the compile, which it is not about.
-				warn(result, decision.findings);
-				if (decision.kind === "skip") return;
-
-				const compiled: Compilation =
-					decision.kind === "referencing"
-						? compileReferencingStylesheet(pass.sheet(tree.css, input.from), pass.opened().project)
-						: await compileScannedProject({
-								// The sheet the kind decision read, when it read this text: a pass
-								// reads one stylesheet per text (project/read-session.ts).
-								sheet: pass.sheet(tree.css, input.from),
-								label: input.label,
-								cwd: pass.cwd,
-								surfacePatterns: sources,
-								onInvalidPattern: (err) => diagnostic("RI-1015", err),
-							});
-				// Everything this compile rests on is a dependency (project/project.ts
-				// `restsOn`): the stylesheets inlined above, the ones the theme was read
-				// from, even where the `@import` stays for the bundler, and the alias
-				// configs the project's imports went through. Without the message, a
-				// bundler that compiles that file on its own never recompiles this one
-				// when it changes, and the theme goes stale. One file can be both, when
-				// another stylesheet imports it too, and is reported once.
-				for (const dependency of restsOn(pass.opened().project, [
-					...tree.files,
-					...compiled.imports,
-				])) {
-					result.messages.push({
-						type: "dependency",
-						plugin: "rainbowindex",
-						file: dependency,
-						parent: input.label,
-					});
-				}
-				// Where the compile's diagnostics are, and where the pass reports
-				// what it finds after: deduplicated against the compile's, and
-				// silenced by the file's own `ri-disable`.
-				const { sink } = compiled;
-				const nodes = transformTree(root, compiled, input.label, sink);
-				warn(result, sink.diagnostics, nodes);
+				await runPass(root, result, readingOf(), sources);
 			} catch (err) {
 				throw pluginError(err, root);
 			}
 		},
 	};
+}
+
+/**
+ * One pass over `root`: the decision what it compiles as, the compile, and the
+ * tree rewritten from it, with every warning handed to PostCSS.
+ */
+async function runPass(
+	root: Root,
+	result: Result,
+	reading: ProjectReading,
+	sources: readonly string[] | undefined,
+): Promise<void> {
+	const pass = passOf(reading);
+	const input = inputOf(root);
+	if (input.raw.length > MAX_DIRECTIVE_INPUT_SIZE) {
+		// Not read past its size, so there is no `ri-disable` to ask.
+		warn(result, [inputTooLarge(input.raw.length)]);
+		return;
+	}
+	const { tree, decision } = decided(root, input, pass);
+	// What the lookup found about this file, which every surface reports as the
+	// lookup gave it, whatever the stylesheet's own comments say: ahead of the
+	// compile, which it is not about.
+	warn(result, decision.findings);
+	if (decision.kind === "skip") return;
+
+	// The sheet the kind decision read, when it read this text: a pass reads one
+	// stylesheet per text (project/read-session.ts).
+	const sheet = pass.sheet(tree.css, input.from);
+	const compiled: Compilation =
+		decision.kind === "referencing"
+			? compileReferencingStylesheet(sheet, pass.opened().project, pass.imports)
+			: await compileScannedProject({
+					sheet,
+					label: input.label,
+					cwd: pass.cwd,
+					surfacePatterns: sources,
+					patternLabel: "`sources`",
+				});
+	declareDependencies(
+		result,
+		restsOn(pass.opened().project, [...tree.files, ...compiled.imports]),
+		input.label,
+	);
+	// Where the compile's diagnostics are, and where the pass reports what it
+	// finds after: deduplicated against the compile's, and silenced by the
+	// file's own `ri-disable`.
+	const { sink } = compiled;
+	const nodes = transformTree(root, compiled, input.label, sink);
+	warn(result, sink.diagnostics, nodes);
+}
+
+/**
+ * Tell the bundler every file a compile of `parent` rests on (project/project.ts
+ * `restsOn`): the stylesheets inlined into it, the ones the theme was read from,
+ * even where the `@import` stays for the bundler, and the alias configs the
+ * project's imports went through. Without the message, a bundler that compiles
+ * one of those files on its own never recompiles `parent` when it changes, and
+ * the theme goes stale.
+ */
+function declareDependencies(result: Result, files: readonly string[], parent: string): void {
+	for (const file of files) {
+		result.messages.push({ type: "dependency", plugin: "rainbowindex", file, parent });
+	}
 }

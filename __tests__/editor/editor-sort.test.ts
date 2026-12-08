@@ -13,10 +13,11 @@ import { describe, expect, test } from "vitest";
 import { createEditorSession } from "../../src/editor/session.js";
 import { compareClassesUnder } from "../../src/editor/sort.js";
 import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
-import { createCompiler } from "../../src/engine/index.js";
 import { createClassInspector } from "../../src/engine/inspector.js";
 import { hasRuleFor } from "../../scripts/lib/class-rule.mjs";
 import { BRAND_COLOR } from "../helpers/fixture-css.js";
+import { expectInOrder } from "../helpers/order.js";
+import { compileClasses } from "../helpers/rules.js";
 import { themeOf } from "../helpers/theme.js";
 
 const THEME_CSS = `${BRAND_COLOR}@breakpoint { sm: 40rem; lg: 64rem; }`;
@@ -31,7 +32,7 @@ function emissionOrder(classes: string[]): string[] {
 	// A rule's selector holds its class escaped, ended by whatever a variant
 	// adds — `.hover\:px-4:hover` — and never by more of a name: `.pt-4` is not
 	// the class of `.pt-40`.
-	const { rules } = createCompiler().compile(classes, theme);
+	const { rules } = compileClasses(classes, theme);
 	return rules.flatMap((rule) => {
 		const cls = classes.find((name) => hasRuleFor(rule.selector, name));
 		return cls === undefined ? [] : [cls];
@@ -104,7 +105,7 @@ describe("sorting by compareClassesUnder", () => {
 	test("a marker class sorts with the classes that carry no cascade position", () => {
 		// `group` is valid and emits nothing, so it cannot compete for a slot.
 		const sorted = sortClasses(theme, ["p-4", "group", "flex"]);
-		expect(sorted.indexOf("group")).toBeLessThan(sorted.indexOf("flex"));
+		expectInOrder(["group", "flex"].map((cls) => [cls, sorted.indexOf(cls)] as const));
 	});
 
 	test("theme-defined breakpoints order by their own widths", () => {
@@ -201,7 +202,7 @@ describe("the order as the session publishes it", () => {
 		expect(explanation).not.toBeNull();
 		expect(Object.keys(explanation ?? {})).not.toContain("sortKey");
 		expect(Object.keys(explanation ?? {})).not.toContain("tieKey");
-		const [rule] = createCompiler().compile(["hover:p-4"], theme).rules;
+		const [rule] = compileClasses(["hover:p-4"], theme).rules;
 		expect(Object.keys(rule).sort()).toEqual(["css", "selector"]);
 	});
 });

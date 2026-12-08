@@ -13,21 +13,11 @@
 import { describe, expect, it } from "vitest";
 import { readTheme } from "../helpers/theme.js";
 
-/** How a call is spelled in a row: its name, the text between name and `(`, and what follows the `)`. */
-interface Spelling {
-	readonly label: string;
-	readonly spell: (name: string, args: string) => string;
-}
-
-const SPELLINGS: readonly Spelling[] = [
-	{ label: "as CSS writes it", spell: (name, args) => `${name}(${args})` },
-	{ label: "upper case", spell: (name, args) => `${name.toUpperCase()}(${args})` },
-	{ label: "a space before the (", spell: (name, args) => `${name} (${args})` },
-	{ label: "text after the )", spell: (name, args) => `${name}(${args}) x` },
-];
+/** How a call is spelled: its name, the text between name and `(`, and what follows the `)`. */
+type Spell = (name: string, args: string) => string;
 
 /** What one directive makes of a spelling: `"read"` when it reads the call, else the codes it reported. */
-type Column = (spelled: (name: string, args: string) => string) => string;
+type Column = (spell: Spell) => string;
 
 const answer = (read: boolean, codes: readonly string[]): string =>
 	read ? "read" : codes.join(" ") || "ignored";
@@ -55,41 +45,53 @@ const COLUMNS: Readonly<Record<string, Column>> = {
 	},
 };
 
-/** Every column's answer to one spelling. */
-const answers = ({ spell }: Spelling): Record<string, string> =>
-	Object.fromEntries(Object.entries(COLUMNS).map(([name, column]) => [name, column(spell)]));
-
 /** `answer` in every column. */
 const everywhere = (value: string): Record<string, string> =>
 	Object.fromEntries(Object.keys(COLUMNS).map((name) => [name, value]));
 
+/** What each directive says of a spelling that is no call it reads. */
+const NOT_A_CALL = {
+	"light-dark": "RI-1101",
+	oklch: "RI-1101",
+	selector: "RI-1111",
+	superellipse: "RI-1054",
+	"var family": "RI-1217",
+};
+
+/** One spelling of a call, what the row says of it, and every column's answer. */
+interface Spelling {
+	readonly label: string;
+	readonly spell: Spell;
+	readonly expected: Readonly<Record<string, string>>;
+}
+
+const SPELLINGS: readonly Spelling[] = [
+	{
+		label: "is read as CSS writes it",
+		spell: (name, args) => `${name}(${args})`,
+		expected: everywhere("read"),
+	},
+	{
+		label: "is read in upper case, because a function's name is ASCII case-insensitive",
+		spell: (name, args) => `${name.toUpperCase()}(${args})`,
+		expected: everywhere("read"),
+	},
+	{
+		label: "is no call with a space before its (, which CSS reads as a word and a group",
+		spell: (name, args) => `${name} (${args})`,
+		expected: NOT_A_CALL,
+	},
+	{
+		label: "is not the value when text follows its )",
+		spell: (name, args) => `${name}(${args}) x`,
+		expected: NOT_A_CALL,
+	},
+];
+
 describe("a call a directive names", () => {
-	it("is read as CSS writes it", () => {
-		expect(answers(SPELLINGS[0])).toEqual(everywhere("read"));
-	});
-
-	it("is read in upper case, because a function's name is ASCII case-insensitive", () => {
-		expect(answers(SPELLINGS[1])).toEqual(everywhere("read"));
-	});
-
-	it("is no call with a space before its (, which CSS reads as a word and a group", () => {
-		expect(answers(SPELLINGS[2])).toEqual({
-			"light-dark": "RI-1101",
-			oklch: "RI-1101",
-			selector: "RI-1111",
-			superellipse: "RI-1054",
-			"var family": "RI-1217",
-		});
-	});
-
-	it("is not the value when text follows its )", () => {
-		expect(answers(SPELLINGS[3])).toEqual({
-			"light-dark": "RI-1101",
-			oklch: "RI-1101",
-			selector: "RI-1111",
-			superellipse: "RI-1054",
-			"var family": "RI-1217",
-		});
+	it.each(SPELLINGS)("$label", ({ spell, expected }) => {
+		const answers = Object.entries(COLUMNS).map(([name, column]) => [name, column(spell)]);
+		expect(Object.fromEntries(answers)).toEqual(expected);
 	});
 });
 

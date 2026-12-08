@@ -9,7 +9,7 @@ import { detectTailwind, isTailwindEntry, notAV4Entry } from "../../src/migrate/
 
 /** Why `css` is refused as an entry, beside the files `files` names, or null when it is not. */
 const refusal = (css: string, files: readonly string[] = []): string | null =>
-	notAV4Entry("app.css", css, detectTailwind({ css, files }));
+	notAV4Entry("app.css", detectTailwind({ css, files }));
 
 describe("detection", () => {
 	test("recognises a v4 entry by its import", () => {

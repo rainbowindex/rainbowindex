@@ -14,11 +14,11 @@
  * it rests on changes its stamp (project/stamps.ts).
  */
 
-import { BoundedMap, weakMemo } from "../memo.js";
+import { BoundedMap, getOrCreate, weakMemo } from "../memo.js";
 import { aliasNames, CONFIG_FILE, readProjectConfig } from "./config.js";
-import { joinPath, normalizePath, parentPath, starPattern } from "../paths.js";
+import { ancestors, joinPath, parentPath, starPattern } from "../paths.js";
 import { stripModuleTilde } from "./specifiers.js";
-import { type Kept, keptIn, StampLog, type StampOf } from "./stamps.js";
+import { type Kept, kept, type ReadLog, type StampOf } from "./stamps.js";
 import {
 	type AliasOptions,
 	CONFIG_NAMES,
@@ -110,14 +110,11 @@ export function createPathAliases(reads: AliasFileReads): PathAliases {
 	const projectFiles = shelf();
 
 	/** One answer's reads: each stamped into `log`, each file read once. */
-	const readOnce = (log: StampLog) => {
+	const readOnce = (log: ReadLog) => {
 		const texts = new Map<string, string | undefined>();
 		return (path: string): string | undefined => {
 			log.tried(path);
-			if (texts.has(path)) return texts.get(path);
-			const text = reads.readFile(path);
-			texts.set(path, text);
-			return text;
+			return getOrCreate(texts, path, () => reads.readFile(path));
 		};
 	};
 
@@ -129,29 +126,24 @@ export function createPathAliases(reads: AliasFileReads): PathAliases {
 	/** The nearest config at or above `dir`, and every path probed: one appearing there is nearer. */
 	const nearestConfig = (dir: string): { config: string | undefined; probed: string[] } => {
 		const probed: string[] = [];
-		for (let at = normalizePath(dir); ; at = parentPath(at)) {
+		for (const at of ancestors(dir)) {
 			for (const name of CONFIG_NAMES) {
 				const path = joinPath(at, name);
 				probed.push(path);
 				if (exists(path)) return { config: path, probed };
 			}
-			if (parentPath(at) === at) return { config: undefined, probed };
 		}
+		return { config: undefined, probed };
 	};
 
 	const tsconfigMapping = (config: string): Kept<AliasLayer | null> =>
-		keptIn(tsconfigs, config, reads.stamp, () => {
-			const log = new StampLog(reads.stamp);
-			const value = projectPaths(config, configLoader(readOnce(log)));
-			return { value, stamps: log.stamps };
-		});
+		kept(tsconfigs, config, reads.stamp, (log) =>
+			projectPaths(config, configLoader(readOnce(log))),
+		);
 
 	const projectFileMapping = (root: string): Kept<AliasLayer | null> => {
 		const file = joinPath(root, CONFIG_FILE);
-		return keptIn(projectFiles, file, reads.stamp, () => {
-			const log = new StampLog(reads.stamp);
-			return { value: rainbowindexAliases(file, readOnce(log)), stamps: log.stamps };
-		});
+		return kept(projectFiles, file, reads.stamp, (log) => rainbowindexAliases(file, readOnce(log)));
 	};
 
 	/** Given aliases, prepared once per object; absolute targets, so the base is never read. */

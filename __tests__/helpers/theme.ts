@@ -51,11 +51,30 @@ let shipped: ResolvedTheme | undefined;
 /**
  * The theme a stylesheet with no directives has: the shipped defaults, and
  * nothing else. One object, built on first use, so the caches the compiler
- * keys by theme hold one entry for it however many tests ask.
+ * keys by theme hold one entry for it however many tests ask — and shared, so
+ * a test changes a copy of it, never the object. The engine's own
+ * `defaultTheme()` (src/theme/defaults.ts) builds a fresh one per call.
  */
-export function defaultTheme(): ResolvedTheme {
+export function shippedDefaults(): ResolvedTheme {
 	shipped ??= themeOf();
 	return shipped;
+}
+
+/**
+ * A theme as a helper takes one: the resolved theme itself, or the CSS that
+ * declares it, `""` being the shipped defaults. {@link asTheme} reads it.
+ */
+export type ThemeSource = ResolvedTheme | string;
+
+/**
+ * The theme `source` stands for: a resolved theme is itself, `""` is
+ * {@link shippedDefaults} (the one object, so a compiler cache keyed by theme
+ * keeps one entry for it), and any other CSS is the theme it declares, read by
+ * {@link themeOf}, so CSS that warns throws.
+ */
+export function asTheme(source: ThemeSource = ""): ResolvedTheme {
+	if (typeof source !== "string") return source;
+	return source === "" ? shippedDefaults() : themeOf(source);
 }
 
 export type { FixtureLayer } from "./fixture-layers.js";
@@ -71,7 +90,7 @@ export type { FixtureLayer } from "./fixture-layers.js";
  */
 export function withFixtures(
 	layers: readonly FixtureLayer[],
-	base: ResolvedTheme = defaultTheme(),
+	base: ResolvedTheme = shippedDefaults(),
 ): ResolvedTheme {
 	const theme: Record<string, unknown> = { ...base };
 	for (const layer of layers) {

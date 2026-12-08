@@ -1,11 +1,13 @@
 /**
- * Layout utilities — display, flex, grid, position, overflow, visibility,
- * z-index, aspect-ratio, columns and object-fit. Interaction is interaction.ts's,
- * and container queries and anchor positioning anchors.ts's.
+ * Layout utilities — display, flex, grid, box alignment, position, overflow,
+ * visibility, z-index, aspect-ratio, columns, object-fit and border spacing.
+ * The `content-*` keywords here are `align-content`; `content-none` and
+ * `content-[…]`, the generated `content` property, are typography's.
  */
 
 import { RATIO_RE } from "../vocabulary/value-types.js";
-import { BARE_VALUE, multi } from "./result.js";
+import { BARE_VALUE } from "./build.js";
+import { multi } from "./result.js";
 import { axes, fallbackSlots } from "./slots.js";
 import { counts, sampled } from "./samples.js";
 import type { Ladder } from "./ladder.js";
@@ -345,7 +347,6 @@ const LAYOUT_LADDERS = {
 	"auto-rows": autoTrack("grid-auto-rows"),
 	columns: { property: "columns", keywords: { auto: "auto", ...CONTAINER_WIDTHS }, int: "" },
 	object: { property: "object-position" },
-	cursor: { property: "cursor" },
 	// `spacingLookup` owns the whole spacing grammar, `px` included, so
 	// `basis-px` is a rule like every other step.
 	basis: { property: "flex-basis", keywords: CONTAINER_WIDTHS, fraction: true, spacing: true },
@@ -353,7 +354,6 @@ const LAYOUT_LADDERS = {
 	// Bare is 1: the item grows or shrinks; a number is its factor.
 	grow: { property: "flex-grow", keywords: { [BARE_VALUE]: "1" }, decimal: "" },
 	shrink: { property: "flex-shrink", keywords: { [BARE_VALUE]: "1" }, decimal: "" },
-	"position-area": { property: "position-area" },
 	// border-spacing — composable x/y via --ri-border-spacing-{x,y}; the bare
 	// root sets both axes.
 	...axes(

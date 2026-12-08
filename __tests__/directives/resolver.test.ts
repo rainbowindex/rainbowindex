@@ -1,204 +1,123 @@
 /**
- * The resolver (directives/resolver.ts): the theme it starts from, how each
- * directive's row merges into it, the rules each row decides — whether its
- * body takes removals, whether its prelude is its own — run over every row,
- * and the directive every warning it raises is filed under, which is what the
- * analysis gives each diagnostic its span from.
+ * The resolver (directives/resolver.ts): how each directive's row merges into a
+ * theme, the rules each row decides — whether its body takes removals, whether
+ * its prelude is its own — run over every body a stylesheet opens, and the
+ * directive every warning it raises is filed under, which is what the analysis
+ * gives each diagnostic its span from.
  */
 
 import { describe, expect, it } from "vitest";
-import { analyzeProjectCSS } from "../../src/compile/analyze.js";
-import type { Diagnostic } from "../../src/diagnostics.js";
-import { extractDirectives } from "../../src/directives/extract.js";
-import { type DirectiveSpec, isEntriesBody } from "../../src/directives/foundation.js";
-import { DIRECTIVE_TYPE_NAMES, type DirectiveType } from "../../src/directives/names.js";
-import { DIRECTIVES } from "../../src/directives/registry.js";
 import { resolveDirectives } from "../../src/directives/resolver.js";
-import { collect, DISCARD } from "../../src/report.js";
-import { DEFAULT_COLORS } from "../../src/theme/colors.js";
-import { defaultTheme } from "../../src/theme/defaults.js";
-import type { ResolvedTheme, ThemeScales } from "../../src/theme/resolved-theme.js";
-import { codesOf, messagesOf, withCode } from "../helpers/diagnostics.js";
-import { scaleEntry } from "../helpers/directive-samples.js";
+import { DIRECTIVES } from "../../src/directives/registry.js";
+import { hearing, messagesOf, withCode } from "../helpers/diagnostics.js";
 import { rows } from "../helpers/rows.js";
 import { spanned } from "../helpers/spans.js";
 import { readTheme, themeOf } from "../helpers/theme.js";
+import { type NamedDirective, OPENERS, ownEntries, SAMPLE_ENTRY } from "./kit.js";
 
 /**
- * What every theme starts with, by the resolver's field name: the shipped
- * colours and spacing base, and every named scale empty until its directive
- * fills it. Keyed by `ThemeScales`, so a scale added there without a starting
- * value here is a compile error.
- */
-const STARTS: { readonly [K in keyof ThemeScales]: ThemeScales[K] } = {
-	spacing: { base: "0.25rem" },
-	colors: DEFAULT_COLORS,
-	text: {},
-	breakpoints: {},
-	shadows: {},
-	weights: {},
-	easing: {},
-	fluid: {},
-	familyFluid: {},
-	animations: {},
-	blur: {},
-	radii: {},
-	z: {},
-	leading: {},
-	tracking: {},
-	opacity: {},
-	duration: {},
-	fluidRanges: {},
-	fonts: [],
-};
-
-const FIELDS = Object.keys(STARTS) as Array<keyof ThemeScales>;
-
-/**
- * One entry each body the resolver scans takes, keyed by the registry, so a
- * directive added there needs one here: the entry, and `name`, what a removal
- * in the body names — the entry's own name where the body takes removals, one
- * of its options where it takes none. `prelude` is the directive's own, for a
- * row that needs one. Null for a `raw` row, whose body is not entries.
- *
- * Whether a body takes removals and whether a prelude is the directive's own
- * are the row's to say (registry.ts), and the resolver reports from those two
- * fields, so the rules below run over every row rather than a few picked by
- * hand: a row added, or a flag flipped, is tested with nothing here but its
- * sample.
+ * A sample of one body the resolver scans as entries: `entry(name)` writes an
+ * entry of it, `name` is what a removal in the body names — the entry's own
+ * where the body takes removals, one of its options where it takes none — and
+ * `prelude` opens a body that needs one: the directive's own, or a name of the
+ * author's.
  */
 interface Sample {
 	readonly name: string;
-	readonly entry: string;
+	readonly entry: (name: string) => string;
 	readonly prelude?: string;
 }
 
-const SAMPLE: { readonly [D in DirectiveType]: Sample | null } = {
-	color: { name: "brand", entry: scaleEntry("color", "brand") },
-	text: { name: "hero", entry: scaleEntry("text", "hero") },
-	spacing: { name: "base", entry: scaleEntry("spacing", "base") },
-	breakpoint: { name: "tablet", entry: scaleEntry("breakpoint", "tablet") },
-	rounded: { name: "card", entry: scaleEntry("rounded", "card") },
-	shadow: { name: "card", entry: scaleEntry("shadow", "card") },
-	weight: { name: "bold", entry: scaleEntry("weight", "bold") },
-	ease: { name: "snap", entry: scaleEntry("ease", "snap") },
-	blur: { name: "soft", entry: scaleEntry("blur", "soft") },
-	z: { name: "modal", entry: scaleEntry("z", "modal") },
-	animate: {
-		name: "fade",
-		entry: "fade { animation: fade 1s ease; @keyframes fade { to { opacity: 0; } } }",
-	},
-	fluid: { name: "min", entry: "max: 80rem;" },
-	font: { name: "sans", entry: "mono: system;" },
-	preflight: { name: "core", entry: "forms: off;" },
-	utility: { name: "card", entry: "card { padding: 1rem; }" },
-	custom: null,
-	source: null,
-	leading: { name: "snug", entry: scaleEntry("leading", "snug") },
-	tracking: { name: "wide", entry: scaleEntry("tracking", "wide") },
-	opacity: { name: "dim", entry: scaleEntry("opacity", "dim") },
-	duration: { name: "quick", entry: scaleEntry("duration", "quick") },
-	cascade: { name: "utilities", entry: "order: base, utilities;" },
-	register: { name: "inherits", entry: 'syntax: "*"; inherits: false;', prelude: "--a" },
-};
-
-/**
- * A sample of each body a prelude keyword reads by another grammar, by what a
- * warning names it. A keyword whose variant takes no body (`@preflight off`)
- * has none.
- */
-const VARIANT_SAMPLE: Readonly<Record<string, Sample>> = {
-	"color dark": { name: "mode", entry: "hue-shift: 4;" },
-	"fluid text": { name: "min", entry: "max: 80rem;" },
-	"fluid spacing": { name: "min", entry: "multiplier: 2;" },
-};
-
-/** Every prelude keyword a row names a body of another grammar by, with that body. */
-const VARIANTS = DIRECTIVE_TYPE_NAMES.flatMap((type) => {
-	const { prelude }: DirectiveSpec = DIRECTIVES[type];
-	return Object.entries(prelude.keywords ?? {}).map(([word, variant]) => ({ type, word, variant }));
+/** A body of named entries, sampled by the directive's sample entry. */
+const named = (directive: NamedDirective): Sample => ({
+	name: "probe",
+	entry: SAMPLE_ENTRY[directive],
 });
 
-/** A scanned body, as a stylesheet writes it: its at-rule and prelude, and whether it takes removals. */
+/** A body of options: `entry`, holding one, and `name`, an option of the body. */
+const options = (name: string, entry: string, prelude?: string): Sample => ({
+	name,
+	entry: () => entry,
+	prelude,
+});
+
+/**
+ * One sample for each body the resolver scans as entries, by how a stylesheet
+ * opens it ({@link OPENERS}), so a body the registry gains needs one here.
+ *
+ * Whether a body takes removals and whether a prelude is the directive's own
+ * are the row's to say (registry.ts), and the resolver reports from those two
+ * fields, so the rules below run over every body rather than a few picked by
+ * hand: a row added, or a flag flipped, is tested with nothing here but its
+ * sample.
+ */
+const SAMPLE: Readonly<Record<string, Sample>> = {
+	color: named("color"),
+	"color dark": options("mode", "hue-shift: 4;"),
+	text: named("text"),
+	spacing: options("base", "base: 1px;"),
+	breakpoint: named("breakpoint"),
+	rounded: named("rounded"),
+	shadow: named("shadow"),
+	weight: named("weight"),
+	ease: named("ease"),
+	blur: named("blur"),
+	z: named("z"),
+	animate: named("animate"),
+	fluid: options("min", "max: 80rem;"),
+	"fluid text": options("min", "max: 80rem;"),
+	"fluid spacing": options("min", "multiplier: 2;"),
+	"fluid <name>": options("min", "max: 80rem;", "compact"),
+	font: named("font"),
+	preflight: options("core", "forms: off;"),
+	utility: named("utility"),
+	leading: named("leading"),
+	tracking: named("tracking"),
+	opacity: named("opacity"),
+	duration: named("duration"),
+	cascade: options("utilities", "order: base, utilities;"),
+	register: options("inherits", 'syntax: "*"; inherits: false;', "--a"),
+};
+
+/** The bodies a stylesheet opens that the resolver scans as entries. */
+const ENTRY_BODIES = OPENERS.filter(({ spec }) => spec.body.kind === "entries");
+
+/**
+ * A scanned body, as a stylesheet writes it: its at-rule and prelude, what a
+ * warning names it, and whether it takes removals.
+ */
 interface Scanned extends Sample {
 	readonly at: string;
+	readonly about: string;
 	readonly removals: boolean;
 }
 
-/**
- * Every body the resolver scans as entries, by what a warning names it: each
- * row's own, and each body a modifier reads instead (`color dark`).
- */
+/** Every body the resolver scans as entries, by how a stylesheet opens it. */
 const SCANNED: ReadonlyMap<string, Scanned> = new Map(
-	DIRECTIVE_TYPE_NAMES.flatMap((type) => {
-		const row: DirectiveSpec = DIRECTIVES[type];
-		const sample = SAMPLE[type];
-		if (!isEntriesBody(row.body) || sample === null) return [];
-		const prelude = sample.prelude === undefined ? "" : ` ${sample.prelude}`;
-		const own: [string, Scanned] = [
-			type,
-			{ ...sample, at: `@${type}${prelude}`, removals: row.body.removals },
-		];
-		const variants = VARIANTS.filter((v) => v.type === type).flatMap(
-			({ word, variant }): Array<[string, Scanned]> =>
-				!isEntriesBody(variant.body)
-					? []
-					: [
-							[
-								variant.about,
-								{
-									...VARIANT_SAMPLE[variant.about],
-									at: `@${type} ${word}`,
-									removals: variant.body.removals,
-								},
-							],
-						],
-		);
-		return [own, ...variants];
+	ENTRY_BODIES.flatMap(({ opener, type, keyword, about, spec }): Array<[string, Scanned]> => {
+		const sample: Sample | undefined = SAMPLE[opener];
+		// A body with no sample is the completeness check's to report.
+		if (spec.body.kind !== "entries" || sample === undefined) return [];
+		const prelude = keyword ?? sample.prelude;
+		const at = prelude === undefined ? `@${type}` : `@${type} ${prelude}`;
+		return [[opener, { ...sample, at, about, removals: spec.body.removals }]];
 	}),
 );
 
-/** What the resolver reported resolving `css`, in order. */
-function filedFor(css: string): readonly Diagnostic[] {
-	const filed = collect();
-	resolveDirectives(extractDirectives(css, DISCARD), filed);
-	return filed.found;
-}
-
-/** The scales of a theme no directive has touched, as {@link defaultTheme} starts every one. */
-const scalesOf = (theme: ResolvedTheme): ThemeScales =>
-	Object.fromEntries(FIELDS.map((field) => [field, theme[field]])) as unknown as ThemeScales;
-
-describe("the scales every theme starts from (defaultTheme())", () => {
-	it("are what every theme starts with", () => {
-		expect(scalesOf(defaultTheme())).toEqual(STARTS);
-	});
-
-	it("are a fresh copy every call, sharing nothing between two", () => {
-		const a = defaultTheme();
-		const b = defaultTheme();
-		for (const field of FIELDS) expect(a[field], field).not.toBe(b[field]);
-		// The resolver replaces a record rather than writing into it; written
-		// into anyway, one theme's record is still no other theme's.
-		Object.assign(a.text, { hero: { fontSize: "4rem", lineHeight: "1" } });
-		Object.assign(a.spacing, { base: "1px" });
-		expect(b.text).toEqual({});
-		expect(b.spacing.base).toBe("0.25rem");
-		// Nor did the write reach the base every later theme starts from.
-		expect(defaultTheme().spacing.base).toBe("0.25rem");
-	});
-});
+/** What the resolver alone reported resolving `css`'s directives, in order. */
+const filedFor = (css: string) =>
+	hearing((report) => resolveDirectives(readTheme(css).directives, report)).found;
 
 describe("a resolved theme", () => {
 	const theme = resolveDirectives([]);
 
-	it("starts from defaultTheme()'s scales, with no directive", () => {
-		for (const field of FIELDS) expect(theme[field], field).toEqual(STARTS[field]);
-	});
-
 	it("shares no object with another theme", () => {
 		const again = resolveDirectives([]);
-		for (const field of FIELDS) expect(theme[field], field).not.toBe(again[field]);
+		for (const [field, value] of Object.entries(theme)) {
+			if (typeof value === "object" && value !== null) {
+				expect(value, field).not.toBe(again[field as keyof typeof again]);
+			}
+		}
 	});
 
 	it("is frozen, its records and dark-mode config included", () => {
@@ -208,29 +127,22 @@ describe("a resolved theme", () => {
 		}
 	});
 
-	it("fills a scale from its directive without touching the start", () => {
+	it("fills a scale from its directive without touching the start every theme takes", () => {
 		const themed = themeOf("@text { hero: 4rem, 1; }\n@z { modal: 50; }");
-		expect(Object.keys(themed.text)).toEqual(["hero"]);
-		expect(themed.z).toEqual({ modal: "50" });
-		expect(defaultTheme().text).toEqual({});
-		expect(defaultTheme().z).toEqual({});
+		expect(Object.keys(ownEntries(themed, "text"))).toEqual(["hero"]);
+		expect(ownEntries(themed, "z")).toEqual({ modal: "50" });
+		expect(resolveDirectives([])).toEqual(theme);
 	});
 
 	it("merges a scale's blocks, a later one adding to the earlier", () => {
-		expect(
-			themeOf("@breakpoint { sm: 40rem; }\n@breakpoint { tablet: 50rem; }").breakpoints,
-		).toEqual({ sm: "40rem", tablet: "50rem" });
+		const themed = themeOf("@breakpoint { sm: 40rem; }\n@breakpoint { tablet: 50rem; }");
+		expect(ownEntries(themed, "breakpoints")).toEqual({ sm: "40rem", tablet: "50rem" });
 	});
 });
 
 describe("the rules a row decides", () => {
 	it("are sampled for every body the resolver scans, and no other", () => {
-		expect(DIRECTIVE_TYPE_NAMES.filter((type) => SAMPLE[type] !== null)).toEqual(
-			DIRECTIVE_TYPE_NAMES.filter((type) => isEntriesBody(DIRECTIVES[type].body)),
-		);
-		expect(Object.keys(VARIANT_SAMPLE)).toEqual(
-			VARIANTS.flatMap(({ variant }) => (isEntriesBody(variant.body) ? [variant.about] : [])),
-		);
+		expect(Object.keys(SAMPLE).sort()).toEqual(ENTRY_BODIES.map(({ opener }) => opener).sort());
 	});
 });
 
@@ -241,13 +153,13 @@ describe("a removal in a body that takes none is reported (RI-1054), and the res
 	// option's value would show.
 	rows(
 		[...SCANNED].filter(([, body]) => !body.removals),
-		(about, { at, name, entry }) => {
-			const read = readTheme(`${at} { ${entry} ${name}: initial; }`);
+		(_opener, { at, about, name, entry }) => {
+			const read = readTheme(`${at} { ${entry(name)} ${name}: initial; }`);
 			expect(read.codes).toEqual(["RI-1054"]);
 			expect(withCode(read, "RI-1054")).toEqual([
 				expect.stringContaining(`@${about} takes no removals. "${name}: initial"`),
 			]);
-			expect(read.theme).toEqual(themeOf(`${at} { ${entry} }`));
+			expect(read.theme).toEqual(themeOf(`${at} { ${entry(name)} }`));
 		},
 	);
 });
@@ -256,24 +168,25 @@ describe("a removal in a body that takes them", () => {
 	const takes = [...SCANNED].filter(([, body]) => body.removals);
 
 	describe("takes off what an earlier block defined, and nothing else, without a word", () => {
-		rows(takes, (_about, { at, name, entry }) => {
-			const kept = entry.replaceAll(name, "kept");
-			const read = readTheme(`${at} { ${entry} ${kept} }\n${at} { ${name}: initial; }`);
+		rows(takes, (_opener, { at, name, entry }) => {
+			const read = readTheme(
+				`${at} { ${entry(name)} ${entry("kept")} }\n${at} { ${name}: initial; }`,
+			);
 			expect(read.codes).toEqual([]);
-			expect(read.theme).toEqual(themeOf(`${at} { ${kept} }`));
+			expect(read.theme).toEqual(themeOf(`${at} { ${entry("kept")} }`));
 		});
 	});
 
 	describe("of a name nothing defined is reported (RI-1103), and the rest stands", () => {
 		// A value of `initial` is no token either: a custom property set to it
 		// was always invalid at computed-value time.
-		rows(takes, (about, { at, entry }) => {
-			const read = readTheme(`${at} { ${entry} }\n${at} { nothing: initial; }`);
+		rows(takes, (_opener, { at, about, name, entry }) => {
+			const read = readTheme(`${at} { ${entry(name)} }\n${at} { nothing: initial; }`);
 			expect(read.codes).toEqual(["RI-1103"]);
 			expect(withCode(read, "RI-1103")).toEqual([
 				expect.stringContaining(`"nothing" in @${about}. It doesn't exist`),
 			]);
-			expect(read.theme).toEqual(themeOf(`${at} { ${entry} }`));
+			expect(read.theme).toEqual(themeOf(`${at} { ${entry(name)} }`));
 		});
 	});
 });
@@ -284,19 +197,21 @@ describe("a modifier on a directive whose prelude is not its own", () => {
 	// other is reported (RI-1034), naming it, and the body applies as if it
 	// were not there.
 	rows(
-		DIRECTIVE_TYPE_NAMES.flatMap((type) => {
-			const sample = SAMPLE[type];
-			return DIRECTIVES[type].prelude.otherwise === "refuse" && sample !== null
+		ENTRY_BODIES.flatMap(({ opener, type, keyword, named }) => {
+			const sample: Sample | undefined = SAMPLE[opener];
+			const { otherwise } = DIRECTIVES[type].prelude;
+			const own = keyword === null && !named;
+			return own && otherwise.kind === "refuse" && otherwise.say === undefined && sample
 				? [[type, sample] as const]
 				: [];
 		}),
-		(type, { entry }) => {
-			const read = readTheme(`@${type} card { ${entry} }`);
+		(type, { name, entry }) => {
+			const read = readTheme(`@${type} card { ${entry(name)} }`);
 			expect(read.codes).toEqual(["RI-1034"]);
 			expect(withCode(read, "RI-1034")).toEqual([
 				expect.stringMatching(new RegExp(`@${type} .*"card"`)),
 			]);
-			expect(read.theme).toEqual(themeOf(`@${type} { ${entry} }`));
+			expect(read.theme).toEqual(themeOf(`@${type} { ${entry(name)} }`));
 		},
 	);
 
@@ -323,12 +238,14 @@ describe("a prelude keyword", () => {
 	// CSS reads a keyword in any case, and `@preflight OFF` always turned
 	// preflight off — while `@color DARK` was refused and merged into the
 	// palette. One rule now: every prelude keyword a row names is read as
-	// `keyword()` reads it, ASCII case-insensitive.
+	// `asciiLowercase()` reads it, ASCII case-insensitive.
 	it.each(
-		VARIANTS.flatMap(({ type, word, variant }) => [[type, word.toUpperCase(), variant.about]]),
-	)("@%s %s names the same body as its lower-case spelling", (type, upper, about) => {
-		const sample = VARIANT_SAMPLE[about];
-		const body = sample === undefined ? ";" : ` { ${sample.entry} }`;
+		OPENERS.flatMap(({ type, keyword, opener }) =>
+			keyword === null ? [] : [[type, keyword.toUpperCase(), opener]],
+		),
+	)("@%s %s names the same body as its lower-case spelling", (type, upper, opener) => {
+		const sample: Sample | undefined = SAMPLE[opener];
+		const body = sample === undefined ? ";" : ` { ${sample.entry(sample.name)} }`;
 		const read = readTheme(`@${type} ${upper}${body}`);
 		expect(read.codes).toEqual([]);
 		expect(read.theme).toEqual(themeOf(`@${type} ${upper.toLowerCase()}${body}`));
@@ -379,7 +296,7 @@ describe("the resolver's warnings", () => {
 		];
 		const css = directives.join("\n");
 		const filed = filedFor(css);
-		expect(filed).toEqual(analyzeProjectCSS(css).diagnostics);
+		expect(filed).toEqual(readTheme(css).diagnostics);
 		expect(filed.map((found) => [found.code, spanned(css, found.span)])).toEqual([
 			["RI-1034", directives[0]],
 			["RI-1054", directives[1]],
@@ -394,17 +311,18 @@ describe("the resolver's warnings", () => {
 	});
 
 	it("span nothing for a directive built by hand", () => {
-		const filed = collect();
-		resolveDirectives([{ type: "shadow", modifier: "card", body: "x: 0 1px red;" }], filed);
-		expect(codesOf(filed)).toEqual(["RI-1034"]);
-		expect(filed.found[0].span).toBeNull();
+		const { found, codes } = hearing((report) =>
+			resolveDirectives([{ type: "shadow", modifier: "card", body: "x: 0 1px red;" }], report),
+		);
+		expect(codes).toEqual(["RI-1034"]);
+		expect(found[0].span).toBeNull();
 	});
 
 	it("file a warning about a name no directive declared under the directive that read it", () => {
 		// `@color { a: b; }` aliases a colour nothing defines: the merge check
 		// files RI-1105 under the directive that declared `a`, which is this one.
 		const css = "@color { a: b; }";
-		const [missing] = analyzeProjectCSS(css).diagnostics;
+		const [missing] = readTheme(css).diagnostics;
 		expect(missing.code).toBe("RI-1105");
 		expect(spanned(css, missing.span)).toBe(css);
 	});
@@ -420,7 +338,7 @@ describe("the resolver's warnings", () => {
 		]);
 		expect(ignored[0].message).toBe(ignored[1].message);
 
-		const { diagnostics, sink } = analyzeProjectCSS(css);
+		const { diagnostics, sink } = readTheme(css);
 		const spans = diagnostics
 			.filter((diagnostic) => diagnostic.code === "RI-1034")
 			.map((diagnostic) => spanned(css, diagnostic.span));

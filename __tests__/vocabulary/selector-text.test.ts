@@ -10,29 +10,25 @@
 import { describe, expect, it } from "vitest";
 import { resolveVariant } from "../../src/cascade/variants.js";
 import { atRuleOf, wrapperSelector } from "../helpers/cascade.js";
-import { applyVariantWrappers, stateWrapper } from "../../src/cascade/wrappers.js";
 import { compileCustomVariant } from "../../src/cascade/variants/custom.js";
 import {
 	atRuleText,
 	hasNestingSelector,
+	holdsPseudoElement,
+	isSelectorList,
+	keepsElement,
 	plainSelectorText,
 	bracketSelectorText,
 	readArbitraryVariant,
 	splitSelectorList,
 	stylesSubject,
 } from "../../src/vocabulary/selector-text.js";
-import {
-	isSelectorList,
-	fillTemplate,
-	nestedSelector,
-	subjectAsUniversal,
-	withState,
-} from "../../src/cascade/selectors.js";
+import { RETARGETING_VARIANT_NAMES } from "../../src/vocabulary/pseudo-elements.js";
 import { riFor } from "../helpers/merge.js";
 import { compileClasses, expectRefused } from "../helpers/rules.js";
-import { defaultTheme } from "../helpers/theme.js";
+import { shippedDefaults } from "../helpers/theme.js";
 
-const theme = defaultTheme();
+const theme = shippedDefaults();
 
 describe("bracketSelectorText", () => {
 	it("decodes a bracket's underscores and refuses what cannot be selector text", () => {
@@ -48,6 +44,17 @@ describe("bracketSelectorText", () => {
 		expect(plainSelectorText("&:hover, &:focus", 2_000)).toBe("&:hover, &:focus");
 		expect(plainSelectorText("&:is(.a", 2_000)).toBeNull();
 		expect(plainSelectorText("{};", 2_000)).toBeNull();
+	});
+
+	it.each<[string, string | null]>([
+		["a".repeat(100), "a".repeat(100)],
+		["a".repeat(101), null],
+		// The forms NFKC folds into structure are refused as what they become.
+		["a；b", null],
+		["a｛b", null],
+		["a｝b", null],
+	])("takes authored %j, capped at 100, as %j", (text, taken) => {
+		expect(plainSelectorText(text, 100)).toBe(taken);
 	});
 
 	it("admits only the at-rules that can wrap a rule", () => {
@@ -142,29 +149,8 @@ describe("every spelling that takes selector text answers a structure-breaker th
  */
 describe("a quoted `&` is text to every spelling", () => {
 	it("is found by one reader", () => {
-		expect(fillTemplate("&:hover", "X")).toBe("X:hover");
-		expect(fillTemplate('[data-x="a&b"]', "X")).toBe('[data-x="a&b"]');
-		expect(fillTemplate(String.raw`.a\&b`, "X")).toBe(String.raw`.a\&b`);
-		expect(fillTemplate('&[data-x="&"]>&', "X")).toBe('X[data-x="&"]>X');
-		expect(fillTemplate('&[data-x="a&b"]:is(& *)', ".c")).toBe('.c[data-x="a&b"]:is(.c *)');
-		expect(fillTemplate(String.raw`.a\&b &`, ".c")).toBe(String.raw`.a\&b .c`);
-		// A `$` in the subject is copied as written.
-		expect(fillTemplate("& p", ".\\$x")).toBe(".\\$x p");
 		expect(hasNestingSelector('[data-x="a&b"]')).toBe(false);
 		expect(hasNestingSelector('[data-x="a&b"]_&')).toBe(true);
-		// A quote that never closes is an ordinary character, as it is to the
-		// class grammar.
-		expect(fillTemplate("[x=it's&]", "X")).toBe("[x=it'sX]");
-		expect(fillTemplate("[title=it's] &", ".c")).toBe("[title=it's] .c");
-	});
-
-	it("is left alone by the universal rewrite, which still spells the rest", () => {
-		expect(subjectAsUniversal('[data-x="a&b"]')).toBe('[data-x="a&b"]');
-		expect(subjectAsUniversal('&[data-x="a&b"]')).toBe('[data-x="a&b"]');
-		expect(subjectAsUniversal("&>div")).toBe("* > div");
-		expect(subjectAsUniversal(".a>&")).toBe(".a > *");
-		expect(subjectAsUniversal("& p")).toBe("* p");
-		expect(subjectAsUniversal("&&")).toBe("**");
 	});
 
 	it.each([
@@ -251,6 +237,15 @@ describe("the reader of selector text", () => {
 		expect(isSelectorList('[x=","]')).toBe(false);
 	});
 
+	it("finds a pseudo-element where its `::` is syntax, at any depth", () => {
+		for (const selector of ["&::before", ":not(::before)", "&:hover::after"]) {
+			expect(holdsPseudoElement(selector), selector).toBe(true);
+		}
+		for (const selector of ['[data-x="a::b"]', ".a\\:\\:b", "&:hover", "&"]) {
+			expect(holdsPseudoElement(selector), selector).toBe(false);
+		}
+	});
+
 	it("says whether a selector styles the element `&` stands for", () => {
 		for (const selector of ["&:hover", ".dark &", "&:has(> img)", "&:hover, &:focus", "& "]) {
 			expect(stylesSubject(selector), selector).toBe(true);
@@ -273,14 +268,28 @@ describe("the reader of selector text", () => {
 		expect(readArbitraryVariant(bracket)).toEqual(read);
 	});
 
-	it("composes a nesting chain, and puts a state on each branch", () => {
-		expect(nestedSelector([".card", ".title"])).toBe(".card .title");
-		expect(nestedSelector(["h1, h2", "&:hover"])).toBe("h1:hover, h2:hover");
-		expect(nestedSelector([".card", ".x &"])).toBe(".x .card");
-		expect(nestedSelector(['[data-x="&"]', "a"])).toBe('[data-x="&"] a');
-		expect(nestedSelector([])).toBe("");
-		expect(withState(".card, .panel", ":hover")).toBe(".card:hover, .panel:hover");
+	it.each([
+		["[@media(width>=1px)]", true],
+		["[.dark_&]", true],
+		["[.active]", true],
+		["[&:hover]", true],
+		["[&_p]", false],
+		["[>div]", false],
+		["[&::before]", false],
+	])("says whether the arbitrary variant %s keeps the rule on the element", (bracket, keeps) => {
+		const read = readArbitraryVariant(bracket);
+		expect(read).not.toBeNull();
+		if (read !== null) expect(keepsElement(read)).toBe(keeps);
 	});
+
+	it.each([...RETARGETING_VARIANT_NAMES])(
+		"reads the retargeting variant %s as one that moves the rule off the element",
+		(name) => {
+			const selector = wrapperSelector(resolveVariant(name, theme));
+			expect(selector).toBeDefined();
+			if (selector !== undefined) expect(stylesSubject(selector), selector).toBe(false);
+		},
+	);
 });
 
 describe("a selector list", () => {
@@ -288,8 +297,5 @@ describe("a selector list", () => {
 		// An escaped `\(` is a character of the class name, not a group: counted
 		// as one, it hid every later comma of the list.
 		expect(splitSelectorList(".a\\(b, .c")).toEqual([".a\\(b", ".c"]);
-		expect(applyVariantWrappers(".a\\(b, .c", [stateWrapper(":hover")])[0].selector).toBe(
-			".a\\(b:hover, .c:hover",
-		);
 	});
 });

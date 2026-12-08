@@ -10,13 +10,20 @@
  * because `ri()` ships to the browser and runs every predicate here.
  */
 
-import { CC_COMMA, CSS_WHITESPACE_CLASS, isDigitCode } from "../chars.js";
+import { CC_COMMA, isDigitCode } from "../chars.js";
+import { CSS_WHITESPACE_CLASS } from "../css/whitespace.js";
 import { readNumber } from "../css/numbers.js";
 import { hasMathFunction, isCallTo } from "../css/calls.js";
 import type { ArbitraryParts } from "./arbitrary.js";
 import { splitClassTopLevel } from "./grammar.js";
 import { arbitraryRole } from "./own-value.js";
-import { DECIMAL_RE, INTEGER_RE, isValueOfType, topLevelWords } from "./value-types.js";
+import {
+	DECIMAL_RE,
+	INTEGER_RE,
+	isValueOfType,
+	NON_COLOR_TYPES,
+	topLevelWords,
+} from "./value-types.js";
 
 /**
  * Whether a `from-*`/`via-*`/`to-*` value is the stop's position rather than
@@ -32,7 +39,7 @@ export function isGradientPositionValue(value: string, parts: ArbitraryParts | n
 		const digits = value.slice(0, -1);
 		return INTEGER_RE.test(digits) && Number(digits) <= 100;
 	}
-	return parts !== null && arbitraryRole(parts, "gradient-stop") === "own";
+	return parts !== null && arbitraryRole(parts, NON_COLOR_TYPES["gradient-stop"]) === "own";
 }
 
 /**
@@ -47,7 +54,7 @@ export function isGradientPositionValue(value: string, parts: ArbitraryParts | n
 export function isMaskStopPositionValue(value: string, parts: ArbitraryParts | null): boolean {
 	if (DECIMAL_RE.test(value)) return true;
 	if (value.endsWith("%")) return DECIMAL_RE.test(value.slice(0, -1));
-	return parts !== null && arbitraryRole(parts, "shadow") === "own";
+	return parts !== null && arbitraryRole(parts, "any") === "own";
 }
 
 /** Shape and position keywords that mark a radial value as a whole image. */

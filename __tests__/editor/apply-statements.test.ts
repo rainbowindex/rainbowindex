@@ -9,8 +9,9 @@
 import { describe, expect, test } from "vitest";
 import { applyClassLists } from "../../src/directives/apply-statement.js";
 import { type AppliedClass, extractApplyStatements } from "../../src/editor/apply-statements.js";
-import { collect, DISCARD } from "../../src/report.js";
-import { codesOf } from "../helpers/diagnostics.js";
+import { DISCARD } from "../../src/report.js";
+import { hearing } from "../helpers/diagnostics.js";
+import { spanned } from "../helpers/spans.js";
 
 /**
  * One class of a statement in `css` as `value@written`, with its group prefix
@@ -18,13 +19,13 @@ import { codesOf } from "../helpers/diagnostics.js";
  * whole.
  */
 function asWritten(css: string, applied: AppliedClass, groups = false): string {
-	const { value, start, end, groupPrefix } = applied;
-	const prefix = groupPrefix ? `[${css.slice(groupPrefix.start, groupPrefix.end)}]` : "";
+	const { value, groupPrefix } = applied;
+	const prefix = groupPrefix ? `[${spanned(css, groupPrefix)}]` : "";
 	const within =
 		groups && applied.groups
 			? ` in ${applied.groups.map((group) => css.slice(group.start, group.close + 1)).join(" > ")}`
 			: "";
-	return `${value}@${prefix}${css.slice(start, end)}${within}`;
+	return `${value}@${prefix}${spanned(css, applied)}${within}`;
 }
 
 /** Each class of each statement in `css`, {@link asWritten}. */
@@ -94,7 +95,7 @@ describe("extractApplyStatements", () => {
 			statements.map(({ start, end, list }) => ({
 				head: css.slice(start, start + 2),
 				ends: css[end] ?? "end",
-				list: css.slice(...list),
+				list: spanned(css, list),
 			})),
 		).toEqual([
 			{ head: "@a", ends: ";", list: "p-4 m-2" },
@@ -197,10 +198,11 @@ describe("extractApplyStatements", () => {
 	});
 
 	test("reports what expanding a list finds, where the build reports it", () => {
-		const found = collect();
 		const nested = `${"a:(".repeat(40)}p-1${")".repeat(40)}`;
-		extractApplyStatements(`.a { @apply ${nested}; }`, found);
-		expect(codesOf(found)).toEqual(["RI-1409"]);
+		const { codes } = hearing((report) =>
+			extractApplyStatements(`.a { @apply ${nested}; }`, report),
+		);
+		expect(codes).toEqual(["RI-1409"]);
 	});
 
 	test("applies exactly the classes the build applies, statement by statement", () => {

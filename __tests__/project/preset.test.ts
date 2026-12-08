@@ -1,8 +1,7 @@
 /**
  * The preset token (src/project/preset.ts): a theme packed small enough to
  * paste into a terminal, and the refusals that keep anything but a theme out
- * of a project's stylesheet. Where `init` and `create` write one is
- * __tests__/cli/cli-vite-setup.test.ts's.
+ * of a project's stylesheet.
  */
 
 import { describe, expect, it } from "vitest";
@@ -10,7 +9,8 @@ import { decodePreset, encodePreset } from "../../src/project/preset.js";
 import { entry } from "../helpers/test-project.js";
 import { throwsDiagnostic } from "../helpers/diagnostics.js";
 
-const THEME = entry("@color { brand: 0.19 265; }\n@rounded { card: 12px; }\n");
+/** The theme a preset carries: an entry with a palette and a radius. */
+const STARTER_THEME = entry("@color { brand: 0.19 265; }\n@rounded { card: 12px; }\n");
 
 /**
  * A refusal: RI-1611 whatever went wrong — a code of the preset's own, so the
@@ -21,8 +21,8 @@ const refused = (why: RegExp) => throwsDiagnostic("RI-1611", why);
 
 describe("preset tokens", () => {
 	it("round-trips a theme, byte for byte", async () => {
-		const token = await encodePreset(THEME);
-		expect(await decodePreset(token)).toBe(THEME);
+		const token = await encodePreset(STARTER_THEME);
+		expect(await decodePreset(token)).toBe(STARTER_THEME);
 	});
 
 	it("is shorter than the same theme spelled out", async () => {
@@ -31,7 +31,7 @@ describe("preset tokens", () => {
 		// so on a two-line theme the token is *longer* than the CSS. On a real
 		// one — the size of the playground's own starter — it is a third shorter,
 		// and that is the case a person pastes into a terminal.
-		const real = `${THEME}${"@color { c1: 0.1 10; c2: 0.1 20; c3: 0.1 30; c4: 0.1 40; }\n".repeat(12)}`;
+		const real = `${STARTER_THEME}${"@color { c1: 0.1 10; c2: 0.1 20; c3: 0.1 30; c4: 0.1 40; }\n".repeat(12)}`;
 		const token = await encodePreset(real);
 		const plain = btoa(real).length;
 		expect(token.length).toBeLessThan(plain / 2);
@@ -40,15 +40,17 @@ describe("preset tokens", () => {
 
 	it("takes a link as readily as a token", async () => {
 		// The playground hands out a URL, and a person pastes what they copied.
-		const token = await encodePreset(THEME);
-		expect(await decodePreset(`https://rainbowindex.dev/remix#preset=${token}`)).toBe(THEME);
-		expect(await decodePreset(`https://x.test/p?a=1#b=2&preset=${token}`)).toBe(THEME);
+		const token = await encodePreset(STARTER_THEME);
+		expect(await decodePreset(`https://rainbowindex.dev/remix#preset=${token}`)).toBe(
+			STARTER_THEME,
+		);
+		expect(await decodePreset(`https://x.test/p?a=1#b=2&preset=${token}`)).toBe(STARTER_THEME);
 	});
 
 	it("uses only characters a shell and a URL both leave alone", async () => {
 		// Standard base64's `+` and `/` are unsafe in a fragment, and `=` invites
 		// a shell to eat the end of the argument.
-		const token = await encodePreset(`${THEME}\n/* ${"padding ".repeat(40)} */\n`);
+		const token = await encodePreset(`${STARTER_THEME}\n/* ${"padding ".repeat(40)} */\n`);
 		expect(token).toMatch(/^[A-Za-z0-9_-]+$/);
 	});
 
@@ -62,7 +64,7 @@ describe("preset tokens", () => {
 		});
 
 		it("on a token that was line-wrapped or cut in the paste", async () => {
-			const token = await encodePreset(THEME);
+			const token = await encodePreset(STARTER_THEME);
 			const wrapped = `${token.slice(0, 20)}\n${token.slice(20)}`;
 			await expect(decodePreset(wrapped)).rejects.toThrow(refused(/cut short or line-wrapped/));
 			await expect(decodePreset(token.slice(0, 12))).rejects.toThrow(refused(/didn't unpack/));

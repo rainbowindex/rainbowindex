@@ -1,11 +1,15 @@
-/** Container queries and anchor positioning: `@container`, `@anchor`, `position-area`. */
+/**
+ * Container queries and anchor positioning: `@container`, `@anchor`,
+ * `@anchor-to`, `anchor-scope` and `position-area`. A root's keywords and its
+ * arbitrary value are both read here.
+ */
 
 import { CSS_CUSTOM_IDENT_RE } from "../css/names.js";
 import { readBracketAfterSlash } from "../vocabulary/rule-text.js";
 import { type UtilityContext, type UtilityResolver, wholeCSS } from "./context.js";
 import { multi, single, type UtilityResult } from "./result.js";
 import { staticTable } from "./static-table.js";
-import { type Family, resolverRows } from "./roots/types.js";
+import { type Family, ladderRows, resolverRows } from "./roots/types.js";
 import { STATICS_ONLY } from "./value-space.js";
 
 const ANCHOR_STATICS = staticTable([
@@ -62,9 +66,9 @@ function resolveAnchorScope(ctx: UtilityContext): UtilityResult | null {
 }
 
 /**
- * `@container/{name}`, `@anchor/{name}`, `@anchor-to/{name}` — each names a CSS
- * custom ident after a `/`, as the bare root's modifier. Names are validated
- * against the custom-ident grammar to prevent at-rule injection.
+ * `@container/{name}`: a query container, named by a CSS custom ident after a
+ * `/`, as the bare root's modifier. The name is validated against the
+ * custom-ident grammar to prevent at-rule injection.
  */
 function resolveContainer({ bare, modifier }: UtilityContext): UtilityResult | null {
 	if (!bare || modifier === null || !CSS_CUSTOM_IDENT_RE.test(modifier)) return null;
@@ -79,24 +83,20 @@ const anchorRoot =
 			? null
 			: anchorName(property, readBracketAfterSlash(modifier), modifier);
 
-const ANCHOR_ROOTS: Readonly<Record<"@anchor" | "@anchor-to", UtilityResolver>> = Object.freeze({
-	"@anchor": anchorRoot("anchor-name"),
-	"@anchor-to": anchorRoot("position-anchor"),
-});
+/** The roots that name a custom ident after a `/`: `@container/main` is `container-name: main`. */
+const NAMED_ROOTS: Readonly<Record<"@container" | "@anchor" | "@anchor-to", UtilityResolver>> =
+	Object.freeze({
+		"@container": resolveContainer,
+		"@anchor": anchorRoot("anchor-name"),
+		"@anchor-to": anchorRoot("position-anchor"),
+	});
 
 /** The anchor and container roots and statics. */
 export const ANCHORS: Family = {
 	rows: [
 		{ roots: ["anchor-scope"], resolvers: [resolveAnchorScope], kinds: STATICS_ONLY },
-		// The name these take is a CSS custom ident, spelled after a `/`:
-		// `@container/main` is `container-name: main`.
-		{
-			roots: ["@container"],
-			resolvers: [resolveContainer],
-			kinds: STATICS_ONLY,
-			bareModifier: true,
-		},
-		...resolverRows(ANCHOR_ROOTS, { kinds: STATICS_ONLY, bareModifier: true }),
+		...resolverRows(NAMED_ROOTS, { kinds: STATICS_ONLY, bareModifier: true }),
+		...ladderRows({ "position-area": { property: "position-area" } }),
 	],
 	statics: ANCHOR_STATICS,
 };

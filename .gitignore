@@ -10,3 +10,4 @@ coverage/
 .astro/
 .next/
 bench/fixtures/
+bench/results/

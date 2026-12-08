@@ -11,7 +11,8 @@
 
 import { describe, expect, it } from "vitest";
 import { withCode } from "../helpers/diagnostics.js";
-import { colorOf, mixed, parseColorBody, stop } from "../helpers/directive-bodies.js";
+import { colorOf, parseColorBody } from "../helpers/directive-bodies.js";
+import { colorMix, colorVar } from "../helpers/emitted.js";
 import { compileStylesheet } from "../helpers/stylesheet.js";
 import { entry } from "../helpers/test-project.js";
 import { themeOf } from "../helpers/theme.js";
@@ -55,39 +56,43 @@ describe("an @color value", () => {
 		[
 			"a stop of another colour",
 			"brand: theme-700;",
-			{ type: "explicit", value: stop("theme-700") },
+			{ type: "explicit", value: colorVar("theme-700") },
 		],
 		[
 			"a stop on either half of a pair",
 			"brand: theme-700 / theme-300;",
-			{ type: "pair", light: stop("theme-700"), dark: stop("theme-300") },
+			{ type: "pair", light: colorVar("theme-700"), dark: colorVar("theme-300") },
 		],
 		[
 			"a stop on either half of light-dark()",
 			"brand: light-dark(theme-700, theme-300);",
-			{ type: "pair", light: stop("theme-700"), dark: stop("theme-300") },
+			{ type: "pair", light: colorVar("theme-700"), dark: colorVar("theme-300") },
 		],
 		[
 			"a stop with an /alpha, as a mix",
 			"brand: theme-282/52;",
-			{ type: "explicit", value: mixed(stop("theme-282"), 52) },
+			{ type: "explicit", value: colorMix(colorVar("theme-282"), "52%") },
 		],
 		[
 			"a fractional /alpha, as a percentage",
 			"brand: theme-282/0.4;",
-			{ type: "explicit", value: mixed(stop("theme-282"), 40) },
+			{ type: "explicit", value: colorMix(colorVar("theme-282"), "40%") },
 		],
 		[
 			// `50.` is 50% after a class name's slash; it was read here as the dark
 			// half of a pair, which no colour is.
 			"any /alpha a class name can spell, `50.` among them",
 			"brand: theme-500/50.;",
-			{ type: "explicit", value: mixed(stop("theme-500"), 50) },
+			{ type: "explicit", value: colorMix(colorVar("theme-500"), "50%") },
 		],
 		[
 			"an /alpha on each side of a pair",
 			"brand: theme-282/52 / theme-344/52;",
-			{ type: "pair", light: mixed(stop("theme-282"), 52), dark: mixed(stop("theme-344"), 52) },
+			{
+				type: "pair",
+				light: colorMix(colorVar("theme-282"), "52%"),
+				dark: colorMix(colorVar("theme-344"), "52%"),
+			},
 		],
 		[
 			// A bare name only ever reads as a name; emitted as the literal text —
@@ -95,17 +100,17 @@ describe("an @color value", () => {
 			// computed-value time and warned about nothing.
 			"a bare name with an /alpha, as a reference",
 			"brand: surface/50;",
-			{ type: "explicit", value: mixed(stop("surface"), 50) },
+			{ type: "explicit", value: colorMix(colorVar("surface"), "50%") },
 		],
 		[
 			"bare names on both halves of a pair, as references",
 			"brand: surface / raised;",
-			{ type: "pair", light: stop("surface"), dark: stop("raised") },
+			{ type: "pair", light: colorVar("surface"), dark: colorVar("raised") },
 		],
 		[
 			"bare names inside light-dark(), as references",
 			"brand: light-dark(surface, raised);",
-			{ type: "pair", light: stop("surface"), dark: stop("raised") },
+			{ type: "pair", light: colorVar("surface"), dark: colorVar("raised") },
 		],
 		[
 			// The carve-out the expansion has to respect: this shape is the alias
@@ -122,7 +127,7 @@ describe("an @color value", () => {
 		[
 			"a keyword with an /alpha, mixed",
 			"brand: transparent/50;",
-			{ type: "explicit", value: mixed("transparent", 50) },
+			{ type: "explicit", value: colorMix("transparent", "50%") },
 		],
 		[
 			"keywords on either half of a pair, as written",
@@ -203,7 +208,7 @@ describe("an @color value", () => {
 	it("reads an /alpha after a colour function as it reads one after a half", () => {
 		// The whole value took a function with its `/alpha` as the function's own
 		// text, `oklch(…)/50`, which is no colour; a half mixed it.
-		const mix = mixed("oklch(0.5 0.1 30)", 50);
+		const mix = colorMix("oklch(0.5 0.1 30)", "50%");
 		expect(colorOf("brand: oklch(0.5 0.1 30)/50;", "brand")).toEqual({
 			color: { type: "explicit", value: mix },
 			codes: [],
@@ -280,26 +285,26 @@ describe("a non-ASCII colour name in a value", () => {
 			"a stop",
 			"café: 0.02 250; paper: café-450;",
 			"paper",
-			{ type: "explicit", value: stop("café-450") },
+			{ type: "explicit", value: colorVar("café-450") },
 		],
 		[
 			"a stop, in every script a key may be written in",
 			"ふわっ: 0.02 250; mist: ふわっ-100;",
 			"mist",
-			{ type: "explicit", value: stop("ふわっ-100") },
+			{ type: "explicit", value: colorVar("ふわっ-100") },
 		],
 		["an alias", "café: 0.02 250; accent: café;", "accent", { type: "alias", source: "café" }],
 		[
 			"an /alpha",
 			"café: 0.02 250; tint: café/50;",
 			"tint",
-			{ type: "explicit", value: mixed(stop("café"), 50) },
+			{ type: "explicit", value: colorMix(colorVar("café"), "50%") },
 		],
 		[
 			"either side of a pair",
 			"café: 0.02 250; surface: café-100 / café-900;",
 			"surface",
-			{ type: "pair", light: stop("café-100"), dark: stop("café-900") },
+			{ type: "pair", light: colorVar("café-100"), dark: colorVar("café-900") },
 		],
 	])("reads as %s", (_as, body, name, expected) => {
 		expect(colorOf(body, name)).toEqual({ color: expected, codes: [] });
@@ -321,10 +326,10 @@ describe("a special colour name inside a value", () => {
 			parseColorBody("line: white/50;\nduo: black / white;\nsoft: current/25;\nsheet: paper/80;")
 				.colors,
 		).toEqual({
-			line: { type: "explicit", value: mixed("oklch(1 0 0)", 50) },
+			line: { type: "explicit", value: colorMix("oklch(1 0 0)", "50%") },
 			duo: { type: "pair", light: "oklch(0 0 0)", dark: "oklch(1 0 0)" },
-			soft: { type: "explicit", value: mixed("currentColor", 25) },
-			sheet: { type: "explicit", value: mixed(stop("paper"), 80) },
+			soft: { type: "explicit", value: colorMix("currentColor", "25%") },
+			sheet: { type: "explicit", value: colorMix(colorVar("paper"), "80%") },
 		});
 	});
 

@@ -3,26 +3,27 @@
  *
  * The bar a migrator has to clear is not "it produced a file" but "the file it
  * produced compiles, and compiles to the same thing", so a case reads what the
- * translation wrote through the real compiler, {@link expectMigrated}: clean
- * unless the case says it warns, and with the classes it resolves and refuses.
- * And a migrator that is not idempotent is one nobody dares re-run, so every
- * translation a case makes through {@link migrate} is also held to being a
- * fixed point.
+ * translation wrote through the real compiler, {@link expectMigrated}: with the
+ * codes it reports (none unless the case names them), and the classes it
+ * resolves and refuses. A migrator that is not idempotent is one nobody dares
+ * re-run, so every translation a case makes through {@link migrate} is also
+ * held to being a fixed point. And what it leaves a person to do is read one
+ * way, {@link expectSteps}: the whole list, in order.
  */
 
 import { expect } from "vitest";
-import { analyzeProjectCSS } from "../../src/compile/analyze.js";
+import type { RiCode } from "../../src/diagnostics.js";
 import { renderStylesheet } from "../../src/compile/render.js";
 import { type ClassInspector, createClassInspector } from "../../src/engine/inspector.js";
 import { HEADER } from "../../src/migrate/imports.js";
-import type { ManualStep } from "../../src/migrate/steps.js";
+import type { ManualStepKind } from "../../src/migrate/steps.js";
 import {
 	type MigrationOptions,
 	type MigrationResult,
 	migrateTailwindCSS,
 } from "../../src/migrate/tailwind.js";
-import { messagesOf } from "../helpers/diagnostics.js";
-import { PRESET } from "../helpers/preset.js";
+import { PRESET } from "../helpers/shipped-styles.js";
+import { readTheme, type ThemeRead } from "../helpers/theme.js";
 
 /**
  * `css` without the header every migration writes ({@link HEADER},
@@ -58,30 +59,23 @@ function replacePresetImport(css: string, by: string): string {
 	return css.slice(0, at) + by + css.slice(css[end] === "\n" ? end + 1 : end);
 }
 
-/**
- * A migrated entry compiled, and an inspector over its theme. The preset import
- * is dropped, since nothing resolves it here and most cases are about what the
- * translation contributed; with `preset`, the real `rainbowindex/tailwind.css`
- * stands where the import does — what a removal is removed from.
- */
-export function inspectorFor(
-	css: string,
-	{ preset = false }: { readonly preset?: boolean } = {},
-): { inspector: ClassInspector; analysis: ReturnType<typeof analyzeProjectCSS> } {
-	const analysis = analyzeProjectCSS(replacePresetImport(css, preset ? `${PRESET}\n` : ""));
-	return { inspector: createClassInspector(analysis.theme), analysis };
+/** A migrated entry compiled: what reading it said, and an inspector over its theme. */
+export interface MigratedEntry {
+	readonly analysis: ThemeRead;
+	readonly inspector: ClassInspector;
 }
 
 /** What a case holds a migrated entry to, once it is compiled. */
 export interface Migrated {
-	/** Compile it with the real preset where its import stands ({@link inspectorFor}). */
-	readonly preset?: boolean;
 	/**
-	 * That it compiles with nothing reported — the default, so a case that leaves
-	 * it out still holds it. A translation expected to warn says `false`, and
-	 * reads what it said off the answer.
+	 * Compile it with the real `rainbowindex/tailwind.css` where the preset's
+	 * import stands — what a removal is removed from. Without it the import is
+	 * dropped, since nothing resolves it here and most cases are about what the
+	 * translation contributed.
 	 */
-	readonly clean?: boolean;
+	readonly preset?: boolean;
+	/** The codes compiling it reports, in order: none unless the case names them. */
+	readonly codes?: readonly RiCode[];
 	/** Classes that resolve against the migrated theme. */
 	readonly resolves?: readonly string[];
 	/**
@@ -93,18 +87,18 @@ export interface Migrated {
 }
 
 /**
- * Assert what `css`, a migrated entry, is once compiled: clean unless
- * `clean: false`, every class in `resolves` resolving and every one in
- * `rejects` an unknown utility, each failure naming its class. Answers the
- * compile, for a case that reads more of it.
+ * Assert what `css`, a migrated entry, is once compiled: exactly `codes`
+ * reported, every class in `resolves` resolving and every one in `rejects` an
+ * unknown utility, each failure naming its class. Answers the compile, for a
+ * case that reads more of it ({@link compiled}).
  */
 export function expectMigrated(
 	css: string,
-	{ preset = false, clean = true, resolves = [], rejects = [] }: Migrated = {},
-): ReturnType<typeof inspectorFor> {
-	const compiledEntry = inspectorFor(css, { preset });
-	const { inspector, analysis } = compiledEntry;
-	if (clean) expect(messagesOf(analysis), "the migrated entry compiles clean").toEqual([]);
+	{ preset = false, codes = [], resolves = [], rejects = [] }: Migrated = {},
+): MigratedEntry {
+	const analysis = readTheme(replacePresetImport(css, preset ? `${PRESET}\n` : ""));
+	expect(analysis.codes, "what compiling the migrated entry reports").toEqual(codes);
+	const inspector = createClassInspector(analysis.theme);
 	for (const className of resolves) {
 		expect(inspector.validate(className), className).toEqual({ ok: true });
 	}
@@ -115,21 +109,49 @@ export function expectMigrated(
 			offender: className,
 		});
 	}
-	return compiledEntry;
+	return { analysis, inspector };
+}
+
+/** The stylesheet `classNames` compile to against a migrated entry {@link expectMigrated} compiled. */
+export function compiled(entry: Pick<MigratedEntry, "analysis">, classNames: readonly string[]) {
+	return renderStylesheet(entry.analysis.theme, classNames);
 }
 
 /**
- * Assert that a manual step names something containing `needle`, with the rest
- * of `step` (its `kind`, say) as given. A failure prints the steps there were.
+ * What a case says one manual step holds: text its `found` contains, its `kind`
+ * where given, and text its `reason` and its `action` contain — one text, or
+ * several, each of which it contains.
  */
-export function expectStep(
-	result: MigrationResult,
-	needle: string,
-	step: Partial<ManualStep> = {},
+export interface StepSaid {
+	readonly found: string;
+	readonly kind?: ManualStepKind;
+	readonly reason?: string | readonly string[];
+	readonly action?: string | readonly string[];
+}
+
+/**
+ * Assert every manual step `result` lists, in order: one per entry of `steps`,
+ * each as its entry says. `[]` is "nothing is left for a person to do". The
+ * list is compared whole, so a failure prints the steps there were, and a step
+ * no entry names fails.
+ */
+export function expectSteps(
+	result: Pick<MigrationResult, "manual">,
+	steps: readonly StepSaid[],
 ): void {
-	expect(result.manual).toContainEqual(
-		expect.objectContaining({ found: expect.stringContaining(needle), ...step }),
+	expect(result.manual).toEqual(
+		steps.map(({ found, kind }) =>
+			expect.objectContaining({
+				found: expect.stringContaining(found),
+				...(kind === undefined ? {} : { kind }),
+			}),
+		),
 	);
+	steps.forEach(({ reason = [], action = [] }, i) => {
+		const step = result.manual[i];
+		for (const text of [reason].flat()) expect(step.reason, step.found).toContain(text);
+		for (const text of [action].flat()) expect(step.action, step.found).toContain(text);
+	});
 }
 
 /** Assert that every manual step says what to do: a failure names the steps that do not. */
@@ -138,16 +160,4 @@ export function expectActionable(result: Pick<MigrationResult, "manual">): void 
 		result.manual.filter((step) => step.action === undefined).map((step) => step.found),
 		"every step says what to do",
 	).toEqual([]);
-}
-
-/**
- * The stylesheet `classNames` compile to against a migrated entry: the preset
- * dropped, or with `preset`, read where its import stands ({@link inspectorFor}).
- */
-export function compiled(
-	css: string,
-	classNames: readonly string[],
-	{ preset = false }: { readonly preset?: boolean } = {},
-) {
-	return renderStylesheet(inspectorFor(css, { preset }).analysis.theme, classNames);
 }

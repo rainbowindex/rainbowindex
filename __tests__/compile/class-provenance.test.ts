@@ -8,7 +8,7 @@ import { withCode } from "../helpers/diagnostics.js";
 import { compileClasses } from "../helpers/rules.js";
 import { compileStylesheet, scannedBuild } from "../helpers/stylesheet.js";
 import { entry } from "../helpers/test-project.js";
-import { defaultTheme } from "../helpers/theme.js";
+import { shippedDefaults } from "../helpers/theme.js";
 
 const UNKNOWN = "xyzunknown-[notavalue]";
 
@@ -54,11 +54,11 @@ describe("RI-1002 provenance", () => {
 		// One compiler for both: the memo is shared across compiles, and
 		// provenance must not be baked into it.
 		const compiler = createCompiler();
-		const scannedOnly = compiler.compile([UNKNOWN], defaultTheme(), {
+		const scannedOnly = compiler.compile([UNKNOWN], shippedDefaults(), {
 			authored: new Set<string>(),
 		});
 		expect(withCode(scannedOnly, "RI-1002")).toEqual([]);
-		const authoredToo = compiler.compile([UNKNOWN], defaultTheme(), {
+		const authoredToo = compiler.compile([UNKNOWN], shippedDefaults(), {
 			authored: new Set([UNKNOWN]),
 		});
 		expect(withCode(authoredToo, "RI-1002")).toEqual([expect.stringContaining(UNKNOWN)]);

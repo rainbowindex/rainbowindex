@@ -82,7 +82,7 @@ Import `src/index.css` from your app entry, then start the dev server. The `div`
 
 ## When a class doesn't resolve
 
-A fresh project ships 2 scales: the neutral `theme` color and the `0.25rem` spacing base. Text sizes, breakpoints, weights, leading, tracking, radii, shadows, blur, easing, animations and fluid ranges are empty until a directive names them. Color names work the same way: `blue-500` doesn't exist until you declare it, while `black`, `white`, `paper`, `ink`, `transparent`, `current` and `inherit` are always there. That's a cost, since you have to declare things, and it's the point: the stylesheet is your system. See [Theming](theming.md).
+A fresh project ships 3 scales: the neutral `theme` color, the `0.25rem` spacing base and the [elevation shadows](theming.md#elevation-shadows), `shadow-px` and `shadow-1` to `shadow-7`. Text sizes, breakpoints, weights, leading, tracking, radii, blur, easing, animations, fluid ranges and every other shadow name are empty until a directive names them. Color names work the same way: `blue-500` doesn't exist until you declare it, while `black`, `white`, `paper`, `ink`, `transparent`, `current` and `inherit` are always there. That's a cost, since you have to declare things, and it's the point: the stylesheet is your system. See [Theming](theming.md).
 
 The forms that compute rather than look up need no theme: `p-4`, `rounded-4`, `font-600`, `z-10`, `text-[18px]`, `blur-none`.
 

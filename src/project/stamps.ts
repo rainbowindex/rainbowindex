@@ -1,19 +1,15 @@
 /**
- * What an answer read, and how to tell it still holds: how `project/` keeps
- * something it built out of files.
+ * What an answer read, and how to tell it still holds: how something built out
+ * of files is kept.
  *
  * A cache here keeps its answer with the stamp of each file it read — an mtime,
  * or `undefined` for a place it looked and found nothing — and hands the answer
- * back only while each of them still carries that stamp. The alias reader keeps
- * its tsconfig chains that way (project/path-aliases.ts), and the project model
- * keeps a project's entry and what was read to find it (project/project.ts):
- * both through {@link keptIn}, with a {@link StampLog} taking the stamps as the
- * answer reads, and so does the scanner's safelist discovery
- * (scanner/package-discovery.ts). The scan cache stamps each source it reads
- * (scanner/scan-cache.ts), beside what a watcher vouches for.
+ * back only while each of them still carries that stamp. {@link kept} is the
+ * whole of it: the shelf, the freshness check, and the log the answer's reads
+ * are stamped into as it computes, with the one stamp the shelf checks.
  *
  * IO-free: the stamp is the host's to take. The Node surfaces take an mtime; an
- * editor host hands the alias reader its own.
+ * editor host hands its own.
  */
 
 /** A value that changes whenever the file at a path does, or `undefined` when there is none. */
@@ -28,10 +24,12 @@ export interface Kept<T> {
 	readonly stamps: ReadonlyMap<string, Stamp>;
 }
 
-/** An answer that rests on something no stamp covers, so it is not kept. */
-export interface Unkept<T> {
-	readonly value: T;
-	readonly stamps: null;
+/** What an answer hears as it reads: every place it read or looked, and what no stamp covers. */
+export interface ReadLog {
+	/** The answer read `path`, or looked for it there and found nothing. */
+	tried(path: string): void;
+	/** The answer rests on something no stamp covers: a package lookup that found nothing. */
+	unstampable(): void;
 }
 
 /**
@@ -47,23 +45,25 @@ function isFresh(kept: Kept<unknown>, stamp: StampOf | undefined): boolean {
 
 /**
  * What `shelf` keeps under `key` while every file it rests on keeps its stamp —
- * else `compute`d again, and kept unless it rests on something no stamp covers.
- * The shelf is the caller's, and so is its size: a `BoundedMap` (memo.ts) for
- * one that lives as long as the process.
+ * else `compute`d again, its reads stamped into the log it is handed, and kept
+ * unless it rests on something no stamp covers (`keepUnstampable` keeps that
+ * too). The shelf is the caller's, and so is its size: a `BoundedMap` (memo.ts)
+ * for one that lives as long as the process.
  */
-export function keptIn<K, T, Computed extends Kept<T> | Unkept<T>>(
+export function kept<K, T>(
 	shelf: Map<K, Kept<T>>,
 	key: K,
 	stamp: StampOf | undefined,
-	compute: () => Computed,
-): Kept<T> | Computed {
+	compute: (log: ReadLog) => T,
+	{ keepUnstampable = false }: { readonly keepUnstampable?: boolean } = {},
+): Kept<T> {
 	const known = shelf.get(key);
 	if (known !== undefined && isFresh(known, stamp)) return known;
-	const fresher = compute();
-	const { value, stamps }: Kept<T> | Unkept<T> = fresher;
-	if (stamps === null) shelf.delete(key);
-	else shelf.set(key, { value, stamps });
-	return fresher;
+	const log = new StampedReads(stamp);
+	const fresh = { value: compute(log), stamps: log.stamps };
+	if (log.stampable || keepUnstampable) shelf.set(key, fresh);
+	else shelf.delete(key);
+	return fresh;
 }
 
 /**
@@ -71,7 +71,7 @@ export function keptIn<K, T, Computed extends Kept<T> | Unkept<T>>(
  * is the one kept: a file stamped before it was read and changed after is read
  * again, which is the safe direction.
  */
-export class StampLog {
+class StampedReads implements ReadLog {
 	readonly #stamp: StampOf | undefined;
 	readonly #stamps = new Map<string, Stamp>();
 	#unstampable = false;
@@ -81,12 +81,10 @@ export class StampLog {
 		this.#stamp = stamp;
 	}
 
-	/** The answer read `path`, or looked for it there and found nothing. */
 	tried(path: string): void {
 		if (!this.#stamps.has(path)) this.#stamps.set(path, this.#stamp?.(path));
 	}
 
-	/** The answer rests on something no stamp covers: a package lookup that found nothing. */
 	unstampable(): void {
 		this.#unstampable = true;
 	}

@@ -1,8 +1,10 @@
 /**
- * The PostCSS plugin's decision about a stylesheet, made without touching the
- * tree: what one pass reads through, what PostCSS handed it, and which compile
- * — if any — that stylesheet asks for. The plugin (plugin.ts) runs the decision
- * between its size gate and the compile; the tree surgery is tree.ts.
+ * The PostCSS plugin's decision about a stylesheet: what one pass reads
+ * through, what PostCSS handed it, and which compile — if any — that
+ * stylesheet asks for. The decision itself reads text and touches no tree
+ * ({@link decideCompile}); {@link decided} is the step as the plugin runs it,
+ * after its size gate and ahead of the compile: the applying imports inlined
+ * into the tree first (tree.ts, which owns the surgery), then the decision.
  */
 
 import type { Root } from "postcss";
@@ -17,6 +19,7 @@ import type { Project, ProjectReading } from "../../project/project.js";
 import { readSession } from "../../project/read-session.js";
 import type { ImportResolver } from "../../project/resolver.js";
 import { type Stylesheet, stylesheetOf } from "../../project/stylesheet.js";
+import { inlinedTreeOf } from "./tree.js";
 
 /**
  * What one text of a stylesheet reaches: Rainbow Index at all, and whether an
@@ -216,7 +219,7 @@ function findingsAt(lookup: AnsweredLookup, from: string | undefined): readonly 
  * pass has for the file, so the kind decision and the compile read one
  * `Stylesheet` — its `@import`s inlined once, through one resolver.
  */
-export function decideCompile(input: Input, tree: InlinedTree, pass: Pass): CompileDecision {
+function decideCompile(input: Input, tree: InlinedTree, pass: Pass): CompileDecision {
 	const { from, authored, raw } = input;
 	const own = reachOf(pass.sheet(authored, from));
 	const judgedByTree = !own.ours && authored !== raw && reachOf(pass.sheet(raw, from)).ours;
@@ -232,4 +235,20 @@ export function decideCompile(input: Input, tree: InlinedTree, pass: Pass): Comp
 		kind: isEntry(judged, scopeOf(entrySheetOf(lookup))) ? "entry" : "referencing",
 		findings: findingsAt(lookup, from),
 	};
+}
+
+/**
+ * The applying imports `root` holds inlined into it ({@link inlinedTreeOf}),
+ * then the decision about it ({@link decideCompile}), in that order: the
+ * decision is about the text the compile will read, and touches nothing
+ * itself. A skipped stylesheet has none to inline: an import that applies
+ * classes is activation, so the file importing it reaches ours through it.
+ */
+export function decided(
+	root: Root,
+	input: Input,
+	pass: Pass,
+): { readonly tree: InlinedTree; readonly decision: CompileDecision } {
+	const tree = inlinedTreeOf(root, input, pass.imports);
+	return { tree, decision: decideCompile(input, tree, pass) };
 }

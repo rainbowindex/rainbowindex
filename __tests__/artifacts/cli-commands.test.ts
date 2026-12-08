@@ -10,8 +10,9 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { codesOf, withCode } from "../helpers/diagnostics.js";
-import { printedOf, runDist, runDistStatus, spawnDist } from "../helpers/dist.js";
+import { expectRules } from "../helpers/compiled-css.js";
+import { withCode } from "../helpers/diagnostics.js";
+import { runDistOk, runDistStatus, spawnDist } from "../helpers/dist.js";
 import { eventually } from "../helpers/eventually.js";
 import { BRAND_COLOR } from "../helpers/fixture-css.js";
 import { entry, read, testProject } from "../helpers/test-project.js";
@@ -24,19 +25,19 @@ const APP = {
 	"src/styles.css": '@source "./src/**/*.tsx";\n',
 };
 
-/** Build `APP` with `args` after its glob and entry. */
+/** Build `APP` with `args` after its glob and entry: the CSS it wrote to stdout. */
 const buildApp = (root: string, ...args: string[]) =>
-	runDist(root, ["src/**/*.tsx", "--css", "src/styles.css", ...args]);
+	runDistOk(root, ["src/**/*.tsx", "--css", "src/styles.css", ...args]).stdout;
 
 describe("help and version", () => {
 	it("--version reports the version the build injected, not the source placeholder", () => {
 		// The bundle loads with no top-level `node:module` import to fail on, and
 		// `__RI_VERSION__` was replaced at build time.
-		expect(runDist(testProject(), ["--version"]).trim()).toMatch(/^\d+\.\d+\.\d+$/);
+		expect(runDistOk(testProject(), ["--version"]).stdout.trim()).toMatch(/^\d+\.\d+\.\d+$/);
 	});
 
 	it("--help shows the global screen, every command on it", () => {
-		const output = runDist(testProject(), ["--help"]);
+		const output = runDistOk(testProject(), ["--help"]).stdout;
 		expect(output).toContain("rainbowindex");
 		expect(output).toContain("Usage:");
 		expect(output).toContain("--output");
@@ -46,16 +47,14 @@ describe("help and version", () => {
 	});
 
 	it("shows the help with no arguments", () => {
-		expect(runDist(testProject(), [])).toContain("Usage:");
+		expect(runDistOk(testProject(), []).stdout).toContain("Usage:");
 	});
 });
 
 describe("build", () => {
 	it("writes the CSS to stdout", () => {
 		const output = buildApp(testProject(APP));
-		expect(output).toContain(".flex");
-		expect(output).toContain(".p-4");
-		expect(output).toContain(".text-white");
+		expectRules(output, ["flex", "p-4", "text-white"]);
 		expect(output).toContain(":root");
 		expect(output).toContain("--color-theme-");
 	});
@@ -64,8 +63,7 @@ describe("build", () => {
 		const root = testProject(APP);
 		buildApp(root, "-o", "dist/nested/deep/output.css");
 		const css = read(root, "dist/nested/deep/output.css");
-		expect(css).toContain(".flex");
-		expect(css).toContain(".p-4");
+		expectRules(css, ["flex", "p-4"]);
 	});
 
 	it("finds the entry itself when --css is not given", () => {
@@ -73,7 +71,7 @@ describe("build", () => {
 			"src/App.tsx": '<div className="bg-brand-500"></div>',
 			"src/style.css": '@source "./src/**/*.tsx";\n@color { brand: 0.18 220; }\n',
 		});
-		expect(runDist(root, ["src/**/*.tsx"])).toContain("--color-brand-500");
+		expect(runDistOk(root, ["src/**/*.tsx"]).stdout).toContain("--color-brand-500");
 	});
 
 	it("--minify removes the comments, and keeps the whitespace math needs", () => {
@@ -82,7 +80,7 @@ describe("build", () => {
 			"src/App.tsx": APP["src/App.tsx"],
 			"src/math.css": ".calc { width: calc(var(--foo) - 1rem); }",
 		});
-		const css = runDist(math, ["src/**/*.tsx", "--css", "src/math.css", "--minify"]);
+		const css = runDistOk(math, ["src/**/*.tsx", "--css", "src/math.css", "--minify"]).stdout;
 		expect(css).toContain("calc(var(--foo) - 1rem)");
 		expect(css).not.toContain("calc(var(--foo)-1rem)");
 	});
@@ -100,13 +98,18 @@ describe("build", () => {
 .spaced { padding: --spacing(4); }
 `,
 		});
-		const output = runDist(root, ["src/e2e-full.tsx", "--css", "src/e2e-full.css"]);
+		const output = runDistOk(root, ["src/e2e-full.tsx", "--css", "src/e2e-full.css"]).stdout;
 		expect(output).toContain("box-sizing: border-box");
 		expect(output).toContain("--color-primary-500");
-		for (const rule of [".flex", ".p-4", ".text-lg", ".rounded-2", ".shadow-sm", ".gap-2"]) {
-			expect(output, rule).toContain(rule);
-		}
-		expect(output).toContain("hover");
+		expectRules(output, [
+			"flex",
+			"p-4",
+			"text-lg",
+			"rounded-2",
+			"shadow-sm",
+			"gap-2",
+			"hover:bg-primary-600",
+		]);
 		expect(output).toContain("--color-primary-600");
 		expect(output).toContain("--spacing");
 		// CSS functions reach the bundle's css-functions → suggest → theme chain.
@@ -118,16 +121,10 @@ describe("build", () => {
 			"src/App.tsx": APP["src/App.tsx"],
 			"src/nullbyte.css": '@source "./src/\0**/*.tsx";\n',
 		});
-		const { status, stdout, stderr } = runDistStatus(root, [
-			"src/**/*.tsx",
-			"--css",
-			"src/nullbyte.css",
-		]);
-		expect(status).toBe(0);
-		const reported = printedOf(stderr);
-		expect(codesOf(reported)).toEqual(["RI-1404"]);
-		expect(withCode(reported, "RI-1404")).toEqual([expect.stringContaining("null byte")]);
-		expect(stdout).toContain(".flex");
+		const run = runDistOk(root, ["src/**/*.tsx", "--css", "src/nullbyte.css"]);
+		expect(run.printedCodes()).toEqual(["RI-1404"]);
+		expect(withCode(run.printed(), "RI-1404")).toEqual([expect.stringContaining("null byte")]);
+		expectRules(run.stdout, ["flex"]);
 	});
 });
 
@@ -152,7 +149,7 @@ describe("build --watch", () => {
 				detail: () => `exit code ${child.exitCode}, stderr: ${stderr}`,
 			});
 			const css = read(root, "dist/watch.css");
-			expect(css).toContain(".flex");
+			expectRules(css, ["flex"]);
 			expect(css).toContain(":root");
 			expect(child.exitCode, "still watching").toBeNull();
 		} finally {
@@ -165,7 +162,7 @@ describe("build --watch", () => {
 describe("generate-types", () => {
 	it("writes the declaration file, with the escape hatch", () => {
 		const root = testProject(APP);
-		runDist(root, ["generate-types", "--css", "src/styles.css"]);
+		runDistOk(root, ["generate-types", "--css", "src/styles.css"]);
 		const types = read(root, "rainbowindex-env.d.ts");
 		expect(types).toContain("type ColorName");
 		expect(types).toContain("type TextSize");
@@ -176,7 +173,7 @@ describe("generate-types", () => {
 
 	it("drops the escape hatch under --strict", () => {
 		const root = testProject(APP);
-		runDist(root, ["generate-types", "--strict", "--css", "src/styles.css"]);
+		runDistOk(root, ["generate-types", "--strict", "--css", "src/styles.css"]);
 		expect(read(root, "rainbowindex-env.d.ts")).not.toContain("string & {}");
 	});
 });
@@ -187,27 +184,28 @@ describe("preload-fonts", () => {
 		["a font from a CDN (google)", '@font { sans: "Inter" from google; }\n'],
 	])("prints no links for a theme with %s", (_label, css) => {
 		const root = testProject({ "src/app.css": css });
-		expect(runDistStatus(root, ["preload-fonts", "--css", "src/app.css"]).stderr).toContain(
-			"No font preload links",
-		);
+		const run = runDistOk(root, ["preload-fonts", "--css", "src/app.css"]);
+		expect(run.stdout).toBe("");
+		expect(run.printed()).toEqual(["[rainbowindex] No font preload links to generate."]);
 	});
 });
 
 describe("scan", () => {
 	it("prints the classes extracted from each file", () => {
-		const out = runDist(testProject(APP), ["scan", "src/App.tsx"]);
+		const out = runDistOk(testProject(APP), ["scan", "src/App.tsx"]).stdout;
 		expect(out).toContain("src/App.tsx");
 		expect(out).toContain("  flex");
 		expect(out).toContain("  bg-theme-500");
 	});
 
 	it.each([
-		["no file", [], "scan requires at least one file or glob"],
-		["a file that matches nothing", ["src/Nope.tsx"], 'No files matched "src/Nope.tsx"'],
-	])("fails, saying why, given %s", (_label, args, message) => {
-		const { status, stderr } = runDistStatus(testProject(APP), ["scan", ...args]);
-		expect(status).not.toBe(0);
-		expect(stderr).toContain(message);
+		["no file", [], "RI-1621", "scan requires at least one file or glob"],
+		["a file that matches nothing", ["src/Nope.tsx"], "RI-1401", 'No files matched "src/Nope.tsx"'],
+	])("stops, saying why, given %s", (_label, args, code, message) => {
+		const run = runDistStatus(testProject(APP), ["scan", ...args]);
+		// Exit 1, a stop, and not 70, a crash: said once, with its code.
+		expect([run.status, run.printedCodes()]).toEqual([1, [code]]);
+		expect(withCode(run.printed(), code)).toEqual([expect.stringContaining(message)]);
 	});
 });
 
@@ -216,7 +214,7 @@ describe("generate-tokens", () => {
 
 	it("writes the token module and tokens.json", () => {
 		const root = testProject({ "app.css": THEME });
-		runDist(root, ["generate-tokens", "--css", "app.css"]);
+		runDistOk(root, ["generate-tokens", "--css", "app.css"]);
 		expect(read(root, "rainbowindex-tokens.ts")).toContain('"500": "var(--color-brand-500)"');
 		expect(JSON.parse(read(root, "tokens.json")).breakpoint.sm).toEqual({
 			$type: "dimension",
@@ -226,7 +224,7 @@ describe("generate-tokens", () => {
 
 	it("follows -o: the module where it names, the JSON beside it", () => {
 		const root = testProject({ "app.css": THEME });
-		runDist(root, ["generate-tokens", "--css", "app.css", "-o", "gen/theme.ts"]);
+		runDistOk(root, ["generate-tokens", "--css", "app.css", "-o", "gen/theme.ts"]);
 		expect(existsSync(join(root, "gen/theme.ts"))).toBe(true);
 		expect(existsSync(join(root, "gen/tokens.json"))).toBe(true);
 	});

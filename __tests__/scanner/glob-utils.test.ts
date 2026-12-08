@@ -5,6 +5,8 @@ describe("validateGlobPattern", () => {
 	test.each([
 		["an absolute POSIX path", "/Users/me/src/**/*.tsx", "must be relative"],
 		["an absolute Windows path", "C:\\repo\\src\\**\\*.tsx", "must be relative"],
+		// A drive is a root of its own, as paths.ts reads one.
+		["a drive alone", "C:", "must be relative"],
 		["a leading parent traversal", "../src/**/*.tsx", '(".."'],
 		["a parent traversal mid-path", "src/../../escape/**", '(".."'],
 		["a Windows parent traversal", "..\\..\\src\\**\\*.tsx", '(".."'],

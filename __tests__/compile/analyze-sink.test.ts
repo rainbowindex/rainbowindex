@@ -11,16 +11,16 @@ import { describe, expect, it } from "vitest";
 import { MISSING } from "../../src/project/file-miss.js";
 import type { ImportResolver } from "../../src/project/resolver.js";
 import { stylesheetOf } from "../../src/project/stylesheet.js";
-import { analyzeEntryMemo, analyzeProjectCSS } from "../../src/compile/analyze.js";
-import type { EntryAnalysis } from "../../src/compile/analyze.js";
+import { analyzeProjectCSS, type EntryAnalysis } from "../../src/compile/analyze.js";
 import { compileEntry } from "../../src/compile/pipeline.js";
-import { renderStylesheet } from "../../src/compile/render.js";
 import { diagnostic } from "../../src/diagnostics.js";
-import { stripRIDirectives } from "../../src/directives/strip.js";
+import { createEditorSession } from "../../src/editor/session.js";
+import { rulesFor } from "../helpers/compiled-css.js";
 import { codesOf, messagesOf, ownCodes, withCode } from "../helpers/diagnostics.js";
 import { BRAND_COLOR } from "../helpers/fixture-css.js";
 import { spanOf, spanText } from "../helpers/spans.js";
 import { compileStylesheet, KEEP_FONTS } from "../helpers/stylesheet.js";
+import { keptEntryAnalysis } from "./compiled.js";
 
 /** Where the entry {@link finished} compiles is, and what it reads beside the analysis. */
 interface FinishedOptions {
@@ -79,8 +79,8 @@ describe("a --theme() the user's CSS cannot resolve", () => {
 		expect(withCode(result, "RI-2001")).toHaveLength(1);
 		expect(result.diagnostics).toBe(analysis.sink.diagnostics);
 		expect(result.sink).toBe(analysis.sink);
-		// The render on its own says it once too: the sink is the policy.
-		const rendered = renderStylesheet(analysis.theme, [], { userCSS: stripRIDirectives(css) });
+		// An editor's render of the entry says it once too: the sink is the policy.
+		const rendered = createEditorSession({ css }).render([]);
 		expect(withCode(rendered, "RI-2001")).toHaveLength(1);
 	});
 
@@ -101,7 +101,7 @@ describe("a --theme() the user's CSS cannot resolve", () => {
 		expect(withCode(result, "RI-2001")).toHaveLength(1);
 		expect(codesOf(result)).not.toContain("RI-1004");
 		// Silenced, not left uncompiled: the rule is in the output either way.
-		expect(result.userCSS).toContain(".a {");
+		expect(rulesFor(result.userCSS, "a")).toHaveLength(1);
 
 		const { result: loud } = await finished(`@source "none";\n${RULES}`, ["hovr:p-4"]);
 		expect(codesOf(loud)).toContain("RI-1004");
@@ -170,7 +170,7 @@ describe("ProjectAnalysis.sink", () => {
 	it("is cloned out of the memo, so two builds of one entry cannot see each other's warnings", async () => {
 		const css = '@source "none";\n.x { color: --theme(--color-nope-500); }';
 		const { analysis: first } = await finished(css, []);
-		const second = analyzeEntryMemo(stylesheetOf(css, undefined, null));
+		const second = keptEntryAnalysis(css);
 		expect(second.theme).toBe(first.theme);
 		expect(second.sink).not.toBe(first.sink);
 		expect(second.sink.diagnostics).not.toBe(first.sink.diagnostics);

@@ -9,6 +9,7 @@ import { describe } from "vitest";
 import { ANCHORS } from "../../src/utilities/anchors.js";
 import { INTERACTION } from "../../src/utilities/interaction.js";
 import { LAYOUT } from "../../src/utilities/layout.js";
+import { spacing } from "../helpers/emitted.js";
 import { emits, everyStatic } from "../helpers/rows.js";
 import { withFixtures } from "../helpers/theme.js";
 
@@ -77,8 +78,10 @@ describe("flex", () => {
 		["flex-[var(--f)]", { flex: "var(--f)" }],
 		["flex-[2_2_0%]", { flex: "2 2 0%" }],
 		["grow", { "flex-grow": "1" }],
+		["grow-0", { "flex-grow": "0" }],
 		["grow-3", { "flex-grow": "3" }],
 		["grow-[2]", { "flex-grow": "2" }],
+		["shrink", { "flex-shrink": "1" }],
 		["shrink-0", { "flex-shrink": "0" }],
 		["shrink-3", { "flex-shrink": "3" }],
 	]);
@@ -88,7 +91,7 @@ describe("flex", () => {
 	emits([
 		["basis-auto", { "flex-basis": "auto" }],
 		["basis-full", { "flex-basis": "100%" }],
-		["basis-4", { "flex-basis": "calc(4 * var(--spacing))" }],
+		["basis-4", { "flex-basis": spacing("4") }],
 		["basis-1/2", { "flex-basis": "50%" }],
 		["basis-px", { "flex-basis": "1px" }],
 		["basis-auto-ish", null],
@@ -321,14 +324,14 @@ describe("declarations a class writes in order", () => {
 			[
 				"border-spacing-2",
 				{
-					"--ri-border-spacing-x": "calc(2 * var(--spacing))",
-					"--ri-border-spacing-y": "calc(2 * var(--spacing))",
+					"--ri-border-spacing-x": spacing("2"),
+					"--ri-border-spacing-y": spacing("2"),
 					"border-spacing": BORDER_SPACING,
 				},
 			],
 			[
 				"border-spacing-x-2",
-				{ "--ri-border-spacing-x": "calc(2 * var(--spacing))", "border-spacing": BORDER_SPACING },
+				{ "--ri-border-spacing-x": spacing("2"), "border-spacing": BORDER_SPACING },
 			],
 			[
 				"border-spacing-y-[3px]",

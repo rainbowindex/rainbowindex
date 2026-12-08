@@ -2,8 +2,8 @@
  * The order rules are emitted in (cascade/ordering.ts): a variant's place in the
  * variant order, the cascade key a rule takes from its variants and its
  * properties, and the one comparator — key first, then selector — that the
- * compiler and the class sorter share: RI's own rules, each stated as a chain
- * (helpers/cascade.ts). Tailwind's own order, which this one follows — its tiers, its
+ * compiler and the class sorter share: RI's own rules, each stated as a chain.
+ * A project's own variant's tier is custom-variants.test.ts's. Tailwind's own order, which this one follows — its tiers, its
  * ranks and its stacks, as recorded from Tailwind 4.3.3 — is held in
  * ordering-tailwind.test.ts; the property groups the key reads are
  * property-groups.test.ts's.
@@ -14,7 +14,7 @@ import {
 	type CascadeKey,
 	compareCascadeKeys,
 	compareRules,
-	computeCascadeKey,
+	compareVariantOrders,
 	type VariantOrder,
 	weightOrder,
 	widthOrder,
@@ -25,7 +25,14 @@ import { PREFIX_FAMILIES } from "../../src/cascade/variants/families.js";
 import { FIXED_VARIANTS } from "../../src/cascade/variants/fixed.js";
 import { resolveWidthVariant } from "../../src/cascade/width.js";
 import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
-import { cascadeKeyOf, expectAscending, expectEmittedInOrder } from "../helpers/cascade.js";
+import {
+	cascadeKeyOf,
+	expectEmittedInOrder,
+	variantOrderOf,
+	weightOf,
+} from "../helpers/cascade.js";
+import { expectAscending } from "../helpers/order.js";
+import { rows } from "../helpers/rows.js";
 import { compileClasses } from "../helpers/rules.js";
 import { themeOf, withFixtures } from "../helpers/theme.js";
 
@@ -36,49 +43,24 @@ const theme = withFixtures(["scales"]);
 const keyOf = (properties: string[], variants: string[] = [], activeTheme = theme): CascadeKey =>
 	cascadeKeyOf(properties, variants, activeTheme);
 
-/** A fixed variant's weight: its tier times 100, plus its rank inside the tier. */
-const weightOf = (name: string): number => FIXED_VARIANTS[name].weight;
-
-/**
- * One variant's place in the variant order, read out of a cascade key whose
- * stack is that variant alone. The widths and the `group-`/`peer-`/`not-`
- * spellings have no weight to read instead.
- */
-const variantOrderOf = (variant: string): VariantOrder => keyOf(["padding"], [variant]).variants[0];
-
-/**
- * How two places in the variant order compare, read as the compiler reads
- * them: the cascade keys of two rules alike but for the one variant each is
- * wrapped in.
- */
-const compareOrders = (a: VariantOrder, b: VariantOrder): number => {
-	const under = (order: VariantOrder): CascadeKey => ({
-		variants: [order],
-		group: 0,
-		groups: 1,
-		declarations: 1,
-	});
-	return compareCascadeKeys(under(a), under(b));
-};
-
-/** Whether `a` takes an earlier place in the variant order than `b`. */
-const precedes = (a: VariantOrder, b: VariantOrder): boolean => compareOrders(a, b) < 0;
+/** Fixed variants, compared by weight. */
+const byWeight = (a: string, b: string): number => weightOf(a) - weightOf(b);
 
 /** The group a property the table does not name takes. */
 const UNNAMED_GROUP = keyOf(["some-unknown-prop"]).group;
 
-/** Emitted selectors, in emission order. */
-const emitted = (classNames: string[], activeTheme: ResolvedTheme = theme): string[] =>
-	compileClasses(classNames, activeTheme).rules.map((rule) => rule.selector);
+/** The selectors of the rules `classNames` compile to, in emission order. */
+const emittedSelectors = (
+	classNames: string[],
+	activeTheme: ResolvedTheme = theme,
+): readonly string[] => compileClasses(classNames, activeTheme).selectors;
 
 describe("variant weights", () => {
 	it("dark sits in the environment-media tier, above both width tiers", () => {
 		// `dark:` outweighs a breakpoint and a state alike, which is where
 		// Tailwind puts it. What has always mattered is only that it is not 0.
 		expect(Math.floor(weightOf("dark") / 100)).toBe(7);
-		expect(weightOf("dark")).toBeGreaterThan(weightOf("disabled"));
-		expect(weightOf("dark")).toBeGreaterThan(weightOf("motion-safe"));
-		expect(weightOf("dark")).toBeLessThan(weightOf("print"));
+		expectAscending(["disabled", "motion-safe", "dark", "print"], byWeight);
 	});
 
 	it("every weight names a tier from 1 to 9, so no variant sorts with the unvarianted rules", () => {
@@ -90,39 +72,38 @@ describe("variant weights", () => {
 		}
 	});
 
-	it("weighs the prefix families in tier 3, after inert, each where its row of the table says", () => {
-		// Each family states its weights on its row (`PrefixFamily.weights`), so
-		// this reads them from there, in Tailwind's order, and checks each family
-		// resolves to its row's place.
-		const stated: Readonly<Record<string, number>> = Object.assign(
-			{},
-			...PREFIX_FAMILIES.map(({ weights }) => weights ?? {}),
-		);
-		const placed: Readonly<Record<string, string>> = {
-			in: "in-[.card]",
-			has: "has-[img]",
-			aria: "aria-checked",
-			data: "data-open",
-			"nth-child": "nth-3",
-			"nth-last-child": "nth-last-3",
-			"nth-of-type": "nth-of-type-3",
-			"nth-last-of-type": "nth-last-of-type-3",
-			supports: "supports-[display:grid]",
-		};
-		expect(Object.keys(stated).sort()).toEqual(Object.keys(placed).sort());
-		const weights = Object.keys(placed).map((family) => stated[family]);
-		expectAscending([weightOf("inert"), ...weights], (a, b) => a - b);
-		for (const weight of weights) expect(Math.floor(weight / 100)).toBe(3);
-		for (const [family, variant] of Object.entries(placed)) {
-			expect(variantOrderOf(variant), variant).toEqual(weightOrder(stated[family]));
+	it("weighs the prefix families in tier 3, after inert, in Tailwind's order", () => {
+		// One variant of each family that weighs its own, in Tailwind's order;
+		// `group-`, `peer-` and `not-` take the order of what they compound.
+		const placed = [
+			"in-[.card]",
+			"has-[img]",
+			"aria-checked",
+			"data-open",
+			"nth-3",
+			"nth-last-3",
+			"nth-of-type-3",
+			"nth-last-of-type-3",
+			"supports-[display:grid]",
+		];
+		const compounding = ["group-", "peer-", "not-"];
+		for (const { prefix } of PREFIX_FAMILIES) {
+			if (compounding.includes(prefix)) continue;
+			expect(
+				placed.some((variant) => variant.startsWith(prefix)),
+				prefix,
+			).toBe(true);
 		}
+		const orders = placed.map((variant) => variantOrderOf(variant, theme));
+		expectAscending([weightOrder(weightOf("inert")), ...orders], compareVariantOrders);
+		for (const [i, order] of orders.entries()) expect(order[0], placed[i]).toBe(3);
 	});
 
 	it("a named group ranks with the state it tests, not with the unknowns", () => {
 		// `group-hover/item:` is `group-hover:` on a named group; Tailwind gives it
 		// the next slot, RI the same one, and the selector then decides.
-		expect(variantOrderOf("group-hover/item")).toEqual(variantOrderOf("group-hover"));
-		expect(variantOrderOf("peer-checked/x")).toEqual(variantOrderOf("peer-checked"));
+		expect(variantOrderOf("group-hover/item", theme)).toEqual(variantOrderOf("group-hover", theme));
+		expect(variantOrderOf("peer-checked/x", theme)).toEqual(variantOrderOf("peer-checked", theme));
 	});
 });
 
@@ -137,30 +118,23 @@ describe("a width's place", () => {
 	it("is its length in pixels, em and rem at 16", () => {
 		expect(order("min-[640px]")).toEqual(order("sm"));
 		expect(order("min-[40em]")).toEqual(order("sm"));
-		expectAscending([order("sm"), order("min-[700px]"), order("md")], compareOrders);
+		expectAscending([order("sm"), order("min-[700px]"), order("md")], compareVariantOrders);
 	});
 
 	it("puts a length with no px value after every length that has one, within its half", () => {
 		const viewport = widthOrder({ container: null, test: ">=", length: "50vw", px: null });
-		expect(precedes(order("min-[4000px]"), viewport)).toBe(true);
+		expectAscending([order("min-[4000px]"), viewport], compareVariantOrders);
 		const below = widthOrder({ container: null, test: "<", length: "50vw", px: null });
-		expect(precedes(order("max-[10px]"), below)).toBe(true);
-		expect(precedes(below, order("sm"))).toBe(true);
+		expectAscending([order("max-[10px]"), below, order("sm")], compareVariantOrders);
 	});
 
 	it("takes one place for two lengths with no px value, so a stack's next variant decides", () => {
-		expect(compareOrders(order("min-[50vw]"), order("min-[50vw]"))).toBe(0);
-		expect(compareOrders(order("min-[50vw]"), order("min-[30ch]"))).toBe(0);
-		expect(compareOrders(order("max-[50vw]"), order("max-[30ch]"))).toBe(0);
+		expect(compareVariantOrders(order("min-[50vw]"), order("min-[50vw]"))).toBe(0);
+		expect(compareVariantOrders(order("min-[50vw]"), order("min-[30ch]"))).toBe(0);
+		expect(compareVariantOrders(order("max-[50vw]"), order("max-[30ch]"))).toBe(0);
 		// A stack that runs out first sorts first, as `min-[20rem]:` does.
 		for (const width of ["min-[50vw]", "min-[30ch]", "max-[50vw]", "min-[20rem]"]) {
-			const plain = `${width}:p-1`;
-			const stacked = `${width}:motion-safe:p-1`;
-			const rules = compileClasses([stacked, plain], widths).rules.map((rule) => rule.selector);
-			expect(
-				rules.map((selector) => selector.includes("motion-safe")),
-				width,
-			).toEqual([false, true]);
+			expectEmittedInOrder([`${width}:p-1`, `${width}:motion-safe:p-1`], widths);
 		}
 	});
 
@@ -168,9 +142,9 @@ describe("a width's place", () => {
 		// The order is compared field by field, so no length is too long to hold.
 		expectAscending(
 			[order("min-[4000px]"), order("min-[4090px]"), order("min-[6000px]")],
-			compareOrders,
+			compareVariantOrders,
 		);
-		expect(precedes(order("max-[6000px]"), order("max-[5000px]"))).toBe(true);
+		expectAscending([order("max-[6000px]"), order("max-[5000px]")], compareVariantOrders);
 		expect(order("min-[5000.4px]")).toEqual(order("min-[5000px]"));
 	});
 });
@@ -275,7 +249,7 @@ describe("computeCascadeKey", () => {
 		"a deeper stack in the same tier follows the shallower one": [["focus"], ["focus", "hover"]],
 	};
 
-	it.each(Object.entries(KEY_CHAINS))("%s", (_rule, stacks) => {
+	rows(KEY_CHAINS, (_rule, stacks) => {
 		expectAscending(
 			stacks.map((variants) => [variants, keyOf(["color"], [...variants])] as const),
 			(a, b) => compareCascadeKeys(a[1], b[1]),
@@ -283,38 +257,27 @@ describe("computeCascadeKey", () => {
 		);
 	});
 
-	it.each([
-		"data-open",
-		"data-[state=open]",
-		"aria-checked",
-		"has-[a]",
-		"not-hover",
-		"nth-[3]",
-		"nth-last-of-type-[3]",
-		"supports-[display:grid]",
-		"group-checked",
-		"peer-[.x]",
-	])(
-		"an attribute or relational variant, %s, is ranked with the states, not as unknown",
-		(variant) => {
-			expect(
-				compareCascadeKeys(keyOf(["color"], [variant]), keyOf(["color"], ["dark"])),
-			).toBeLessThan(0);
-		},
-	);
-
-	it("a group-/peer- test sits in the lowest tier, because it retargets the match", () => {
-		expect(
-			compareCascadeKeys(keyOf(["color"], ["group-checked"]), keyOf(["color"], ["before"])),
-		).toBeLessThan(0);
-	});
-
-	it("a custom variant stays in the custom tier even when its name reads as a family", () => {
-		// `@custom not-touch { … }` is the project's own variant; RI has no idea
-		// what it tests, so it must not be mistaken for a `not-*` pseudo.
-		const custom = withFixtures(["scales"], themeOf("@custom not-touch (&:not(.touch));"));
-		const key = (variants: string[]) => keyOf(["color"], variants, custom);
-		expectAscending([key(["not-hover"]), key(["dark"]), key(["not-touch"])], compareCascadeKeys);
+	describe("an attribute or relational variant is ranked with the states, not as unknown", () => {
+		rows(
+			[
+				"data-open",
+				"data-[state=open]",
+				"aria-checked",
+				"has-[a]",
+				"not-hover",
+				"nth-[3]",
+				"nth-last-of-type-[3]",
+				"supports-[display:grid]",
+				"group-checked",
+				"peer-[.x]",
+			].map((variant) => [variant, variant] as const),
+			(_, variant) => {
+				expectAscending(
+					[keyOf(["color"], [variant]), keyOf(["color"], ["dark"])],
+					compareCascadeKeys,
+				);
+			},
+		);
 	});
 
 	it("a rule covering more of a group sorts before one covering less", () => {
@@ -330,20 +293,17 @@ describe("computeCascadeKey", () => {
 	});
 
 	it("holds every variant, heaviest first, and what breaks a tie between two rules", () => {
-		const declarations = ["position", "width", "height"].map((property) => ({
-			property,
-			value: "x",
-		}));
-		expect(computeCascadeKey({ declarations, nested: [] }, [])).toEqual({
+		const properties = ["position", "width", "height"];
+		expect(keyOf(properties)).toEqual({
 			variants: [],
 			group: PROPERTY_GROUPS.position,
 			groups: 3,
 			declarations: 3,
 		});
-		const stack = resolveVariantStack(["hover", "md", "dark", "focus"], theme);
-		if (!stack.ok) throw new Error(`"${stack.unknown}" does not resolve`);
-		const [hover, md, dark, focus] = stack.orders;
-		expect(computeCascadeKey({ declarations, nested: [] }, stack.orders)).toEqual({
+		const [hover, md, dark, focus] = ["hover", "md", "dark", "focus"].map((variant) =>
+			variantOrderOf(variant, theme),
+		);
+		expect(keyOf(properties, ["hover", "md", "dark", "focus"])).toEqual({
 			variants: [dark, md, focus, hover],
 			group: PROPERTY_GROUPS.position,
 			groups: 3,
@@ -389,11 +349,11 @@ describe("compareRules", () => {
 	it("is the order a compile emits ties in, whatever order the classes came in", () => {
 		// Two rules in one group tie on their key, so scan order would decide
 		// them if the selector did not.
-		expect(emitted(["pt-8", "pt-4"])).toEqual([".pt-4", ".pt-8"]);
+		expect(emittedSelectors(["pt-8", "pt-4"])).toEqual([".pt-4", ".pt-8"]);
 		expect(compileClasses(["pt-8", "pt-4"], theme).css).toBe(
 			compileClasses(["pt-4", "pt-8"], theme).css,
 		);
-		expect(emitted(["hover:pt-8", "hover:pt-4"])).toEqual([
+		expect(emittedSelectors(["hover:pt-8", "hover:pt-4"])).toEqual([
 			".hover\\:pt-4:hover",
 			".hover\\:pt-8:hover",
 		]);
@@ -498,56 +458,49 @@ describe("emitted cascade order", () => {
 		],
 	};
 
-	it.each(Object.entries(EMITTED_CHAINS))("%s", (_rule, chains) => {
+	rows(EMITTED_CHAINS, (_rule, chains) => {
 		for (const chain of chains) expectEmittedInOrder(chain, theme);
 	});
 
-	/** Chains under a theme of their own: the breakpoints each row declares. */
-	const THEMED_CHAINS: readonly (readonly [rule: string, css: string, chain: readonly string[]])[] =
-		[
+	/** Chains under a theme of their own: the breakpoints each row declares, and the chain. */
+	const THEMED_CHAINS: Readonly<Record<string, readonly [css: string, chain: readonly string[]]>> =
+		{
 			// 40rem = 640px < 700px, though "a" < "sm" by name.
-			[
-				"orders breakpoints by length, px against rem at 16px, not by name",
+			"orders breakpoints by length, px against rem at 16px, not by name": [
 				"@breakpoint { a: 700px; sm: 40rem; }",
 				["sm:p-4", "a:p-4"],
 			],
 			// "huge" < "wide" by name, but wide (100rem) is the smaller breakpoint.
-			[
-				"orders two rem breakpoints by length, not by name",
+			"orders two rem breakpoints by length, not by name": [
 				"@breakpoint { wide: 100rem; huge: 120rem; }",
 				["wide:p-4", "huge:p-4"],
 			],
-			[
-				"orders a breakpoint with no px length after those with one",
+			"orders a breakpoint with no px length after those with one": [
 				"@breakpoint { a: 10vw; sm: 40rem; }",
 				["sm:p-4", "a:p-4"],
 			],
 			// A breakpoint outweighs a state, as it does in Tailwind: at a wide
 			// viewport `2xl:p-4` wins over `hover:p-8` even while hovered.
-			[
-				"puts a declared breakpoint after a state, and orders two of them by length",
+			"puts a declared breakpoint after a state, and orders two of them by length": [
 				"@breakpoint { 2xl: 96rem; 3xl: 120rem; }",
 				["hover:p-4", "2xl:p-4", "3xl:p-4"],
 			],
 			// A container query on them orders the same way, inside the container tier.
-			[
-				"orders two declared container queries by length",
+			"orders two declared container queries by length": [
 				"@breakpoint { 2xl: 96rem; 3xl: 120rem; }",
 				["@2xl:p-4", "@3xl:p-4"],
 			],
-			[
-				"named max- variants order by the breakpoint's length, widest first",
+			"named max- variants order by the breakpoint's length, widest first": [
 				"@breakpoint { md: 48rem; tablet: 50rem; }",
 				["max-tablet:p-4", "max-md:p-2"],
 			],
-			[
-				"named container variants order by their breakpoint's length",
+			"named container variants order by their breakpoint's length": [
 				"@breakpoint { sm: 40rem; md: 48rem; lg: 64rem; xl: 80rem; 2xl: 96rem; }",
 				["@sidebar/sm:p-4", "@xl:p-4", "@sidebar/2xl:p-4"],
 			],
-		];
+		};
 
-	it.each(THEMED_CHAINS)("%s", (_rule, css, chain) => {
+	rows(THEMED_CHAINS, (_rule, [css, chain]) => {
 		expectEmittedInOrder(chain, themeOf(css));
 	});
 

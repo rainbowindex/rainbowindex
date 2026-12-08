@@ -1,55 +1,27 @@
 // ---------------------------------------------------------------------------
 // JS scan — the walkers over a JavaScript expression
 // ---------------------------------------------------------------------------
-// What the readers of JavaScript ask of it, each a small consumer of the one
-// lexer (js-cursor.ts's `CodeCursor`): where a bracket or a literal closes,
-// where an expression container ends as a file's regions read it, an argument
-// list's top-level parts, a walk of the code alone, and whether a word or a
-// string is a key. The scanner's collectors read JavaScript through these, and
-// the CLI reads the files it edits — an app's entry, its Vite config — with
-// them too (cli/vite-config.ts, and imports.ts for cli/source-edit.ts).
+// What a reader of JavaScript asks of a stretch of it, each a small walk on the
+// lexer (cursor.ts' `CodeCursor`): where a bracket or a literal closes, an
+// argument list's top-level parts, a walk of the code alone, where the next
+// code character stands, and whether a word or a string is a key.
 //
 // A `<` is code to a walker unless its caller hands it a {@link JSXReader}:
 // the scanner hands each the one its file's regions recorded the elements by,
 // so a walk over a stretch of a file reads an element as the regions did.
 
 import {
-	CC_BRACE_CLOSE,
+	CC_BACKTICK,
 	CC_BRACE_OPEN,
-	CC_BRACKET_CLOSE,
-	CC_BRACKET_OPEN,
 	CC_COLON,
 	CC_COMMA,
-	CC_DOT,
-	CC_PAREN_CLOSE,
-	CC_PAREN_OPEN,
-	CC_QUESTION,
-	CC_BACKTICK,
 	isUnicodeSpaceCode,
 	skipWhile,
 	skipWhileBack,
 } from "../chars.js";
 import { blank } from "../text.js";
-import {
-	CodeCursor,
-	expectsOperand,
-	isQuoteCode,
-	type JSXReader,
-	literalTextEnd,
-	skipComment,
-} from "./cursor.js";
-
-/**
- * The bracket that closes the one `code` opens — `(`, `[`, `{` — or -1 when
- * `code` opens none. The one bracket model: every reader that steps over a
- * bracketed span closes it with the bracket it opened with.
- */
-export function closerOf(code: number): number {
-	if (code === CC_PAREN_OPEN) return CC_PAREN_CLOSE;
-	if (code === CC_BRACKET_OPEN) return CC_BRACKET_CLOSE;
-	if (code === CC_BRACE_OPEN) return CC_BRACE_CLOSE;
-	return -1;
-}
+import { closerOf } from "./chars.js";
+import { CodeCursor, type JSXReader, literalTextEnd, skipComment } from "./cursor.js";
 
 /**
  * Index of the quote closing the literal that opens at `open`, a `'`, `"` or
@@ -76,23 +48,6 @@ export function closingQuote(
 }
 
 /**
- * Whether the `[` at `open`, in code, reads a property — `styles["card"]`,
- * `list()[0]`, `"ab"[1]`, `row?.[key]` — rather than opening an array: it
- * follows an operand, a literal's closing quote, or `?.`. What its brackets
- * hold names a property, so a string there is no value of the expression
- * around it. `from` is where the expression starts.
- */
-export function opensMemberAccess(source: string, open: number, from = 0): boolean {
-	const last = prevCodeIndex(source, open, from);
-	if (last < from) return false;
-	const code = source.charCodeAt(last);
-	// The `[` is code, so a quote before it closed a literal.
-	if (isQuoteCode(code)) return true;
-	if (code === CC_DOT) return source.charCodeAt(last - 1) === CC_QUESTION;
-	return !expectsOperand(source, last);
-}
-
-/**
  * Index of the bracket closing the one at `start`, or -1 when nothing does
  * before `to` ({@link CodeCursor}).
  */
@@ -106,20 +61,6 @@ export function findMatchingBracket(
 	const cursor = new CodeCursor(source, start, to, { jsx });
 	while (cursor.next()) {
 		if (cursor.kind === "close" && cursor.depth === 0) return cursor.start;
-	}
-	return -1;
-}
-
-/**
- * Index of the `}` closing the expression container whose `{` is at `open` —
- * markup's `{…}` — read as a file's regions read it ("braces-only",
- * {@link CodeCursorOptions.closers}): a `}` closes it past a `(` that never
- * closed. -1 when nothing closes it before `to`.
- */
-export function expressionEnd(source: string, open: number, to = source.length): number {
-	const cursor = new CodeCursor(source, open + 1, to, { closers: "braces-only", expression: true });
-	while (cursor.next()) {
-		if (cursor.kind === "interpolation-close" && cursor.depth === 0) return cursor.start;
 	}
 	return -1;
 }
@@ -152,7 +93,7 @@ export function walkCode(source: string, visitor: CodeVisitor, from = 0, to = so
 	let codeStart = from;
 	while (cursor.next()) {
 		const { kind, start, end } = cursor;
-		if (kind === "code" || kind === "open" || kind === "close") continue;
+		if (kind === "word" || kind === "code" || kind === "open" || kind === "close") continue;
 		if (start > codeStart) visitor.code?.(codeStart, start);
 		if (kind === "quoted") visitor.quoted?.(start, end - 1);
 		else if (kind === "template-text") visitor.template?.(start, end, cursor.terminated);
@@ -175,9 +116,19 @@ export function walkTopLevel(
 	jsx?: JSXReader,
 ): void {
 	const cursor = new CodeCursor(source, from, to, { jsx });
+	// The run the walk is in: words and punctuation, from where it started.
+	let run = -1;
+	let runEnd = -1;
 	while (cursor.next()) {
-		if (cursor.kind === "code" && cursor.depth === 0) visit(cursor.start, cursor.end);
+		if ((cursor.kind === "word" || cursor.kind === "code") && cursor.depth === 0) {
+			if (run === -1) run = cursor.start;
+			runEnd = cursor.end;
+			continue;
+		}
+		if (run !== -1) visit(run, runEnd);
+		run = -1;
 	}
+	if (run !== -1) visit(run, runEnd);
 }
 
 /**
@@ -204,34 +155,27 @@ export function codeOnly(source: string): string {
 }
 
 /**
- * Index of the first character at or after `start` that is neither JavaScript
- * whitespace nor inside a comment: what separates two tokens of code, a
- * no-break space as much as a space.
+ * Index of the first character at or after `at` that is neither JavaScript
+ * whitespace nor inside a comment — the next character of code, what
+ * separates two tokens of it, a no-break space as much as a space — or `to`
+ * when none stands before it.
  */
-export function skipTrivia(source: string, start: number): number {
-	let i = skipWhile(source, start, isUnicodeSpaceCode);
+export function skipTrivia(source: string, at: number, to = source.length): number {
+	let i = skipWhile(source, at, isUnicodeSpaceCode);
 	for (;;) {
-		const afterComment = skipComment(source, i, source.length);
-		if (afterComment === -1) return i;
+		const afterComment = i < to ? skipComment(source, i, to) : -1;
+		if (afterComment === -1) return Math.min(i, to);
 		i = skipWhile(source, afterComment, isUnicodeSpaceCode);
 	}
 }
 
 /**
- * Index of the next character of code at or after `at` — {@link skipTrivia}:
- * whitespace and comments passed over — or `to` when none stands before it.
- */
-export function nextCodeIndex(source: string, at: number, to = source.length): number {
-	return Math.min(skipTrivia(source, at), to);
-}
-
-/**
  * Index of the last character before `at`, and not before `floor`, that is no
- * JavaScript whitespace, or `floor - 1` when there is none. A comment is the
- * walk's to know, since no backward step can tell one: a {@link CodeCursor}'s
+ * JavaScript whitespace, or `floor - 1` when there is none. It passes over no
+ * comment, since no backward step can tell one: a {@link CodeCursor}'s
  * `before` passes over them, and a file's regions put each in its own region.
  */
-export function prevCodeIndex(source: string, at: number, floor = 0): number {
+export function prevNonSpaceIndex(source: string, at: number, floor = 0): number {
 	return skipWhileBack(source, at - 1, isUnicodeSpaceCode, floor - 1);
 }
 
@@ -252,10 +196,8 @@ export function opensEntryAfter(source: string, previous: number, from: number):
  * Whether the key whose text ends at `keyEnd`, with the code at `previous`
  * before it, in an expression `[from, to)`, is an object key: it opens an
  * entry ({@link opensEntryAfter}) and a `:` follows it, comments and
- * whitespace between ({@link nextCodeIndex}). The one answer to "is this word
- * or string a key", for the expression collectors, the whole-file scan's code
- * words and the config reader (object-literal.ts) alike: `{ "p-2" /* c *\/ : on }`
- * is a key to each of them.
+ * whitespace between ({@link skipTrivia}), so `{ "p-2" /* c *\/ : on }` is a
+ * key.
  */
 export function isObjectKeyAt(
 	source: string,
@@ -264,7 +206,7 @@ export function isObjectKeyAt(
 	from: number,
 	to: number,
 ): boolean {
-	const after = nextCodeIndex(source, keyEnd, to);
+	const after = skipTrivia(source, keyEnd, to);
 	return (
 		after < to && source.charCodeAt(after) === CC_COLON && opensEntryAfter(source, previous, from)
 	);

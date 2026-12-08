@@ -8,17 +8,17 @@
  * (cli/say.ts, docs/cli.md#exit-codes); a diagnostic said on the way fails
  * nothing. This is the one suite that says which ending exits how.
  *
- * Each row runs the real entry (src/entries/cli.ts) on a real command line in
- * a project of its own (`runEntry`, cli-kit.ts), with the context's ways out of
- * the process faked: installs and scaffolds are recorded, and what the command
- * prints goes to stdio the test reads. A crash is a context that throws a
- * `TypeError` on first use, so it is raised inside the command itself, as a bug
- * in a planner would be.
+ * Each row runs the binary's whole run (`main`, src/cli/main.ts, through
+ * `runCli`) on a real command line in a project of its own, with a context of
+ * the test's: installs and scaffolds are recorded, and what the command prints
+ * goes to stdio the test reads (`captureCommands`, helpers/cli.ts). A crash
+ * is a context that throws a `TypeError` on first use, so it is raised inside
+ * the command itself, as a bug in a planner would be.
  *
  * What a row pins of stderr is each printed line by its code, or by its text
  * when it has none; a code's page, printed under its first message, is left
- * out (`printed`). The command's lines come first, then the entry's: the stop
- * or the bug it ends the run with, which it prints to the console once the
+ * out (`printed`). The command's lines come first, then the run's own: the
+ * stop or the bug it ends with, which `main` prints to the console once the
  * command and its context are done, as it prints a command line it cannot read.
  *
  * The rows are keyed by command, and each command by its endings, so a command
@@ -29,15 +29,16 @@ import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Subcommand } from "../../src/cli/commands.js";
-import { warningCode } from "../../src/diagnostics.js";
-import { captureConsole, captureTerminal } from "../helpers/console.js";
-import { ACTIVATE, type ProjectFiles, testProject } from "../helpers/test-project.js";
-import { CRASH_BANNER, recordingRunner, runEntry, tailwindApp, WIRED_VITE_APP } from "./cli-kit.js";
+import { pastLineLimit } from "../helpers/candidates.js";
+import { captureCommands, runCli } from "../helpers/cli.js";
+import { captureConsole } from "../helpers/console.js";
+import { entry, type ProjectFiles, testProject } from "../helpers/test-project.js";
+import { APPS, CRASH_BANNER, crashingContext } from "./cli-kit.js";
 
 /** What the command printed, through its context. */
-const out = captureTerminal();
+const cli = captureCommands({ packageManager: "pnpm" });
 
-/** What the entry printed for itself: how the run ended, when it was not a success. */
+/** What the run printed for itself: how it ended, when it was not a success. */
 const ending = captureConsole();
 
 /** What one run left the shell: its exit code, and each line of stderr by its code or its text. */
@@ -46,28 +47,20 @@ interface Ending {
 	readonly stderr: readonly string[];
 }
 
-/** Run the entry on `args` in the project at `root`, as `rainbowindex …` there would. */
-async function runCLI(root: string, args: readonly string[], crash = false): Promise<Ending> {
-	const { exit } = await runEntry(args, {
-		cwd: root,
-		crash,
-		parts: { env: {}, packageManager: "pnpm", runner: recordingRunner(), stdio: out },
-	});
-	const printed = [...out.printed(), ...ending.printed()];
-	return { exit, stderr: printed.map((line) => warningCode(line) ?? line) };
-}
+/** A context that throws a `TypeError` on first use. */
+const CRASHING = crashingContext(new TypeError("The context has no part this run read"));
 
-/** A Vite app with Rainbow Index already declared, so `init` installs nothing. */
-const VITE_APP: ProjectFiles = WIRED_VITE_APP;
+/** Run `args` in the project at `root`, as `rainbowindex …` there would. */
+async function runCLI(root: string, args: readonly string[], crash = false): Promise<Ending> {
+	const exit = await runCli(args, root, undefined, crash ? CRASHING : cli.contextIn);
+	return { exit, stderr: [...cli.printedCodes(), ...ending.printedCodes()] };
+}
 
 /** An entry with a colour no reader can use: RI-1105, said and gone on from. */
 const ADVISED: ProjectFiles = {
-	...VITE_APP,
-	"src/index.css": `${ACTIVATE}@color {\n\tstray: zebra-crossing;\n}\n`,
+	...APPS.wired,
+	"src/index.css": entry("@color {\n\tstray: zebra-crossing;\n}\n"),
 };
-
-/** A Tailwind v4 entry, for `migrate`. */
-const TAILWIND: ProjectFiles = tailwindApp();
 
 /** One command line, the project it runs in, and how it ends. */
 interface Row {
@@ -111,13 +104,13 @@ function themeCommand(
 	const none =
 		command === "preload-fonts" ? ["[rainbowindex] No font preload links to generate."] : [];
 	return {
-		success: [{ args: [command], files: VITE_APP, expected: { exit: 0, stderr: none } }],
+		success: [{ args: [command], files: APPS.wired, expected: { exit: 0, stderr: none } }],
 		reported: [
 			{ args: [command], files: ADVISED, expected: { exit: 0, stderr: ["RI-1105", ...none] } },
 		],
 		stop: [{ args: [command, "--css", "missing.css"], expected: { exit: 1, stderr: ["RI-1605"] } }],
 		usage: [{ args: [command, "--watch"], expected: { exit: 1, stderr: ["RI-1621"] } }],
-		crash: [{ args: [command], files: VITE_APP, expected: CRASHED }],
+		crash: [{ args: [command], files: APPS.wired, expected: CRASHED }],
 	};
 }
 
@@ -128,14 +121,14 @@ const ROWS: Readonly<Record<Subcommand, Endings>> = {
 		success: [
 			{
 				args: ["src/**/*.tsx", "-o", "out.css"],
-				files: VITE_APP,
+				files: APPS.wired,
 				expected: { exit: 0, stderr: [] },
 			},
 		],
 		reported: [
 			{
 				args: ["-o", "out.css"],
-				files: { "src/index.css": ACTIVATE },
+				files: { "src/index.css": entry() },
 				expected: { exit: 0, stderr: ["RI-1401", "RI-1603"] },
 			},
 		],
@@ -146,7 +139,7 @@ const ROWS: Readonly<Record<Subcommand, Endings>> = {
 			},
 			{
 				args: ["src/**", "-o", "../out.css"],
-				files: VITE_APP,
+				files: APPS.wired,
 				expected: { exit: 1, stderr: ["RI-1622"] },
 			},
 		],
@@ -158,11 +151,11 @@ const ROWS: Readonly<Record<Subcommand, Endings>> = {
 	},
 
 	init: {
-		success: [{ args: ["init"], files: VITE_APP, expected: { exit: 0, stderr: [] } }],
+		success: [{ args: ["init"], files: APPS.wired, expected: { exit: 0, stderr: [] } }],
 		reported: [
 			{
 				args: ["init"],
-				files: { ...VITE_APP, "src/main.tsx": "export {};\n", "src/index.css": "" },
+				files: { ...APPS.wired, "src/main.tsx": "export {};\n", "src/index.css": "" },
 				setup: (root) => mkdirSync(join(root, "src/style.css")),
 				expected: { exit: 0, stderr: ["RI-1404"] },
 			},
@@ -175,12 +168,12 @@ const ROWS: Readonly<Record<Subcommand, Endings>> = {
 			},
 			{
 				args: ["init"],
-				files: { ...VITE_APP, "vite.config.ts": "export default {\n\tplugins: someList,\n};\n" },
+				files: { ...APPS.wired, "vite.config.ts": "export default {\n\tplugins: someList,\n};\n" },
 				expected: { exit: 1, stderr: ["RI-1623"] },
 			},
 		],
 		usage: [{ args: ["init", "extra"], expected: { exit: 1, stderr: ["RI-1621"] } }],
-		crash: [{ args: ["init"], files: VITE_APP, expected: CRASHED }],
+		crash: [{ args: ["init"], files: APPS.wired, expected: CRASHED }],
 	},
 
 	create: {
@@ -205,12 +198,12 @@ const ROWS: Readonly<Record<Subcommand, Endings>> = {
 
 	migrate: {
 		success: [
-			{ args: ["migrate", "tailwind"], files: TAILWIND, expected: { exit: 0, stderr: [] } },
+			{ args: ["migrate", "tailwind"], files: APPS.tailwind, expected: { exit: 0, stderr: [] } },
 		],
 		reported: [
 			{
 				args: ["migrate", "tailwind"],
-				files: { ...TAILWIND, "migration-report.md": "My own notes.\n" },
+				files: { ...APPS.tailwind, "migration-report.md": "My own notes.\n" },
 				expected: { exit: 0, stderr: ["RI-1604"] },
 			},
 		],
@@ -222,17 +215,17 @@ const ROWS: Readonly<Record<Subcommand, Endings>> = {
 			},
 			{
 				args: ["migrate", "tailwind", "--write"],
-				files: { ...TAILWIND, "src/index.css.tailwind.bak": "an earlier original\n" },
+				files: { ...APPS.tailwind, "src/index.css.tailwind.bak": "an earlier original\n" },
 				expected: { exit: 1, stderr: ["RI-1604"] },
 			},
 			{
 				args: ["migrate", "tailwind", "--css", "src/index.css"],
-				files: { ...TAILWIND, "src/index.css": "body {\n\tmargin: 0;\n}\n" },
+				files: { ...APPS.tailwind, "src/index.css": "body {\n\tmargin: 0;\n}\n" },
 				expected: { exit: 1, stderr: ["RI-1624"] },
 			},
 		],
 		usage: [{ args: ["migrate", "sass"], expected: { exit: 1, stderr: ["RI-1621"] } }],
-		crash: [{ args: ["migrate", "tailwind"], files: TAILWIND, expected: CRASHED }],
+		crash: [{ args: ["migrate", "tailwind"], files: APPS.tailwind, expected: CRASHED }],
 	},
 
 	"generate-types": {
@@ -242,7 +235,7 @@ const ROWS: Readonly<Record<Subcommand, Endings>> = {
 			{
 				args: ["generate-types"],
 				files: {
-					...VITE_APP,
+					...APPS.wired,
 					"rainbowindex-env.d.ts": "// mine\n",
 					"rainbowindex-env.d.ts.bak": "// an earlier original\n",
 				},
@@ -250,7 +243,7 @@ const ROWS: Readonly<Record<Subcommand, Endings>> = {
 			},
 			{
 				args: ["generate-types"],
-				files: VITE_APP,
+				files: APPS.wired,
 				setup: (root) => mkdirSync(join(root, "rainbowindex-env.d.ts")),
 				expected: { exit: 1, stderr: ["RI-1627"] },
 			},
@@ -262,18 +255,18 @@ const ROWS: Readonly<Record<Subcommand, Endings>> = {
 
 	scan: {
 		success: [
-			{ args: ["scan", "src/App.tsx"], files: VITE_APP, expected: { exit: 0, stderr: [] } },
+			{ args: ["scan", "src/App.tsx"], files: APPS.wired, expected: { exit: 0, stderr: [] } },
 		],
 		reported: [
 			{
 				args: ["scan", "src/App.tsx"],
-				files: { "src/App.tsx": `<div className="p-4" />\n${"x".repeat(10_001)}\n` },
+				files: { "src/App.tsx": `<div className="p-4" />\n${pastLineLimit()}\n` },
 				expected: { exit: 0, stderr: ["RI-1411"] },
 			},
 			// A file the system will not let it read: a warning, and it goes on.
 			{
 				args: ["scan", "src/App.tsx"],
-				files: VITE_APP,
+				files: APPS.wired,
 				setup: (root) => chmodSync(join(root, "src/App.tsx"), 0o000),
 				expected: { exit: 0, stderr: ["RI-1403"] },
 			},

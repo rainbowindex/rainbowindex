@@ -9,6 +9,8 @@ import { describe, expect, it } from "vitest";
 import { createCompiler } from "../../src/engine/index.js";
 import { createThemeSnapshot } from "../../src/engine/theme-snapshot.js";
 import { createRi } from "../../src/merge/index.js";
+import { MAX_CUSTOM_APPLY_DEPTH } from "../../src/utilities/custom.js";
+import { compileClasses } from "../helpers/rules.js";
 import { readTheme, themeOf } from "../helpers/theme.js";
 
 /**
@@ -90,64 +92,63 @@ describe("a graph of @utility layers", () => {
 	};
 
 	it.each([
-		["one utility a layer, applying the next twice", 18, 1, true],
-		["two utilities a layer, each applying both of the next", 18, 2, false],
-		["far past any depth a compile reaches", 60, 2, false],
-	])("compiles and builds its snapshot: %s", (_name, count, width, twice) => {
-		const { theme } = readTheme(layers(count, width, twice));
+		["two utilities a layer, within the depth a compile reaches", 3, 2, false, ["padding"]],
+		["one utility a layer, applying the next twice", 18, 1, true, []],
+		["two utilities a layer, each applying both of the next", 18, 2, false, []],
+		["far past any depth a compile reaches", 60, 2, false, []],
+	])("compiles and builds its snapshot: %s", (_name, count, width, twice, props) => {
+		const theme = themeOf(layers(count, width, twice));
 		const compiler = createCompiler();
 		expect(() => compiler.compile(["flex"], theme)).not.toThrow();
 		expect(() => compiler.createRi()("flex")).not.toThrow();
-		expect(createThemeSnapshot(theme).customStaticProps["u0-0"]).toEqual({
-			kind: "props",
-			props: count <= 6 ? ["padding"] : [],
-		});
+		expect(createThemeSnapshot(theme).customStaticProps["u0-0"]).toEqual({ kind: "props", props });
 	});
 
 	it("is not read by a compile, which has no use for what it claims", () => {
-		const { theme } = readTheme(layers(60, 2));
-		const compiled = createCompiler().compile(["u58-0"], theme);
-		expect(compiled.rules.map((rule) => rule.selector)).toEqual([".u58-0"]);
+		const compiled = compileClasses(["u58-0"], layers(60, 2));
+		expect(compiled.selectors).toEqual([".u58-0"]);
 	});
 });
 
 describe("a claim at the depth an @apply chain is cut", () => {
 	/** `a0` applying `a1` and so on to `a<links>`, whose body is `last`. */
-	const chain = (links: number, last: string): string =>
+	const chain = (links: number, last = "padding: 1rem;"): string =>
 		[
 			...Array.from({ length: links }, (_, i) => `@utility a${i} { @apply a${i + 1}; }`),
 			`@utility a${links} { ${last} }`,
 		].join("\n");
 	const riOf = (css: string) => createRi(createThemeSnapshot(themeOf(css)));
-	const selectors = (css: string, cls: string) =>
-		createCompiler()
-			.compile([cls], themeOf(css))
-			.rules.map((rule) => rule.selector);
+	const selectors = (css: string, cls: string) => compileClasses([cls], css).selectors;
+	/** The most links the resolver expands: what the snapshot claims is held to it. */
+	const DEPTH = MAX_CUSTOM_APPLY_DEPTH;
 
 	it("claims what the deepest body the resolver expands declares", () => {
-		const css = chain(5, "padding: 1rem;");
+		const css = chain(DEPTH);
 		expect(selectors(css, "a0")).toEqual([".a0"]);
+		// One link more, and the resolver cuts the chain.
+		expect(selectors(chain(DEPTH + 1), "a0")).toEqual([]);
 		expect(riOf(css)("p-4 a0")).toBe("a0");
 	});
 
 	it("claims nothing past the cut, where the resolver expands nothing", () => {
-		const css = chain(7, "padding: 1rem;");
+		const css = chain(DEPTH + 2);
 		expect(selectors(css, "a0")).toEqual([]);
 		expect(riOf(css)("p-4 a0")).toBe("p-4 a0");
 	});
 
 	it("keeps the cut body's own declarations, as the resolver does", () => {
 		const css = [
-			...Array.from({ length: 5 }, (_, i) => `@utility a${i} { @apply a${i + 1}; }`),
-			"@utility a5 { margin: 0; @apply a6; }",
-			"@utility a6 { padding: 1rem; }",
+			...Array.from({ length: DEPTH }, (_, i) => `@utility a${i} { @apply a${i + 1}; }`),
+			`@utility a${DEPTH} { margin: 0; @apply a${DEPTH + 1}; }`,
+			`@utility a${DEPTH + 1} { padding: 1rem; }`,
 		].join("\n");
 		expect(riOf(css)("m-4 a0")).toBe("a0");
 		expect(riOf(css)("p-4 a0")).toBe("p-4 a0");
 	});
 
 	it("reads each utility from its own depth, not from the one that reached it first", () => {
-		const css = chain(7, "padding: 1rem;");
+		// `a2` is `DEPTH` links from the last body, `a1` one more.
+		const css = chain(DEPTH + 2);
 		expect(riOf(css)("p-4 a2")).toBe("a2");
 		expect(riOf(css)("p-4 a1")).toBe("p-4 a1");
 	});

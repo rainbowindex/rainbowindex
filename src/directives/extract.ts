@@ -10,8 +10,8 @@ import {
 	isCSSLineBreak,
 	isCSSWhitespace,
 	skipWhile,
-	trimCSSWhitespace,
 } from "../chars.js";
+import { trimCSSWhitespace } from "../css/whitespace.js";
 import { stripDirectiveComments } from "../css/comments.js";
 import { closingBrace, preludeEnd, STYLESHEET } from "../css/lexer.js";
 import { type Diagnostic, diagnostic, placedAt } from "../diagnostics.js";

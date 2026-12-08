@@ -1,21 +1,24 @@
 /**
- * The colour reading every family whose value is a colour shares (`text-*`,
- * `bg-*`, `border-*` and its sides, `outline-*`, `accent-*`, `caret-*`,
- * `fill-*`, `stroke-*`, `placeholder-*`, `divide-*`, `decoration-*`, the
- * shadows, rings, gradient and mask stops): the colour a value names, with its
- * `/modifier`, and where a row writes it. The gradients and the `bg-*` keyword
- * statics are the background family's (utilities/backgrounds.ts).
+ * The colour reading every row with a `ColorReading` shares (roots/types.ts):
+ * the colour a value names, with its `/modifier`, and where the row writes it.
+ * Also `bg-*`'s image, which the `bg` row asks before its colour.
  */
 
-import { mixColorAlpha } from "../css/alpha.js";
-import { colorToken, colorVariable, colorVariables } from "../theme/colors.js";
+import { mixColorAlpha } from "../theme/color/color-mix.js";
+import {
+	BUILTIN_COLORS,
+	colorToken,
+	colorVariable,
+	colorVariables,
+	POLES,
+} from "../theme/color/colors.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
 import { isBracketed } from "../vocabulary/grammar.js";
-import { arbitraryRole, type OwnValueName } from "../vocabulary/own-value.js";
-import { SPECIAL_COLORS } from "../vocabulary/colors.js";
+import { arbitraryRole, type OwnValue } from "../vocabulary/own-value.js";
 import { isImageValue } from "../vocabulary/family-values.js";
+import { type Lands, land } from "./build.js";
 import { type UtilityContext, type UtilityResolver, wholeCSS } from "./context.js";
-import { type Lands, land, single, under, type UtilityResult } from "./result.js";
+import { single, under, type UtilityResult } from "./result.js";
 import { readAlphaModifier } from "./modifier.js";
 
 // ---------------------------------------------------------------------------
@@ -48,23 +51,25 @@ function applyAlpha(color: string, alpha: string | null, theme: ResolvedTheme): 
  * this module's colour, and a family with no value of its own (`bg-[length:…]`)
  * leaves what is not a colour to a sibling.
  */
-function baseColor(ctx: UtilityContext, own: OwnValueName): string | null {
+function baseColor(ctx: UtilityContext, own: OwnValue): string | null {
 	const { base, css, parts, theme } = ctx;
 	if (parts !== null && isBracketed(base)) {
 		return arbitraryRole(parts, own) === "color" ? css : null;
 	}
 
-	const special = SPECIAL_COLORS[base];
-	if (special !== undefined) return special;
+	// A builtin colour is inlined, and a pole reads its variable, whatever the
+	// palette holds.
+	if (Object.hasOwn(BUILTIN_COLORS, base)) {
+		return BUILTIN_COLORS[base as keyof typeof BUILTIN_COLORS];
+	}
+	if (Object.hasOwn(POLES, base)) return colorVariable(base);
 
-	// A name the theme writes a variable for reads it, by the precedence every
-	// reader of a token follows (theme/colors.ts, `colorToken`): an entry of its
-	// own, or a stop of a ramp (`red-500`), whose stop is the grammar the merge
-	// reads too. A ramp writes only its stops, and an alias whose chain ends
-	// nowhere writes nothing, so neither is a colour bare. A pole is written by
-	// every theme but answers a class only where the theme holds it.
-	const token = colorToken(theme.colors, base);
-	if (token !== null && token.kind !== "pole") return colorVariable(base);
+	// A name the theme writes a variable for reads it, by what `--color-<name>`
+	// holds (`colorToken`): an entry of its own, or a stop of a ramp
+	// (`red-500`), whose stop is the grammar the merge reads too. A ramp writes
+	// only its stops, and an alias whose chain ends nowhere writes nothing, so
+	// neither is a colour bare.
+	if (colorToken(theme.colors, base) !== null) return colorVariable(base);
 
 	// A keyword (transparent, currentColor, inherit), or an alias ending on one,
 	// has no variable, and is inlined.
@@ -75,7 +80,7 @@ function baseColor(ctx: UtilityContext, own: OwnValueName): string | null {
 }
 
 /** The CSS colour a class's value names, with its `/modifier` applied, or null. */
-function resolveColor(ctx: UtilityContext, own: OwnValueName): string | null {
+function resolveColor(ctx: UtilityContext, own: OwnValue): string | null {
 	const color = baseColor(ctx, own);
 	return color === null ? null : applyAlpha(color, ctx.modifier, ctx.theme);
 }
@@ -97,8 +102,8 @@ export interface ColorTarget {
 	 * a gradient stop and the stop list that reads it.
 	 */
 	readonly property: Lands;
-	/** What the root reads as its own value beside the colour, by family. */
-	readonly own: OwnValueName;
+	/** What the root reads as its own value beside the colour (vocabulary/own-value.ts). */
+	readonly own: OwnValue;
 	/**
 	 * The nested selector the colour is written under, for a root whose colour
 	 * is not the element's own (`UtilityResult.nestedSelector`): a placeholder's
@@ -109,7 +114,7 @@ export interface ColorTarget {
 
 /**
  * A root's colour: the colour the value names, written where the row's
- * `ColorTarget` says — what a row's `COLOR` reading is (roots/types.ts) — on the
+ * `ColorTarget` says — what a row's `ColorReading` resolves to — on the
  * element, or under the nested selector it names. `own` is the root's own value
  * beside the colour, which the row states once and its other reading of an
  * arbitrary value reads too — a border's width, a text size, a ring's width, a

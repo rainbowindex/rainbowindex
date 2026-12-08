@@ -12,8 +12,8 @@
 // A file's sites are read in one walk in source order (`forEachMatchInOrder`),
 // each kind resumed past what its last site read, and what one kind tells
 // another is the walk's state, not a list one pass leaves for the next: the
-// helper calls read so far say whether a `className:` stands in one's
-// arguments. The whole-file scan reads what is left once every site is read
+// helper calls read so far ({@link SiteReading.calls}) say whether a
+// `className:` stands in one's arguments. The whole-file scan reads what is left once every site is read
 // (`extractInto`), so a class list's reading of a place is always the first.
 
 import type { ScriptText } from "../js/cursor.js";
@@ -24,6 +24,16 @@ import type { CandidateSink } from "./sinks.js";
 export type CallSpan = readonly [start: number, end: number];
 
 /**
+ * A helper call's arguments, read: a call whose reader owns the `className:`
+ * keys in them, or a variant config in one (`config`), whose structure the
+ * whole-file scan reads around.
+ */
+export interface HelperCall {
+	readonly span: CallSpan;
+	readonly config: boolean;
+}
+
+/**
  * What reading one file's sites keeps between them. It is the file's text as a
  * walk reads it ({@link ScriptText}): its source, and the JSX elements its
  * regions found, so a call's or a value's walk closes where the file's reading
@@ -32,10 +42,31 @@ export type CallSpan = readonly [start: number, end: number];
 export interface SiteReading extends ScriptText {
 	readonly sink: CandidateSink;
 	readonly regions: Regions;
-	/** The config objects read so far, ascending, which the whole-file scan reads around. */
-	readonly configs: CallSpan[];
-	/** How far the helper calls read so far reach: a site before it stands in one's arguments. */
-	callReach: number;
+	/** The helper calls read so far, ascending by start. */
+	readonly calls: HelperCall[];
+	/** Whether `index`, asked in ascending order, stands in the arguments of a call read so far ({@link insideCalls}). */
+	readonly inCall: (index: number) => boolean;
+}
+
+/**
+ * Whether an index lies inside one of `calls` — of their configs alone, when
+ * `configs` — which are ascending by start, may nest, and may grow between
+ * two questions. Asked in ascending order, as a regex drive or a source walk
+ * asks, so the calls are walked once.
+ */
+export function insideCalls(
+	calls: readonly HelperCall[],
+	configs = false,
+): (index: number) => boolean {
+	let next = 0;
+	let reach = -1;
+	return (index) => {
+		while (next < calls.length && calls[next].span[0] <= index) {
+			if (!configs || calls[next].config) reach = Math.max(reach, calls[next].span[1]);
+			next++;
+		}
+		return index < reach;
+	};
 }
 
 /** One kind of class-list site: its pattern, and how the site a match finds is read. */

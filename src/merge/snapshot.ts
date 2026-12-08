@@ -86,7 +86,9 @@ export interface SnapshotParts extends Readonly<Record<SnapshotNameSet, Iterable
 
 /**
  * A snapshot of `parts`: the functional roots longest first, and the built-in
- * font slots among the font slots, which are always live.
+ * font slots among the font slots whatever the parts name. Every theme has
+ * those slots, so a snapshot made with no theme behind it — registered names,
+ * a wire form, no parts — still reads `font-sans` as a family.
  */
 export function makeSnapshot(parts: SnapshotParts): CompilationSnapshot {
 	return {
@@ -109,17 +111,16 @@ export function makeSnapshot(parts: SnapshotParts): CompilationSnapshot {
  * The snapshot that means no theme, compared by identity: what the default
  * `ri()` reads until one is published, what a `createRi()` called with no
  * snapshot binds while none is published, and what a stale generated module
- * hydrates to. Its name sets hold the
- * names every theme has, the built-in font slots, and no other.
+ * hydrates to. It is the snapshot of no parts, so its name sets hold the names
+ * every theme has, the built-in font slots, and no other.
  */
-export const UNPUBLISHED: CompilationSnapshot = Object.freeze({
-	customStaticProps: {},
-	customFunctionalProps: [],
-	textSizes: new Set<string>(),
-	fontFamilies: new Set(BUILT_IN_FONT_SLOTS),
-	colorNames: new Set<string>(),
-	movingVariants: new Set<string>(),
-});
+export const UNPUBLISHED: CompilationSnapshot = Object.freeze(
+	makeSnapshot({
+		customStaticProps: {},
+		customFunctionalProps: [],
+		...nameSets(() => []),
+	}),
+);
 
 /** {@link UNPUBLISHED} read through {@link watchUnpublished}, and whether it was asked what it cannot answer. */
 export interface WatchedSnapshot {
@@ -157,8 +158,7 @@ class WatchedNames extends Set<string> {
 export function watchUnpublished(): WatchedSnapshot {
 	const watch = { missed: false };
 	const snapshot: CompilationSnapshot = {
-		customStaticProps: UNPUBLISHED.customStaticProps,
-		customFunctionalProps: UNPUBLISHED.customFunctionalProps,
+		...UNPUBLISHED,
 		...nameSets((set) => new WatchedNames(UNPUBLISHED[set], watch)),
 	};
 	return {
@@ -207,9 +207,6 @@ export const SNAPSHOT_FORMAT = 2;
 
 export function serializeSnapshot(snapshot: CompilationSnapshot): SerializedSnapshot {
 	return {
-		// First, and stays first: what reads a snapshot back reads its format before
-		// anything it may not understand, and a reader that finds one in a bundle
-		// (examples/verify.mjs) finds it by this key.
 		format: SNAPSHOT_FORMAT,
 		customStaticProps: Object.fromEntries(
 			Object.entries(snapshot.customStaticProps).sort(([a], [b]) => compareCodeUnits(a, b)),

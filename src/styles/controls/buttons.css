@@ -1,0 +1,138 @@
+/*
+ * Buttons and triggers: the action surface and the trigger built on it, the
+ * looks of a button another item draws, its sizes, and the mark of a
+ * disclosure.
+ */
+
+/* The default action surface used by disclosure and popup triggers: the
+   design's secondary button. Native behaviour belongs to the part; only the
+   shared resting paint lives here. */
+@utility action-control {
+	@a button-shape rounded-lg shadow-default text-primary-foreground cursor-pointer;
+	height: var(--control-height, var(--control-height-lg));
+	padding-inline: 12px;
+	background-color: var(--color-component-on-container-strong);
+	transition:
+		color var(--duration-fast) var(--ease-standard),
+		background-color var(--duration-fast) var(--ease-standard);
+}
+
+/* The design's secondary button as the trigger of a panel or a disclosure:
+   `action-control` with its states. The hover fill, which the press keeps and
+   an open panel holds, so the control it came from stays marked; the grey of
+   a trigger that refuses a press (`refused`); the focus edge, after the
+   refusal, so a refused trigger that keeps its focus still shows it; and, in
+   forced colours, which drop the fill and the lift, the button's edge
+   (`forced-button-edge`), in the palette's grey while it refuses. */
+@utility trigger-control {
+	@a action-control forced-button-edge;
+	@a hover:pressable:bg-component-on-container-strong-hover;
+	@a active:pressable:bg-component-on-container-strong-hover;
+	@a data-[state=open]:bg-component-on-container-strong-hover;
+	@a refused:(control-disabled shadow-none bg-disabled);
+	@a refused:forced-colors:[outline-color:GrayText];
+	@a focus-visible:focus-ring;
+}
+
+/* The chevron of a disclosure, 16px (`control-icon`), that turns over while
+   what it opens is open: when it carries `data-state="open"` itself, or when
+   the trigger it sits in directly does. It turns on the curve of something
+   that unfolds, with the panel. */
+@utility disclosure-mark {
+	@a control-icon;
+	transition: rotate var(--duration-normal) var(--ease-out);
+
+	&[data-state="open"],
+	[data-state="open"] > & {
+		@a rotate-180;
+	}
+}
+
+/* The design's primary button, for a control another item draws: the
+   inverted fill and its ink, a deeper fill under the pointer and deeper again
+   pressed, and the grey fill and ink of a control that refuses a press.
+   Forced colours drop the fill, so it keeps the button's edge
+   (`forced-button-edge`). Focus is the part's own: `focus-ring-outer`, or
+   `focus-ring-inset`. */
+@utility primary-control {
+	@a paint-transition bg-inverted-solid text-on-inverted-foreground cursor-pointer
+		forced-button-edge;
+	@a hover:pressable:bg-inverted-solid-hover;
+	@a active:pressable:bg-inverted-solid-active;
+	@a refused:(control-disabled bg-disabled);
+}
+
+/* The design's tertiary button, for a control another item draws: a quiet
+   fill and the secondary ink, a deeper fill under the pointer and deeper again
+   pressed, the grey fill and ink of a control that refuses a press, and the
+   button's edge in forced colours, which drop the fill. */
+@utility tertiary-control {
+	@a paint-transition bg-component text-secondary-foreground cursor-pointer forced-button-edge;
+	@a hover:pressable:bg-component-hover;
+	@a active:pressable:bg-component-active;
+	@a refused:(control-disabled bg-disabled);
+}
+
+/* The design's transparent button, for a control another item draws: no fill
+   at rest and the secondary ink, the transparent fills under the pointer and
+   pressed with the primary ink, and no fill and grey ink for a control that
+   refuses a press. It has no box, so forced colours give it no edge. */
+@utility transparent-control {
+	@a paint-transition bg-transparent text-secondary-foreground cursor-pointer;
+	@a hover:pressable:(bg-transparent-hover text-primary-foreground);
+	@a active:pressable:(bg-transparent-active text-primary-foreground);
+	@a refused:control-disabled;
+}
+
+/* The design's button sizes, for a control another item draws: the height,
+   the corner and the mark inside it. Each is a control height of `page.css`,
+   the one ladder fields share: `sm` `--control-height-sm`, `md`
+   `--control-height-md` and `lg` `--control-height-lg`. A finger gets the
+   touch height (`--touch-height`) from `md` and `lg`; a `sm` control keeps its
+   size and takes a press around it, which the skin draws. Each states its
+   height once, as `--control-size`, which is also the side of a square
+   control (`control-square`). */
+@utility control-sm {
+	@a rounded-md;
+	--control-size: var(--control-height-sm);
+	height: var(--control-size);
+
+	& > svg {
+		@a size-3.5 flex-none;
+	}
+}
+
+/* What `md` and `lg` share: the height `--control-size` states, the mark at
+   the control's icon size, and the touch height under a finger. Each states
+   its own size and corner. */
+@utility control-size {
+	height: var(--control-size);
+
+	& > svg {
+		@a control-icon;
+	}
+
+	@media (pointer: coarse) {
+		--control-size: var(--touch-height);
+	}
+}
+
+@utility control-md {
+	@a rounded-md control-size;
+	--control-size: var(--control-height-md);
+}
+
+@utility control-lg {
+	@a rounded-lg control-size;
+	--control-size: var(--control-height-lg);
+}
+
+/* A control that holds only its mark: as wide as its size is high
+   (`--control-size`), under a finger too, with no inset, and its own width
+   however the row it sits in shrinks. Apply it with a size, `control-md` or
+   another. */
+@utility control-square {
+	inline-size: var(--control-size);
+	padding: 0;
+	flex: none;
+}

@@ -17,7 +17,7 @@ export function normalizeDecimalToken(value: string): string {
  * A CSS value turned around: `calc(<value> * -1)`. The one spelling of a
  * negated expression, for every value that cannot take a leading `-` — a
  * `calc()`, a `var()`, a token's value, a bracket. A bare number or percentage
- * writes its sign instead (see utilities/ladder.ts).
+ * writes its sign instead ({@link SignForm}).
  */
 export function negated(value: string): string {
 	return `calc(${value} * -1)`;
@@ -25,22 +25,21 @@ export function negated(value: string): string {
 
 /**
  * How a value a step read is written under a leading `-`. Each step of a
- * ladder (utilities/ladder.ts) reads its value unsigned and says which of these
- * its spelling takes, and {@link signed} applies it, once, for every step:
+ * ladder reads its value unsigned and says which of these its spelling takes,
+ * and {@link signed} applies it, once, for every step:
  *
  * - `calc`: multiplied, {@link negated} — a token's value, a bracket, a
  *   computed fraction;
- * - `number`: a bare number with its unit, signed by the ladder's rule — a
- *   leading `-` under `sign` (`-z-10` is `-10`), multiplied otherwise;
  * - `prefix`: a precomputed length or percentage, which takes a leading `-`
- *   (`-100%`, `-50%`, `-1px`);
+ *   (`-100%`, `-50%`, `-1px`), and a bare number on a ladder that signs its
+ *   numbers so (`-z-10` is `-10`);
  * - `value`: a number written as one, negated as a number: `zoom-in-50` is
  *   `0.5`, and `-zoom-in-50` is `-0.5`, not `calc(0.5 * -1)`;
  * - `spacing`: a spacing multiple, whose factor goes inside its own `calc()`
  *   ({@link spacingMultiple});
  * - `refuse`: no negative at all — a keyword (`-m-auto` is nothing).
  */
-export type SignForm = "calc" | "number" | "prefix" | "value" | "spacing" | "refuse";
+export type SignForm = "calc" | "prefix" | "value" | "spacing" | "refuse";
 
 /** A value a step read, unsigned, and how it is written under a `-`. */
 export interface StepReading {
@@ -53,20 +52,14 @@ export type NumberSign = "calc" | "sign";
 
 /**
  * `reading` under the class's sign: as it was read for a positive class, and
- * as its form says for a negative one ({@link SignForm}), with `rule` deciding
- * a bare number's spelling. Null when the form has no negative.
+ * as its form says for a negative one ({@link SignForm}). Null when the form
+ * has no negative.
  */
-export function signed(
-	{ css, form }: StepReading,
-	negative: boolean,
-	rule?: NumberSign,
-): string | null {
+export function signed({ css, form }: StepReading, negative: boolean): string | null {
 	if (!negative) return css;
 	switch (form) {
 		case "calc":
 			return negated(css);
-		case "number":
-			return rule === "sign" ? `-${css}` : negated(css);
 		case "prefix":
 			return `-${css}`;
 		case "value":
@@ -89,7 +82,7 @@ export const NEGATIVE_STEP = "-1";
  * it.
  *
  * `factor` multiplies the step inside the same `calc()`: {@link NEGATIVE_STEP}
- * for a negative class, a radius's corner-shape scale (utilities/borders.ts).
+ * for a negative class, a radius's corner-shape scale.
  * Written into the one `calc()` rather than wrapped by `negated`: the spacing
  * step is the most emitted value there is, and `calc(4 * var(--spacing) * -1)`
  * is what every negative margin in the wild already reads as.

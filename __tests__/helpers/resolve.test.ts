@@ -1,12 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { declsOf, resolveClass } from "./resolve.js";
+import { parseUtility } from "../../src/utilities/parser.js";
+import { hearing } from "./diagnostics.js";
+import { declsOf, resolveClass, resolveRequest, resolverContext } from "./resolve.js";
 import { readTheme, themeOf } from "./theme.js";
 
 describe("resolveClass", () => {
-	it("answers what the class sets as a record, and the order it sets it in", () => {
-		const { decls, order } = resolveClass("px-4");
+	it("answers what the class sets in order, and that as a record and as its properties", () => {
+		const { emitted, decls, order } = resolveClass("px-4");
+		expect(emitted).toEqual([["padding-inline", "calc(4 * var(--spacing))"]]);
 		expect(decls).toEqual({ "padding-inline": "calc(4 * var(--spacing))" });
 		expect(order).toEqual(["padding-inline"]);
+	});
+
+	it("keeps a property set twice in `emitted` and `order`, and its last value in `decls`", () => {
+		const theme = themeOf("@utility fallback { width: 100vh; width: 100dvh; }");
+		const { emitted, decls, order } = resolveClass("fallback", theme);
+		expect(emitted).toEqual([
+			["width", "100vh"],
+			["width", "100dvh"],
+		]);
+		expect(decls).toEqual({ width: "100dvh" });
+		expect(order).toEqual(["width", "width"]);
 	});
 
 	it("goes through the parser, so a sign and a shorthand mean what they mean in markup", () => {
@@ -21,6 +35,7 @@ describe("resolveClass", () => {
 
 	it("answers null declarations, and no order, for a class nothing answers", () => {
 		const resolved = resolveClass("not-a-utility");
+		expect(resolved.emitted).toBeNull();
 		expect(resolved.decls).toBeNull();
 		expect(resolved.result).toBeNull();
 		expect(resolved.order).toEqual([]);
@@ -59,5 +74,24 @@ describe("resolveClass with a policy", () => {
 			decls: { display: "flex" },
 			codes: [],
 		});
+	});
+});
+
+describe("resolveRequest", () => {
+	it("resolves a request as resolveClass resolves the parse it stands for", () => {
+		expect(resolveRequest(parseUtility("px-4"))).toEqual(resolveClass("px-4"));
+	});
+
+	it("keeps what resolving the request reported", () => {
+		const { result, codes } = resolveRequest({ ...parseUtility("p-full"), negative: false });
+		expect(result).not.toBeNull();
+		expect(codes).toEqual(["RI-1018"]);
+	});
+});
+
+describe("resolverContext", () => {
+	it("cuts the parsed class at the root it is handed", () => {
+		const { value: ctx, codes } = hearing((report) => resolverContext("-x-4", "x", report));
+		expect([ctx.value, codes]).toEqual(["4", []]);
 	});
 });

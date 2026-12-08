@@ -1,8 +1,8 @@
 // @ts-check
 
 /**
- * Markdown rendering for a set of results rows, and the formats its durations
- * and sizes are written in, which the console reporters print too.
+ * Markdown rendering for a set of results rows, and how each of its columns is
+ * measured.
  *
  * One table per size, engines as rows, scenarios as columns — the shape that
  * answers "which is faster on my codebase" without the reader having to hold
@@ -10,36 +10,11 @@
  */
 
 import { ENGINE_IDS, ENGINES } from "./engines/index.mjs";
+import { kb, ms, percent, rss, thousands } from "./format.mjs";
 import { SCENARIOS } from "./protocol.mjs";
 
 /** @typedef {import("./protocol.mjs").BenchRow} BenchRow */
 /** @typedef {import("./protocol.mjs").TaskName} TaskName */
-
-/**
- * A duration, in milliseconds, as the bench writes one.
- *
- * @param {number} value
- */
-export function ms(value) {
-	if (value >= 1000) return `${(value / 1000).toFixed(2)} s`;
-	if (value >= 10) return `${value.toFixed(0)} ms`;
-	return `${value.toFixed(2)} ms`;
-}
-
-/**
- * A size, in bytes, as the bench writes one: in KB, or in MB from a megabyte up.
- *
- * @param {number} bytes
- */
-export function kb(bytes) {
-	if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
-	return `${(bytes / 1024).toFixed(0)} KB`;
-}
-
-/** @param {number} kbytes */
-function mb(kbytes) {
-	return `${(kbytes / 1024).toFixed(0)} MB`;
-}
 
 /**
  * The distinct values, in the order they first appear.
@@ -155,12 +130,12 @@ const MEASURES = [
 	},
 	{
 		column: "Peak RSS",
-		cell: (r) => mb(r.maxRssKb),
+		cell: (r) => rss(r.maxRssKb),
 		method: () => "is `process.resourceUsage().maxRSS` for the cold-build process.",
 	},
 	{
 		column: "Coverage",
-		cell: (r) => `${((100 * r.covered) / r.coverageOf).toFixed(1)}%`,
+		cell: (r) => percent(r.covered, r.coverageOf, 1),
 		method: () =>
 			"is the share of the distinct classes in the fixture tree that the engine emitted a rule " +
 			"for. Below 100% means the engine does not implement some of them.",
@@ -196,7 +171,7 @@ export function renderMarkdown(rows) {
 	for (const size of sizes) {
 		const inSize = rows.filter((r) => r.size === size);
 		const { files, sourceBytes, coverageOf } = inSize[0];
-		out.push(`## ${size} — ${files.toLocaleString("en-US")} files, ${kb(sourceBytes)} of source`);
+		out.push(`## ${size} — ${thousands(files)} files, ${kb(sourceBytes)} of source`);
 		out.push("");
 		out.push(
 			renderTable(
@@ -208,7 +183,7 @@ export function renderMarkdown(rows) {
 		const missing = inSize.filter((r) => r.covered < r.coverageOf);
 		if (missing.length > 0) {
 			out.push(
-				`Of the ${coverageOf.toLocaleString("en-US")} distinct classes in this tree, ` +
+				`Of the ${thousands(coverageOf)} distinct classes in this tree, ` +
 					missing.map((r) => `${r.label} is missing ${r.coverageOf - r.covered}`).join(", ") +
 					".",
 			);

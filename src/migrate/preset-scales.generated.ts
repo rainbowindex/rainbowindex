@@ -3,9 +3,10 @@
  * preset's own order.
  *
  * GENERATED FILE — `pnpm gen preset` writes it, and
- * `__tests__/generated.test.ts` fails when it is not what the script produces.
- * Do not edit: the names are the preset's, from tailwindcss v4.3.3, written in
- * the run that writes the preset itself. `preset-scales.ts` reads them.
+ * `__tests__/core/generated.test.ts` fails when it is not what the script
+ * produces. Do not edit: the names are the preset's, from tailwindcss v4.3.3,
+ * written in the run that writes the preset itself. `preset-scales.ts` reads
+ * them.
  */
 
 export const PRESET_TOKENS: Readonly<Record<string, readonly string[]>> = {

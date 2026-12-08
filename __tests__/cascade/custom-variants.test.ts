@@ -10,11 +10,12 @@ import { describe, expect, it } from "vitest";
 import { type CascadeKey, compareCascadeKeys } from "../../src/cascade/ordering.js";
 import { resolveVariant } from "../../src/cascade/variants.js";
 import { compileCustomVariant } from "../../src/cascade/variants/custom.js";
-import { cascadeKeyOf, expectAscending, wrapperSelector } from "../helpers/cascade.js";
+import { cascadeKeyOf, wrapperSelector } from "../helpers/cascade.js";
+import { expectAscending } from "../helpers/order.js";
 import { compileClasses } from "../helpers/rules.js";
-import { defaultTheme, readTheme, withFixtures } from "../helpers/theme.js";
+import { readTheme, shippedDefaults, withFixtures } from "../helpers/theme.js";
 
-const theme = defaultTheme();
+const theme = shippedDefaults();
 
 /** `@custom thing` names a state, so the built-in `group-` answers `group-thing`, and the second declaration is RI-1017. */
 const GROUP_THING = "@custom thing (.foo);\n@custom group-thing (&.never-emitted);";
@@ -23,7 +24,7 @@ const GROUP_THING = "@custom thing (.foo);\n@custom group-thing (&.never-emitted
  * The cascade key of a `color` rule under a variant stack, against the theme
  * `css` declares over the fixture scales — which reports exactly `codes`.
  */
-function keyUnder(css: string, codes: readonly string[]): (variants: string[]) => CascadeKey {
+function keysIn(css: string, codes: readonly string[]): (variants: string[]) => CascadeKey {
 	const read = readTheme(css);
 	expect(read.codes).toEqual(codes);
 	const custom = withFixtures(["scales"], read.theme);
@@ -127,7 +128,7 @@ describe("a @custom of a name a built-in variant answers", () => {
 		// `[data-fancy]`, the built-in attribute variant. Sorting it in the custom
 		// tier put that rule after `dark:`, where the identically-shaped
 		// `data-open:` sorts among the states.
-		const key = keyUnder("@custom data-fancy { &:hover { @slot; } }", ["RI-1017"]);
+		const key = keysIn("@custom data-fancy { &:hover { @slot; } }", ["RI-1017"]);
 		expectAscending([key(["data-fancy"]), key(["dark"])], compareCascadeKeys);
 		expect(compareCascadeKeys(key(["data-fancy"]), key(["data-open"]))).toBe(0);
 	});
@@ -136,9 +137,10 @@ describe("a @custom of a name a built-in variant answers", () => {
 		// `@custom thing` makes `group-thing` a group test — the built-in `group-`
 		// answers it over the state `thing` names — so the rule sorts in the
 		// `group-*` block, not in the custom tier its own declaration would put it in.
-		const { theme: read } = readTheme(GROUP_THING);
+		const { theme: read, codes } = readTheme(GROUP_THING);
+		expect(codes).toEqual(["RI-1017"]);
 		expect(wrapperSelector(resolveVariant("group-thing", read))).toBe(".group.foo &");
-		const key = keyUnder(GROUP_THING, ["RI-1017"]);
+		const key = keysIn(GROUP_THING, ["RI-1017"]);
 		expectAscending(
 			[key(["group-hover"]), key(["group-thing"]), key(["before"])],
 			compareCascadeKeys,
@@ -146,7 +148,8 @@ describe("a @custom of a name a built-in variant answers", () => {
 	});
 
 	it("leaves the class under the name the built-in's", () => {
-		const { theme: read } = readTheme("@custom open (&[data-state='open']);");
+		const { theme: read, codes } = readTheme("@custom open (&[data-state='open']);");
+		expect(codes).toEqual(["RI-1017"]);
 		expect(resolveVariant("open", read)).toEqual(resolveVariant("open", theme));
 	});
 
@@ -159,13 +162,18 @@ describe("a @custom of a name a built-in variant answers", () => {
 		expect(readTheme(css).codes).toEqual([]);
 	});
 
-	it("sorts the project's own in the custom tier, after every built-in", () => {
+	it("sorts the project's own in the custom tier, after every built-in, whatever family its name reads as", () => {
 		// Nothing built-in answers `group-thing` when no `@custom thing` is
 		// declared, so the declaration is what resolves it, and RI cannot know what
-		// it tests.
-		const key = keyUnder("@custom group-thing { &:focus { @slot; } }", []);
+		// it tests. Nor `not-touch`, which must not be mistaken for a `not-*` pseudo.
+		const group = keysIn("@custom group-thing { &:focus { @slot; } }", []);
 		expectAscending(
-			[key(["group-hover"]), key(["dark"]), key(["group-thing"])],
+			[group(["group-hover"]), group(["dark"]), group(["group-thing"])],
+			compareCascadeKeys,
+		);
+		const negation = keysIn("@custom not-touch (&:not(.touch));", []);
+		expectAscending(
+			[negation(["not-hover"]), negation(["dark"]), negation(["not-touch"])],
 			compareCascadeKeys,
 		);
 	});

@@ -9,10 +9,11 @@
  *
  * An option the integration cannot use stops it where it is made, with RI-0002
  * ({@link optionError}): the lint rules, the bundler plugins and the PostCSS
- * plugin alike.
+ * plugin alike. The option they all share, `cwd`, is one row with one meaning
+ * ({@link projectRoot}).
  */
 
-import { isAbsolute } from "node:path";
+import { resolve } from "node:path";
 import { type DiagnosticError, stop } from "../diagnostics.js";
 import { isJSONObject } from "../jsonc.js";
 import { readAliasMap } from "../project/config.js";
@@ -61,11 +62,12 @@ const OPTION_TYPES = {
 		described: "true or false",
 		read: (value): boolean | typeof REFUSED => (typeof value === "boolean" ? value : REFUSED),
 	} satisfies OptionRow<boolean>,
-	"absolute path": {
+	/** The project's folder, as {@link projectRoot} reads it. */
+	"project folder": {
 		schema: { type: "string" },
-		described: "an absolute path",
+		described: "a path",
 		read: (value): string | typeof REFUSED =>
-			typeof value === "string" && !value.includes("\0") && isAbsolute(value) ? value : REFUSED,
+			typeof value === "string" && !value.includes("\0") ? value : REFUSED,
 	} satisfies OptionRow<string>,
 	"alias map": {
 		schema: { type: "object", additionalProperties: { type: "string" } },
@@ -94,8 +96,8 @@ export type OptionFields<O extends object> = {
 
 /**
  * The `schema` a host that checks one reads for an option object of `fields`:
- * made from the same table {@link readOptions} reads with, so the two cannot
- * name different options.
+ * made from the same table {@link readIntegrationOptions} reads with, so the two
+ * cannot name different options.
  */
 export function optionSchema<O extends object>(fields: OptionFields<O>): readonly unknown[] {
 	const types = fields as Readonly<Record<string, OptionType>>;
@@ -121,7 +123,7 @@ function optionError(text: string): DiagnosticError {
  * that type reads it — or RI-0002, naming the key. `undefined` is no options. `what` is what a
  * refusal calls one option: `rainbowindex rule option`.
  */
-export function readOptions<O extends object>(
+export function readIntegrationOptions<O extends object>(
 	value: unknown,
 	fields: OptionFields<O>,
 	what: string,
@@ -142,4 +144,15 @@ export function readOptions<O extends object>(
 		options[key] = read;
 	}
 	return options as Partial<O>;
+}
+
+/**
+ * The project folder a `cwd` option names, absolute: read from the directory the
+ * host runs in, or `fallback` — the host's own folder, the process's unless it
+ * says otherwise — when the option names none, an empty one included. Each host
+ * asks when it binds its project: the PostCSS plugin per pass, a bundler plugin
+ * when it is made, a lint rule per file it lints.
+ */
+export function projectRoot(cwd: string | undefined, fallback: string = process.cwd()): string {
+	return resolve(cwd || fallback);
 }

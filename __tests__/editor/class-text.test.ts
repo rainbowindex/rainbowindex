@@ -1,22 +1,22 @@
 /**
- * The editor's class-list readers (editor/class-text.ts): where a variant group
- * opens and closes, where a bracket closes, and a list's members — each the
- * class grammar's own reading, at the edges where a reader of one's own goes
- * wrong: a group prefix past ASCII, a brace inside a bracket, an escape.
+ * The editor's class-list readers: where a variant group opens and closes,
+ * where a bracket closes, and a list's members — each the class grammar's own
+ * reading, at the edges where a reader of one's own goes wrong: a group prefix
+ * past ASCII, a brace inside a bracket, an escape.
  */
 
 import { describe, expect, test } from "vitest";
 import {
 	bracketClose,
 	classListSpans,
+	expandVariantGroups,
 	groupClose,
 	opensGroup,
-} from "../../src/editor/class-text.js";
-import { expandVariantGroups } from "../../src/entries/editor.js";
+} from "../../src/entries/editor.js";
+import { spanned } from "../helpers/spans.js";
 
 /** The members of `text`, as written. */
-const members = (text: string) =>
-	classListSpans(text).map(({ start, end }) => text.slice(start, end));
+const members = (text: string) => classListSpans(text).map((span) => spanned(text, span));
 
 describe("opensGroup", () => {
 	test.each([

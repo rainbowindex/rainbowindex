@@ -10,10 +10,10 @@
  * what another theme gives a token — so neither takes a printed line apart again.
  */
 
-import { recordTokenReferences, type TokenUsage } from "../theme/token-refs.js";
+import { recordTokenReferences, type TokenUsage } from "../theme/tokens/token-refs.js";
 import type { TokenDeclaration } from "../css/print.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
-import { THEME_VARIABLES } from "../theme/variables.js";
+import { THEME_VARIABLES } from "../theme/tokens/variables.js";
 
 /**
  * Render with `demand` until what was rendered reads nothing the demand does

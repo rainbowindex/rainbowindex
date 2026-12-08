@@ -1,7 +1,16 @@
 import { existsSync, mkdirSync, realpathSync, statSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { files, QUIET_PAGE, quietProject, rewrite, testProject, write } from "./test-project.js";
+import {
+	files,
+	opensEitherCase,
+	QUIET_PAGE,
+	quietProject,
+	read,
+	rewrite,
+	testProject,
+	write,
+} from "./test-project.js";
 
 let blockShared: string | undefined;
 
@@ -112,6 +121,22 @@ describe("write", () => {
 			expect(() => write(root, rel, "x")).toThrow(/keeps to its root/);
 		},
 	);
+});
+
+describe("opensEitherCase", () => {
+	it("says whether the volume opens a file under another case, and answers the same again", () => {
+		const root = testProject({ "lower.css": "" });
+		expect(opensEitherCase()).toBe(existsSync(join(root, "LOWER.css")));
+		expect(opensEitherCase()).toBe(opensEitherCase());
+	});
+});
+
+describe("read", () => {
+	it("reads a file under the root, and refuses one outside it", () => {
+		const root = testProject({ "a/b.txt": "b" });
+		expect(read(root, "a/b.txt")).toBe("b");
+		expect(() => read(root, "../a/b.txt")).toThrow(/keeps to its root/);
+	});
 });
 
 describe("files", () => {

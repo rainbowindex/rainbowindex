@@ -10,7 +10,7 @@ import { workspaceRoot } from "./workspace-root.mjs";
  * user on the default builder actually needs. See docs/class-merge.md.
  *
  * The two settings below are this workspace's, for its pnpm store (see
- * `workspace-root.mjs`). A project of your own can export `{}`.
+ * examples/README.md). A project of your own exports `{}`.
  *
  * @type {import("next").NextConfig}
  */

@@ -1,6 +1,6 @@
 /**
  * Following a chain of names to where it ends — a colour alias to the colour it
- * names (colors.ts), a `@shadow` alias to its shadow (directives/scales.ts) —
+ * names (color/colors.ts), a `@shadow` alias to its shadow (directives/scales.ts) —
  * safely on the cycles a theme keeps and reports.
  */
 

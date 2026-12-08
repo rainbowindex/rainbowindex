@@ -1,7 +1,10 @@
 /**
  * A value's calls (src/css/calls.ts): where a call starts, which of several
  * it is, and where its argument ends — read as code, so a call spelled inside a
- * string or a comment is text.
+ * string or a comment is text. A function's name is ASCII case-insensitive and
+ * a dashed one is not; the `(` follows the name straight away. Which of a
+ * value's top-level words is a call is a column of css/top-level.test.ts'
+ * table.
  */
 
 import { describe, expect, it } from "vitest";
@@ -91,6 +94,78 @@ describe("one call's offsets", () => {
 			end: 10,
 			inner: "--a",
 		});
+	});
+});
+
+describe("a call at an offset", () => {
+	// text, offset, the call's name and argument — null when no call stands there
+	const CALLS: ReadonlyArray<readonly [string, number, readonly [string, string] | null]> = [
+		["rgb(0 0 0)", 0, ["rgb", "0 0 0"]],
+		// A function's name is ASCII case-insensitive; a dashed one is not.
+		["RGB(0 0 0)", 0, ["rgb", "0 0 0"]],
+		["Light-Dark(a, b)", 0, ["light-dark", "a, b"]],
+		["--Theme(--x)", 0, ["--Theme", "--x"]],
+		// The Kelvin sign lowers to `k` by Unicode, and is no ASCII capital.
+		["\u212Aalc(1)", 0, ["\u212Aalc", "1"]],
+		["é(1)", 0, ["é", "1"]],
+		// The `(` follows the name straight away.
+		["rgb (0)", 0, null],
+		["rgb\n(0)", 0, null],
+		// A name is an identifier.
+		["-x(1)", 0, ["-x", "1"]],
+		["2x(1)", 0, null],
+		["-2(1)", 0, null],
+		["(1)", 0, null],
+		["a\\(b(1)", 0, ["a\\(b", "1"]],
+		["x var(1)", 2, ["var", "1"]],
+		// The `)` that closes it is the first outside every string, comment,
+		// escape and group of parentheses its argument opens.
+		['f(")")', 0, ["f", '")"']],
+		["f(/* ) */ a)", 0, ["f", "/* ) */ a"]],
+		["f(\\))", 0, ["f", "\\)"]],
+		["f(g(h()))", 0, ["f", "g(h())"]],
+		// The walk counts each kind of bracket apart (css/lexer.ts), so a `)`
+		// closes the call whatever `[` or `{` it stands in, and a stray closer is
+		// nothing.
+		["f([)])", 0, ["f", "["]],
+		["f({)})", 0, ["f", "{"]],
+		["f(])", 0, ["f", "]"]],
+		// No `//` is a comment inside a call.
+		["url(//cdn.example/a.png)", 0, ["url", "//cdn.example/a.png"]],
+		// One that never closes is no call.
+		["rgb(0 0 0", 0, null],
+		["f((a)", 0, null],
+	];
+
+	it.each(CALLS)("%j at %i", (text, at, expected) => {
+		const call = callAt(text, at);
+		expect(call === null ? null : [call.name, text.slice(call.argStart, call.close)]).toEqual(
+			expected,
+		);
+		if (call !== null) expect(text[call.end - 1]).toBe(")");
+	});
+});
+
+describe("a value that is one call", () => {
+	// text, the call's name and argument trimmed — null when the value is not exactly one call
+	const WHOLE: ReadonlyArray<readonly [string, readonly [string, string] | null]> = [
+		["light-dark(red, blue)", ["light-dark", "red, blue"]],
+		["LIGHT-DARK( red , blue )", ["light-dark", "red , blue"]],
+		['selector(".dark")', ["selector", '".dark"']],
+		["superellipse(2)", ["superellipse", "2"]],
+		// Not the value: text after the `)`, or before the name.
+		["light-dark(red, blue) x", null],
+		[" light-dark(red, blue)", null],
+		// The `)` that closes the call, not the last one in the value.
+		["selector(.a) .b)", null],
+		["var(--x, a) b)", null],
+		["light-dark (red, blue)", null],
+		["light-dark(red, blue", null],
+	];
+
+	it.each(WHOLE)("%j", (text, expected) => {
+		const call = wholeCall(text);
+		expect(call === null ? null : [call.name, call.inner]).toEqual(expected);
 	});
 });
 

@@ -20,6 +20,11 @@ import type { CandidateOrigin, ClassCandidate } from "./sinks.js";
  */
 const AUTHORED_ORIGINS: ReadonlySet<CandidateOrigin> = new Set(["attribute", "helper", "safelist"]);
 
+/** Whether a candidate of `origin` is a class a person wrote (see `AUTHORED_ORIGINS`). */
+export function isAuthoredOrigin(origin: CandidateOrigin): boolean {
+	return AUTHORED_ORIGINS.has(origin);
+}
+
 /**
  * The classes a person wrote in `input`, one candidate each: what the lint
  * rules report on and what `migrate` checks against the migrated theme.
@@ -28,6 +33,6 @@ const AUTHORED_ORIGINS: ReadonlySet<CandidateOrigin> = new Set(["attribute", "he
  */
 export function authoredCandidates(input: SourceExtractionInput): ClassCandidate[] {
 	return outermostCandidates(extractClassCandidates(input)).filter((candidate) =>
-		AUTHORED_ORIGINS.has(candidate.origin),
+		isAuthoredOrigin(candidate.origin),
 	);
 }

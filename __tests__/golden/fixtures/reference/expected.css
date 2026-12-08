@@ -1,0 +1,10 @@
+:where(:root) {
+  --color-brand-500: light-dark(oklch(0.663 0.1204 219.365), oklch(0.663 0.1204 219.365));
+}
+.card {
+	border-radius: 0.75rem;
+	background-color: var(--color-brand-500);
+	padding-inline: calc(4 * var(--spacing));
+	padding-block: calc(2 * var(--spacing));
+	color: oklch(1 0 0);
+}

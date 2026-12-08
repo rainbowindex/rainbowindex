@@ -1,10 +1,8 @@
 /**
  * The walk over CSS as written: where a comment, a string, an escape or a block
- * ends, with offsets into the text that came in. css/at-rules.ts, css/comments.ts,
- * css/top-level.ts and css/calls.ts read their questions through it, and so do the
- * directive parser and the stylesheet stripper. It imports only the character
- * codes and the whitespace rule (`src/chars.ts`), a leaf that imports nothing, so
- * every layer can lean on it, the browser-bound editor entry included.
+ * ends, with offsets into the text that came in. It imports only the character
+ * codes, so every layer can lean on it, the browser-bound editor entry
+ * included.
  *
  * It reads CSS the way CSS tokenizes it: an `@`, `{` or `;` inside a comment or
  * a string is text, a string ends at its line, and a backslash escapes the
@@ -55,18 +53,15 @@ export type LineComments = "never" | "statement" | "anywhere";
 /** The brand of a lexing mode: only the presets below carry it. */
 declare const PRESET: unique symbol;
 
+/**
+ * A lexing mode: what a walk reads — a stylesheet, a directive's text or a
+ * value — as one of the presets below. A walk takes it as an argument of its
+ * own, apart from its hooks ({@link WalkHooks}).
+ */
 export interface LexOptions {
-	/**
-	 * Where `//` opens a comment. Required: what a walk reads is a stylesheet, a
-	 * directive's text or a value, and the caller says which, by one of the
-	 * presets below.
-	 */
+	/** Where `//` opens a comment. */
 	readonly lineComments: LineComments;
-	/**
-	 * Held by the three presets alone, so `{ lineComments: "never" }` written out
-	 * is no `LexOptions`: a walk reads by a preset, or by one spread with options
-	 * of its own (`{ ...VALUE_TEXT, stops }`).
-	 */
+	/** Held by the three presets alone, so `{ lineComments: "never" }` written out is no `LexOptions`. */
 	readonly [PRESET]: true;
 }
 
@@ -87,7 +82,8 @@ export const DIRECTIVE_TEXT: LexOptions = preset("anywhere");
  */
 export const VALUE_TEXT: LexOptions = preset("never");
 
-export interface WalkOptions extends LexOptions {
+/** What a walk does besides lexing: the hooks it calls, where it starts, and which characters it visits. */
+export interface WalkHooks {
 	/** Each comment, `[start, end)`. A line comment ends before its newline. */
 	readonly comment?: (start: number, end: number) => void;
 	/** Each string, `[start, end)`, quotes included; `closed` is false for one that runs off its line or the text. */
@@ -109,7 +105,7 @@ export interface WalkOptions extends LexOptions {
 /** The tables {@link stopsAt} has built: its keys are the character sets written in the source. */
 const STOP_TABLES = new Map<string, Uint8Array>();
 
-/** A {@link WalkOptions.stops} table: the ASCII characters in `chars`. */
+/** A {@link WalkHooks.stops} table: the ASCII characters in `chars`. */
 export function stopsAt(chars: string): Uint8Array {
 	let table = STOP_TABLES.get(chars);
 	if (table === undefined) {
@@ -150,7 +146,7 @@ export type Visit = (
  * over the character after it, and a CRLF is one line break. The string goes to
  * `onString` with whether it closed, which only this reader knows.
  */
-function stringEnd(css: string, start: number, onString: WalkOptions["string"]): number {
+function stringEnd(css: string, start: number, onString: WalkHooks["string"]): number {
 	const quote = css.charCodeAt(start);
 	let j = start + 1;
 	while (j < css.length) {
@@ -189,16 +185,22 @@ const endsStatement = (code: number): boolean =>
 const isLineCommentCode = (code: number): boolean => !isCSSLineBreak(code);
 
 /**
- * Walk `css` from `from`. Each character outside comments and strings goes to
- * `visit` — an escape's backslash does, the character it escapes does not —
- * and the walk stops at the first one `visit` returns true for. Comments and
- * strings go to the options' `comment` and `string`. Returns where it stopped,
- * or -1 at the end.
+ * Walk `css` from `from`, read in the mode `lex`. Each character outside
+ * comments and strings goes to `visit` — an escape's backslash does, the
+ * character it escapes does not — and the walk stops at the first one `visit`
+ * returns true for. Comments and strings go to the hooks' `comment` and
+ * `string`. Returns where it stopped, or -1 at the end.
  */
-export function walk(css: string, from: number, visit: Visit, options: WalkOptions): number {
-	const { lineComments } = options;
-	const stops = options.stops;
-	let statementStart = options.statementStart ?? true;
+export function walk(
+	css: string,
+	from: number,
+	visit: Visit,
+	lex: LexOptions,
+	hooks: WalkHooks = {},
+): number {
+	const { lineComments } = lex;
+	const { stops, comment: onComment, string: onString } = hooks;
+	let statementStart = hooks.statementStart ?? true;
 	let parens = 0;
 	let brackets = 0;
 	let braces = 0;
@@ -210,7 +212,7 @@ export function walk(css: string, from: number, visit: Visit, options: WalkOptio
 			if (next === CC_STAR) {
 				const close = css.indexOf("*/", i + 2);
 				const end = close === -1 ? css.length : close + 2;
-				options.comment?.(i, end);
+				onComment?.(i, end);
 				i = end;
 				continue;
 			}
@@ -220,12 +222,12 @@ export function walk(css: string, from: number, visit: Visit, options: WalkOptio
 				(lineComments === "anywhere" || (lineComments === "statement" && statementStart))
 			) {
 				const end = skipWhile(css, i + 2, isLineCommentCode);
-				options.comment?.(i, end);
+				onComment?.(i, end);
 				i = end;
 				continue;
 			}
 		} else if (isQuoteCode(code)) {
-			i = stringEnd(css, i, options.string);
+			i = stringEnd(css, i, onString);
 			statementStart = false;
 			continue;
 		}
@@ -259,37 +261,38 @@ export function walk(css: string, from: number, visit: Visit, options: WalkOptio
 
 const stopHere = (): boolean => true;
 
+/** Which of the three depths a {@link firstStop} accepts a character at. */
+type Accept = (parens: number, brackets: number, braces: number) => boolean;
+
 /**
  * The first character of `chars` at or after `from` outside comments, strings
  * and escapes, or -1. `accept`, when given, is asked the depths of `( )`, `[ ]`
  * and `{ }` the character stands in ({@link Visit}), and a character it refuses
  * is walked over. The depths count from `from`, so a walk that starts on an
- * opener finds its closer at depth 1.
+ * opener finds its closer at depth 1. `lex` is read as {@link walk} reads it.
  */
 export function firstStop(
 	text: string,
 	from: number,
 	chars: string,
-	options: Omit<WalkOptions, "stops">,
-	accept?: (parens: number, brackets: number, braces: number) => boolean,
+	lex: LexOptions,
+	accept?: Accept,
+	hooks: Omit<WalkHooks, "stops"> = {},
 ): number {
 	const visit: Visit =
 		accept === undefined
 			? stopHere
 			: (_code, _i, parens, brackets, braces) => accept(parens, brackets, braces);
-	return walk(text, from, visit, { ...options, stops: stopsAt(chars) });
+	return walk(text, from, visit, lex, { ...hooks, stops: stopsAt(chars) });
 }
 
 /** Hand `on` each comment and string in `text`, and walk over everything else. */
 export function eachTrivia(
 	text: string,
 	lex: LexOptions,
-	on: Pick<WalkOptions, "comment" | "string">,
+	on: Pick<WalkHooks, "comment" | "string">,
 ): void {
-	// `lex` may be a wider object (a `TriviaRewrite` carries replacers of its
-	// own), so only its mode is taken from it.
-	walk(text, 0, () => undefined, {
-		...lex,
+	walk(text, 0, () => undefined, lex, {
 		statementStart: true,
 		comment: on.comment,
 		string: on.string,
@@ -306,13 +309,9 @@ export function eachTrivia(
  * three it was.
  */
 export function preludeEnd(css: string, from: number, options: LexOptions): number {
-	return firstStop(
-		css,
-		from,
-		"{;}",
-		{ ...options, statementStart: false },
-		(parens) => parens === 0,
-	);
+	return firstStop(css, from, "{;}", options, (parens) => parens === 0, {
+		statementStart: false,
+	});
 }
 
 /** The `}` that closes the `{` at `open`, or -1. */

@@ -4,22 +4,16 @@
  * and the mix-blend statics, which fit no other family.
  */
 
-import { type UtilityResolver, wholeCSS } from "../context.js";
-import { BARE_VALUE, type UtilityResult } from "../result.js";
+import { BARE_VALUE } from "../build.js";
+import { readScale, type UtilityResolver, wholeCSS } from "../context.js";
+import type { UtilityResult } from "../result.js";
 import { optionalSlots, type SlotChain, writeSlot } from "../slots.js";
-import { type Ladder, readScale } from "../ladder.js";
+import type { Ladder } from "../ladder.js";
 import { staticTable } from "../static-table.js";
 import { BLEND_MODES } from "../values.js";
 import { ANGLE_SAMPLES, FILTER_AMOUNT_SAMPLES, sampled } from "../samples.js";
-import {
-	SHADOW_KINDS,
-	SHADOW_NONE,
-	type ShadowFamily,
-	type ShadowReadings,
-	shadowFamily,
-} from "./shadows.js";
-import { colorReading, type Family, ladderRows } from "../roots/types.js";
-import type { RowValues } from "../value-space.js";
+import { type ShadowFamilySpec, shadowRow } from "./shadow-family.js";
+import { type Family, ladderRows, type RowValues } from "../roots/types.js";
 
 /**
  * What a `*-none` filter writes into its slot: nothing. The chain reads every
@@ -38,11 +32,6 @@ const FILTER_SLOT_CLEARED = "initial";
  */
 const FILTER_RESET = "none";
 
-/** One chain, and the prefix its members' slots are named by. */
-interface FilterChain extends SlotChain {
-	readonly slotPrefix: string;
-}
-
 /**
  * How a chain member's value reads, which is what decides the value space its
  * root is offered:
@@ -53,14 +42,18 @@ interface FilterChain extends SlotChain {
  *   function has a bare form *because* 100% is its natural maximum.
  * - `amount` — no bare form, and nothing clamps the amount at 100%:
  *   `brightness(200%)`, `contrast(150%)` and `saturate(200%)` each mean
- *   something, so the ladder runs past it. The backdrop chain's `opacity()`
- *   clamps at 100%, but has no bare form.
+ *   something, so the ladder runs past it.
+ * - `percent` — no bare form, and the amount clamps at 100%, so the plain
+ *   percentage is the whole space: the backdrop chain's `opacity()`.
  * - `angle` — a signed angle rather than an amount: `hue-rotate` alone, which is
  *   also the one member a leading `-` turns around.
  * - `own` — a reading of its own: `blur` reads `@blur`, and `drop-shadow` is a
- *   shadow family (effects/shadows.ts).
+ *   shadow family.
  */
-export type FilterValueShape = "bare" | "amount" | "angle" | "own";
+type FilterValueShape = "bare" | "amount" | "percent" | "angle" | "own";
+
+/** One of the two composable chains. */
+type ChainSide = "filter" | "backdrop";
 
 /**
  * Every function of the two composable chains, in CSS application order —
@@ -73,7 +66,7 @@ export type FilterValueShape = "bare" | "amount" | "angle" | "own";
  * reads.
  */
 const CHAIN_FUNCTIONS: ReadonlyArray<
-	readonly [fn: string, shape: FilterValueShape, only?: "filter" | "backdrop"]
+	readonly [fn: string, shape: FilterValueShape, only?: ChainSide]
 > = [
 	["blur", "own"],
 	["brightness", "amount"],
@@ -84,14 +77,21 @@ const CHAIN_FUNCTIONS: ReadonlyArray<
 	["saturate", "amount"],
 	["sepia", "bare"],
 	["drop-shadow", "own", "filter"],
-	["opacity", "amount", "backdrop"],
+	["opacity", "percent", "backdrop"],
 ];
 
 /** The functions of one chain, in application order. */
-const chainFunctions = (side: "filter" | "backdrop") =>
+const chainFunctions = (side: ChainSide) =>
 	CHAIN_FUNCTIONS.filter(([, , only]) => only === undefined || only === side);
 
-const BACKDROP_PREFIX = "backdrop-";
+/** What a member's root is spelled after on each chain: `blur`, `backdrop-blur`. */
+const MEMBER_PREFIX: Readonly<Record<ChainSide, string>> = { filter: "", backdrop: "backdrop-" };
+
+/** A member's root on a chain: `backdrop-blur`. */
+const memberRoot = (side: ChainSide, fn: string): string => `${MEMBER_PREFIX[side]}${fn}`;
+
+/** The slot a member writes, named after its root: `--ri-backdrop-blur`. */
+const slotOf = (side: ChainSide, fn: string): string => `--ri-${memberRoot(side, fn)}`;
 
 /**
  * Every slot variable in the composable `filter` / `backdrop-filter` chains.
@@ -111,40 +111,38 @@ const BACKDROP_PREFIX = "backdrop-";
  * list as a set and does not care.
  */
 export const FILTER_SLOTS: readonly string[] = Object.freeze(
-	chainFunctions("filter").map(([fn]) => `--ri-${fn}`),
+	chainFunctions("filter").map(([fn]) => slotOf("filter", fn)),
 );
 
 export const BACKDROP_FILTER_SLOTS: readonly string[] = Object.freeze(
-	chainFunctions("backdrop").map(([fn]) => `--ri-${BACKDROP_PREFIX}${fn}`),
+	chainFunctions("backdrop").map(([fn]) => slotOf("backdrop", fn)),
 );
 
-export const FILTER: FilterChain = {
-	...optionalSlots("filter", FILTER_SLOTS),
-	slotPrefix: "--ri-",
-};
-export const BACKDROP: FilterChain = {
-	...optionalSlots("backdrop-filter", BACKDROP_FILTER_SLOTS),
-	slotPrefix: "--ri-backdrop-",
-};
+export const FILTER: SlotChain = optionalSlots("filter", FILTER_SLOTS);
+export const BACKDROP: SlotChain = optionalSlots("backdrop-filter", BACKDROP_FILTER_SLOTS);
 
-function chainSlot(chain: FilterChain, fn: string, value: string): UtilityResult {
-	return writeSlot(chain, `${chain.slotPrefix}${fn}`, value);
+const CHAINS: Readonly<Record<ChainSide, SlotChain>> = { filter: FILTER, backdrop: BACKDROP };
+
+/** One member's slot written, and its chain re-emitted. */
+function chainSlot(side: ChainSide, fn: string, value: string): UtilityResult {
+	return writeSlot(CHAINS[side], slotOf(side, fn), value);
 }
 
 /**
- * `drop-shadow-*`. No `initial`: Tailwind does not register one here, and the
- * filter chain has no colour var to unset that the shadow families do.
+ * `drop-shadow-*`: the shared shadow template, written into the filter chain.
+ * It has a reset and no `initial`: Tailwind does not register one here, and
+ * the filter chain has no colour var to unset that the shadow families do.
  */
-const DROP_SHADOW: ShadowFamily = {
+const DROP_SHADOW: ShadowFamilySpec = {
 	// Clears the slot, like `blur-none` (see FILTER_SLOT_CLEARED).
-	none: () => chainSlot(FILTER, "drop-shadow", FILTER_SLOT_CLEARED),
+	none: () => chainSlot("filter", "drop-shadow", FILTER_SLOT_CLEARED),
 	colorVar: "--ri-drop-shadow-color",
 	initial: false,
 	// One `drop-shadow()` per layer, space-joined: the function takes a single
 	// shadow, so a two-layer value written as `drop-shadow(a, b)` is invalid and
 	// drops silently.
 	wrap: (layers) =>
-		chainSlot(FILTER, "drop-shadow", layers.map((l) => `drop-shadow(${l})`).join(" ")),
+		chainSlot("filter", "drop-shadow", layers.map((l) => `drop-shadow(${l})`).join(" ")),
 };
 
 const FILTER_STATICS = staticTable([
@@ -179,19 +177,17 @@ const BLUR_VALUES = { kinds: ["blur"], whole: [FILTER_RESET] } satisfies RowValu
  * value — the bare name at 100%, an integer amount as a percentage, an angle in
  * degrees that a leading `-` turns around, or an arbitrary value — written into
  * its slot and the chain re-emitted; and the value space each shape is offered.
- * The amount is every integer on all three, so the samples are the space; a
- * bare member's space is what its ladder states: the percentage, and the bare
- * name, which is a whole name the parser keeps. The backdrop-only `opacity()`
- * clamps at 100%, as `opacity()` does, and has no bare form, so the plain
- * percentage its steps state is its whole space.
+ * An unclamped amount and an angle are every integer, so the samples are the
+ * space; a bare member's or a clamped percentage's space is what its ladder
+ * states: the percentage, and a bare member's bare name, which is a whole name
+ * the parser keeps.
  */
 function memberLadder(
-	chain: FilterChain,
+	side: ChainSide,
 	fn: string,
 	shape: Exclude<FilterValueShape, "own">,
-	only: boolean,
 ): Ladder {
-	const property = (argument: string) => chainSlot(chain, fn, `${fn}(${argument})`);
+	const property = (argument: string) => chainSlot(side, fn, `${fn}(${argument})`);
 	switch (shape) {
 		case "bare":
 			return {
@@ -202,9 +198,9 @@ function memberLadder(
 				whole: [BARE_VALUE],
 			};
 		case "amount":
-			return only
-				? { property, int: "%", kinds: ["percent"] }
-				: { property, int: "%", ...sampled(FILTER_AMOUNT_SAMPLES) };
+			return { property, int: "%", ...sampled(FILTER_AMOUNT_SAMPLES) };
+		case "percent":
+			return { property, int: "%", kinds: ["percent"] };
 		case "angle":
 			// A hue rotation is an angle.
 			return { property, int: "deg", negate: "sign", ...sampled(ANGLE_SAMPLES) };
@@ -212,34 +208,27 @@ function memberLadder(
 }
 
 /** The shapes a member ladder reads, in the order their roots are registered. */
-const MEMBER_ORDER = ["amount", "bare", "angle"] as const;
+const MEMBER_ORDER = ["amount", "bare", "angle", "percent"] as const;
 
 /**
- * One chain's members, each a ladder on its own root: the functions the chain
- * shares with the other (`shared`) or has alone, by shape and then in
+ * One chain's members, each a ladder on its own root, by shape and then in
  * application order — the row order the generated root names follow.
  */
-function memberLadders(
-	chain: FilterChain,
-	prefix: string,
-	side: "filter" | "backdrop",
-	shared: boolean,
-): Record<string, Ladder> {
-	const members = chainFunctions(side).filter(([, , only]) => (only === undefined) === shared);
+function memberLadders(side: ChainSide): Record<string, Ladder> {
+	const members = chainFunctions(side);
 	return Object.fromEntries(
 		MEMBER_ORDER.flatMap((order) =>
 			members
 				.filter(([, shape]) => shape === order)
-				.map(([fn]) => [`${prefix}${fn}`, memberLadder(chain, fn, order, !shared)]),
+				.map(([fn]) => [memberRoot(side, fn), memberLadder(side, fn, order)]),
 		),
 	);
 }
 
 /** Every chain member on both chains, by root. */
 const FILTER_MEMBER_LADDERS: Readonly<Record<string, Ladder>> = Object.freeze({
-	...memberLadders(FILTER, "", "filter", true),
-	...memberLadders(BACKDROP, BACKDROP_PREFIX, "backdrop", true),
-	...memberLadders(BACKDROP, BACKDROP_PREFIX, "backdrop", false),
+	...memberLadders("filter"),
+	...memberLadders("backdrop"),
 });
 
 /**
@@ -250,18 +239,15 @@ const FILTER_MEMBER_LADDERS: Readonly<Record<string, Ladder>> = Object.freeze({
  * reset rather than losing to it — every named scale resolves theme-first, and
  * RI-1124 warns at definition.
  */
-function blur(chain: FilterChain): UtilityResolver {
+function blur(side: ChainSide): UtilityResolver {
 	return (ctx) => {
 		const token = readScale(ctx.theme.blur, ctx);
-		if (token !== null) return chainSlot(chain, "blur", `blur(${token})`);
-		if (ctx.value === FILTER_RESET) return chainSlot(chain, "blur", FILTER_SLOT_CLEARED);
+		if (token !== null) return chainSlot(side, "blur", `blur(${token})`);
+		if (ctx.value === FILTER_RESET) return chainSlot(side, "blur", FILTER_SLOT_CLEARED);
 		const arb = wholeCSS(ctx);
-		return arb === null ? null : chainSlot(chain, "blur", `blur(${arb})`);
+		return arb === null ? null : chainSlot(side, "blur", `blur(${arb})`);
 	};
 }
-
-/** `drop-shadow-*`: the shared shadow template, written into the filter chain. */
-const DROP_SHADOW_READINGS: ShadowReadings = shadowFamily(DROP_SHADOW);
 
 const FILTER_LADDERS = {
 	// filter-(--c) / filter-[v]: a literal filter value that overrides the composition.
@@ -278,18 +264,14 @@ const FILTER_LADDERS = {
 /** The filter roots, both chains' members, and the mix-blend statics. */
 export const FILTERS: Family = {
 	rows: [
-		// A drop shadow is a filter function, which has a reset and no colour slot
-		// to reset: Tailwind has no `drop-shadow-initial` either.
-		{
-			roots: ["drop-shadow"],
-			resolvers: [DROP_SHADOW_READINGS.own, colorReading(DROP_SHADOW_READINGS.color)],
-			kinds: SHADOW_KINDS,
-			whole: [SHADOW_NONE],
-		},
+		shadowRow("drop-shadow", DROP_SHADOW),
 		...ladderRows(FILTER_LADDERS),
 		...ladderRows(FILTER_MEMBER_LADDERS),
-		{ roots: ["blur"], resolvers: [blur(FILTER)], ...BLUR_VALUES },
-		{ roots: ["backdrop-blur"], resolvers: [blur(BACKDROP)], ...BLUR_VALUES },
+		{ roots: ["blur"], resolvers: [blur("filter")], ...BLUR_VALUES },
+		{ roots: ["backdrop-blur"], resolvers: [blur("backdrop")], ...BLUR_VALUES },
 	],
 	statics: FILTER_STATICS,
+	// Two rows rather than one, because they are two features: an element with
+	// `backdrop-blur` reads nothing of the `filter` chain.
+	support: [{ registrations: FILTER.slots }, { registrations: BACKDROP.slots }],
 };

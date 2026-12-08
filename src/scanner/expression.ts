@@ -2,24 +2,29 @@
 // Expressions — the class lists a JavaScript expression holds
 // ---------------------------------------------------------------------------
 // What a JavaScript expression spells out as literals and object keys: a
-// `cn()` argument, a `:class` binding, a `className={…}` value. Everything
-// found here is handed to the one token scan (token-scan.ts), under the
-// context the site that holds the expression marks (attribute-sites.ts,
-// helper-collectors.ts). The expression is walked with the file's JSX elements
+// `cn()` argument, a `:class` binding, a `className={…}` value, each handed to
+// the token scan (token-scan.ts) under the context the site that holds the
+// expression marks. The expression is walked with the file's JSX elements
 // (`ScriptText`), so it ends a literal where the file's regions do.
+//
+// The walk's structure — the brackets it stands in, the key of the entry it is
+// in, the call a bracket opens — is tracked whatever the caller collects; what
+// the caller asked for ({@link ExpressionSinks}) decides only what is written.
 
-import { CC_BRACE_OPEN, CC_BRACKET_OPEN } from "../chars.js";
-import { CodeCursor, type ScriptText } from "../js/cursor.js";
 import {
-	isObjectKeyAt,
-	nextCodeIndex,
-	opensEntryAfter,
-	opensMemberAccess,
-	prevCodeIndex,
-	trimmedRange,
-} from "../js/scan.js";
+	CC_BANG,
+	CC_BRACE_CLOSE,
+	CC_BRACE_OPEN,
+	CC_BRACKET_OPEN,
+	CC_COMMA,
+	CC_EQUALS,
+	CC_PAREN_OPEN,
+} from "../chars.js";
+import { isClassKeyName } from "../js/chars.js";
+import { CodeCursor, type ScriptText } from "../js/cursor.js";
+import { type EntryFrame, entryKey } from "../js/object-literal.js";
+import { opensEntryAfter, skipTrivia, trimmedRange } from "../js/scan.js";
 import { CLASS_HELPER_NAMES, CLASS_MAP_HELPER_NAMES } from "./helper-names.js";
-import { forEachMatch } from "./regex-drive.js";
 import type { CandidateSink } from "./sinks.js";
 import { scanClassList, scanText } from "./token-scan.js";
 
@@ -50,29 +55,29 @@ function isEqualityOperand(
 	from: number,
 	to: number,
 ): boolean {
-	if (
-		before > from &&
-		source[before] === "=" &&
-		(source[before - 1] === "=" || source[before - 1] === "!")
-	) {
-		return true;
+	if (before > from && source.charCodeAt(before) === CC_EQUALS) {
+		const operator = source.charCodeAt(before - 1);
+		if (operator === CC_EQUALS || operator === CC_BANG) return true;
 	}
-	const after = nextCodeIndex(source, close + 1, to);
+	const after = skipTrivia(source, close + 1, to);
+	if (after >= to) return false;
+	const operator = source.charCodeAt(after);
 	return (
-		after < to && (source[after] === "=" || source[after] === "!") && source[after + 1] === "="
+		(operator === CC_EQUALS || operator === CC_BANG) && source.charCodeAt(after + 1) === CC_EQUALS
 	);
 }
 
 /**
- * Is the string literal spanning [open, close], with the code at `before`
- * ahead of it, in an expression `[from, to)`, a key rather than a value — an
- * object's `{ "icon-sm": … }` ({@link isObjectKeyAt}), or PHP's `'p-4' => $on`?
+ * The key the string literal `cursor` stands on is, in an expression
+ * `[from, to)`, without its quotes — an object's `{ "icon-sm": … }`
+ * ({@link entryKey}), or PHP's `'p-4' => $on` — or null when it is a value.
  */
-function isKey(source: string, before: number, close: number, from: number, to: number): boolean {
-	const after = nextCodeIndex(source, close + 1, to);
-	if (after >= to) return false;
-	if (source.startsWith("=>", after)) return true;
-	return isObjectKeyAt(source, before, close + 1, from, to);
+function stringKey(cursor: CodeCursor, source: string, from: number, to: number): string | null {
+	const key = entryKey(cursor, source, from, to);
+	if (key !== null) return key;
+	const { start, end } = cursor;
+	const after = skipTrivia(source, end, to);
+	return after < to && source.startsWith("=>", after) ? source.slice(start + 1, end - 1) : null;
 }
 
 /** The helpers whose object arguments' keys are classes, which their own readers read. */
@@ -88,9 +93,7 @@ const KEYED_HELPERS: ReadonlySet<string> = new Set([
 const OPTION_CLASS_KEYS: ReadonlySet<string> = new Set(["class", "className"]);
 
 /** A bracket of an expression, open at the point a walk has reached. */
-interface OpenBracket {
-	/** Whether it is a `{`, whose comma-separated words are entries. */
-	readonly brace: boolean;
+interface OpenBracket extends EntryFrame {
 	/**
 	 * Whether it stands in a call of a function that is no class helper:
 	 * `button({ size: "sm" })`, whose keys name that function's options.
@@ -98,8 +101,6 @@ interface OpenBracket {
 	readonly options: boolean;
 	/** Where it opens, when it is a `[` that reads a property: `styles["card"]`; else -1. */
 	readonly member: number;
-	/** The key of the entry the walk is in, for a `{`: the last word or string that opened one. */
-	key: string | null;
 }
 
 /**
@@ -115,47 +116,34 @@ function isOptionValue(open: OpenBracket | undefined): boolean {
 	);
 }
 
-/** A word of code, for {@link readKeys}: brackets, literals and comments are the cursor's tokens. */
-const CODE_WORD_RE = /[A-Za-z_$@][\w$@-]*/g;
-
-/** What {@link readKeys} carries across the code runs of one expression: the word read last, and where it ends. */
-interface LastWord {
-	word: string;
-	end: number;
-}
-
 /**
- * The object keys written as identifiers in the run of code `cursor` stands
- * on, in an expression from `from`, read into `keys`, as a class list each. A key in a function's options is no class of this
- * expression. A shorthand entry, `cn({ hidden })`, names a class as a key does,
- * but only a variable says so, so it is read as a file's text is: it compiles,
- * and certifies nothing.
+ * The word `cursor` stands on, in an expression `[from, to)`, as a key: an
+ * object key written as an identifier — `key`, which {@link entryKey} found —
+ * read into `keys` as a class list. A shorthand entry, `cn({ hidden })`, names
+ * a class as a key does, but only a variable says so, so it is read as a
+ * file's text is: it compiles, and certifies nothing. A number is no class
+ * ({@link isClassKeyName}).
  */
-function readKeys(
+function readWordKey(
 	keys: CandidateSink,
 	source: string,
 	{ start, end, before }: CodeCursor,
 	from: number,
+	to: number,
 	open: OpenBracket | undefined,
-	last: LastWord,
+	key: string | null,
 ): void {
-	const options = open?.options ?? false;
-	forEachMatch(CODE_WORD_RE, source.slice(start, end), (match) => {
-		const token = match[0];
-		const at = start + match.index;
-		last.word = token;
-		last.end = at + token.length;
-		// What stands before the word: code of this run, or the code before it.
-		const previous = prevCodeIndex(source, at, start);
-		if (!opensEntryAfter(source, previous < start ? before : previous, from)) return;
-		const next = source[nextCodeIndex(source, last.end)];
-		if (next === ":" && open?.brace) open.key = token;
-		if (options) return;
-		if (next === ":") scanClassList(keys, token, at);
-		else if (open?.brace && (next === "," || next === "}")) {
-			scanText(keys, token, at);
-		}
-	});
+	if (key !== null) {
+		if (isClassKeyName(key)) scanClassList(keys, key, start);
+		return;
+	}
+	if (!open?.brace || !opensEntryAfter(source, before, from)) return;
+	const after = skipTrivia(source, end, to);
+	const next = after < to ? source.charCodeAt(after) : -1;
+	const word = source.slice(start, end);
+	if ((next === CC_COMMA || next === CC_BRACE_CLOSE) && isClassKeyName(word)) {
+		scanText(keys, word, start);
+	}
 }
 
 /**
@@ -172,8 +160,8 @@ export interface ExpressionSinks {
  * Read `source[from, to)` as JavaScript, once, and hand every literal and object
  * key to the sink its place in the expression gives it.
  *
- * Each piece is classified where it stands, as the one JavaScript walk reads it
- * (js-cursor.ts's `CodeCursor`), whose brackets this follows token by token: a key
+ * Each piece is classified where it stands, as the JavaScript lexer reads it
+ * (js/cursor.ts' `CodeCursor`), whose brackets this follows token by token: a key
  * or a value, and a value that is an equality operand — `mode === "default"` —
  * or in a computed member key — `styles["card"]` — is still collected, since
  * dropping it would change the generated CSS, and flagged, so an editor does not
@@ -190,26 +178,30 @@ export function collectExpression(
 	{ values, keys }: ExpressionSinks,
 ): void {
 	const brackets: OpenBracket[] = [];
-	const last: LastWord = { word: "", end: -1 };
 	const cursor = new CodeCursor(source, from, to, { jsx });
 	while (cursor.next()) {
 		const { start, end, before } = cursor;
 		const open = brackets.at(-1);
 		switch (cursor.kind) {
-			case "code":
-				if (keys !== null) readKeys(keys, source, cursor, from, open, last);
+			case "word": {
+				const key = entryKey(cursor, source, from, to);
+				if (key !== null && open?.brace) open.key = key;
+				if (keys !== null && !open?.options) readWordKey(keys, source, cursor, from, to, open, key);
 				break;
+			}
 			case "open": {
 				const opener = source.charCodeAt(start);
-				const options =
-					opener === CC_BRACE_OPEN || opener === CC_BRACKET_OPEN || before !== last.end - 1
-						? (open?.options ?? false)
-						: !KEYED_HELPERS.has(last.word);
-				const member =
-					values !== null && opener === CC_BRACKET_OPEN && opensMemberAccess(source, start, from)
-						? start
-						: -1;
-				brackets.push({ brace: opener === CC_BRACE_OPEN, options, member, key: null });
+				// A `(` right after a word calls it.
+				const callee =
+					opener === CC_PAREN_OPEN && cursor.beforeWord !== -1
+						? source.slice(cursor.beforeWord, before + 1)
+						: null;
+				brackets.push({
+					brace: opener === CC_BRACE_OPEN,
+					options: callee === null ? (open?.options ?? false) : !KEYED_HELPERS.has(callee),
+					member: opener === CC_BRACKET_OPEN && cursor.readsProperty ? start : -1,
+					key: null,
+				});
 				break;
 			}
 			case "close": {
@@ -221,8 +213,9 @@ export function collectExpression(
 			}
 			case "quoted": {
 				const close = end - 1;
-				if (isKey(source, before, close, from, to)) {
-					if (open?.brace) open.key = source.slice(start + 1, close);
+				const key = stringKey(cursor, source, from, to);
+				if (key !== null) {
+					if (open?.brace) open.key = key;
 					if (keys !== null && !open?.options) scanTrimmed(keys, source, start + 1, close);
 					break;
 				}

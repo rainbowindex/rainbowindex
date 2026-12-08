@@ -6,26 +6,36 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { analyzeProjectCSS } from "../../src/compile/analyze.js";
 import { diagnostic, type RiCode } from "../../src/diagnostics.js";
 import { nextEntryStart } from "../../src/directives/entries/scan.js";
-import { extractDirectives } from "../../src/directives/extract.js";
 import {
 	isSuppressible,
-	parseFileDisables,
 	readSuppression,
+	suppressionScopes,
 } from "../../src/directives/suppress.js";
-import type { Span } from "../../src/css/top-level.js";
-import { DISCARD } from "../../src/report.js";
-import { DiagnosticSink } from "../../src/sink.js";
 import { codesOf, messagesOf, withCode } from "../helpers/diagnostics.js";
-import { spanned, spanOf } from "../helpers/spans.js";
+import { expectInOrder } from "../helpers/order.js";
+import { type Span, spanned, spanOf } from "../helpers/spans.js";
 import { readRepoFile } from "../helpers/repo.js";
 import { compileStylesheet, scannedBuild } from "../helpers/stylesheet.js";
+import { readTheme } from "../helpers/theme.js";
 
 /** The code of each warning a build of `css`, with no classes, reports. */
 const codes = async (css: string): Promise<readonly string[]> =>
 	(await compileStylesheet(css)).codes;
+
+/** The span of each directive in `css`, as the parser reads them; every one it extracted has one. */
+const directiveSpans = (css: string): Span[] =>
+	readTheme(css).directives.map(
+		({ span }) => span ?? expect.unreachable("a directive with no span"),
+	);
+
+/**
+ * Whether the comments in `css` silence `code` said at `span`, or said
+ * nowhere — what suppression asks of every diagnostic.
+ */
+const silences = (css: string, code: RiCode, span?: Span): boolean =>
+	readSuppression(css, directiveSpans(css)).suppression(diagnostic(code, "x", { span }));
 
 // Two RI-1124 warnings, one per directive — the baseline every case below trims.
 const TWO = "@rounded { full: 30px; }\n@shadow { none: 0 0 1px red; }";
@@ -43,16 +53,6 @@ describe("ri-disable", () => {
 		expect(
 			await codes("/* ri-disable RI-1124, RI-1122 */\n@rounded { full: 30px; --nope: 1; }"),
 		).toEqual([]);
-	});
-
-	it("reaches codes no stylesheet position could reach", () => {
-		// Scanner and compile warnings carry no CSS position, so only the
-		// file-wide form can silence them. They all pass through this one funnel,
-		// which every stage now pushes through with the file's suppressed set.
-		const sink = new DiagnosticSink(({ code }) => code === "RI-1401");
-		sink.report(diagnostic("RI-1401", "No source files found."));
-		sink.report(diagnostic("RI-1403", "Could not read source file."));
-		expect(messagesOf(sink)).toEqual(["[RI-1403] Could not read source file."]);
 	});
 
 	it("refuses to silence a high-severity code", async () => {
@@ -84,7 +84,10 @@ describe("ri-disable-next-line", () => {
 		expect(withCode(compiled, "RI-1124")).toEqual([expect.stringContaining('"rounded-none"')]);
 	});
 
-	it("guards the next directive when it sits outside a body", async () => {
+	it("guards the next directive when it sits outside a body, and no other", async () => {
+		// `ri-disable` needs whitespace after it, so the longer word cannot match
+		// the shorter pattern — otherwise every next-line comment would silence
+		// its code for the whole file.
 		const compiled = await compileStylesheet(`/* ri-disable-next-line RI-1124 */\n${TWO}`);
 		expect(compiled.codes).toEqual(["RI-1124"]);
 		expect(withCode(compiled, "RI-1124")).toEqual([expect.stringContaining('"shadow-none"')]);
@@ -146,7 +149,7 @@ describe("ri-disable-next-line reaches every warning a directive raises", () => 
 	it("points a diagnostic that is about an entry at the entry", () => {
 		const css =
 			"@rounded {\n\t/* a comment */\n\tbad.key /* why */: 1px;\n\t// and a note\n\tba$d: 2px\n}";
-		const spans = analyzeProjectCSS(css).diagnostics.map(({ span }) => spanned(css, span));
+		const spans = readTheme(css).diagnostics.map(({ span }) => spanned(css, span));
 		expect(spans).toEqual(["bad.key /* why */: 1px;", "ba$d: 2px"]);
 	});
 
@@ -274,6 +277,31 @@ describe("ri-disable-next-line reaches every warning a directive raises", () => 
 	});
 });
 
+describe("warnings no comment reaches", () => {
+	const docs = readRepoFile("docs/diagnostics.md");
+	/** The codes docs/diagnostics.md lists under "Comments don't reach these either". */
+	const documented = (): string[] => {
+		const start = docs.indexOf("Comments don't reach these either");
+		const section = docs.slice(start, docs.indexOf("\n## ", start));
+		return [...section.matchAll(/`(RI-\d{4})`/g)].map((match) => match[1]);
+	};
+
+	it("are the warnings the docs list there, and each is offered no comment", () => {
+		// An editor offers a comment as a quick fix wherever a code has a scope,
+		// so a warning the docs add here and the code does not would be offered a
+		// comment that does nothing. RI-1404 is listed for one case of it, a
+		// candidate that can't be read; every other RI-1404 is a scanner warning
+		// the file-wide comment reaches.
+		const every = new Set([...docs.matchAll(/RI-\d{4}/g)].map(([code]) => code));
+		const offeredNone = [...every].filter(
+			(code) => isSuppressible(code) && suppressionScopes(code).length === 0,
+		);
+		const listed = documented().filter((code) => isSuppressible(code) && code !== "RI-1404");
+		expect(offeredNone).toContain("RI-1602");
+		expect(offeredNone.sort()).toEqual([...new Set(listed)].sort());
+	});
+});
+
 describe("entry-precise codes", () => {
 	/** The codes docs/diagnostics.md says a comment inside a body matches to its entry. */
 	const documented = (): string[] => {
@@ -296,9 +324,9 @@ describe("entry-precise codes", () => {
 			"@weight { bold: heavy; }",
 			"@text { sm: ,1.2; }",
 		].join("\n");
-		const directives = extractDirectives(css, DISCARD).map((d) => d.span[0]);
-		const named = analyzeProjectCSS(css).diagnostics.filter(
-			(d) => d.span !== null && !directives.includes(d.span[0]),
+		const starts = directiveSpans(css).map(([start]) => start);
+		const named = readTheme(css).diagnostics.filter(
+			(d) => d.span !== null && !starts.includes(d.span[0]),
 		);
 		const codes = new Set(codesOf(named));
 		expect(documented()).toHaveLength(6);
@@ -306,34 +334,21 @@ describe("entry-precise codes", () => {
 	});
 });
 
-/** One RI-1124, from the directive the cases below put a pragma near. */
-const ROUNDED = "@rounded { full: 30px; }";
-
-const RI_1124 = diagnostic("RI-1124", "x");
-
 describe("a ri-disable pragma is a comment the compiler reads", () => {
-	it("silences a code from a comment, as the baseline", async () => {
-		expect(await codes(`/* ri-disable RI-1124 */\n${ROUNDED}`)).toEqual([]);
-		expect(await codes(`/* ri-disable-next-line RI-1124 */\n${ROUNDED}`)).toEqual([]);
-	});
-
 	it("does not read one spelled inside a string", async () => {
-		const css = `.note { content: "/* ri-disable RI-1124 */"; }\n${ROUNDED}`;
-		expect(parseFileDisables(css, DISCARD)(RI_1124)).toBe(false);
-		expect(await codes(css)).toEqual(["RI-1124"]);
-		const nextLine = `.note { content: "/* ri-disable-next-line RI-1124 */"; }\n${ROUNDED}`;
-		expect(await codes(nextLine)).toEqual(["RI-1124"]);
+		const css = `.note { content: "/* ri-disable RI-1124 */"; }\n${TWO}`;
+		expect(silences(css, "RI-1124")).toBe(false);
+		expect(await codes(css)).toEqual(["RI-1124", "RI-1124"]);
+		const nextLine = `.note { content: "/* ri-disable-next-line RI-1124 */"; }\n${TWO}`;
+		expect(await codes(nextLine)).toEqual(["RI-1124", "RI-1124"]);
 	});
 
-	it("does not read one inside another comment", async () => {
-		const css = `/* see /* ri-disable RI-1124 */\n${ROUNDED}`;
-		expect(parseFileDisables(css, DISCARD)(RI_1124)).toBe(false);
+	it("does not read one inside another comment", () => {
+		expect(silences(`/* see /* ri-disable RI-1124 */\n${TWO}`, "RI-1124")).toBe(false);
 	});
 
 	it("does not read one on a line the stylesheet comments out with `//`", () => {
-		expect(parseFileDisables(`// /* ri-disable RI-1124 */\n${ROUNDED}`, DISCARD)(RI_1124)).toBe(
-			false,
-		);
+		expect(silences(`// /* ri-disable RI-1124 */\n${TWO}`, "RI-1124")).toBe(false);
 	});
 
 	it("reads a directive's comments as its own text, where `//` opens a note anywhere", async () => {
@@ -348,17 +363,15 @@ describe("a ri-disable pragma is a comment the compiler reads", () => {
 describe("readSuppression", () => {
 	const CSS =
 		"/* ri-disable RI-1401 */\n/* ri-disable-next-line RI-1105 */\n@color { a: b; }\n@color {\n\t/* ri-disable-next-line RI-1102, RI-1035 */\n\tx: 0.9 30;\n\ty: 0.9 30;\n}\n";
-	const spans = extractDirectives(CSS, DISCARD).map((d) => d.span);
-	const { suppression } = readSuppression(CSS, spans);
-	const [first, second] = spans;
+	const [first, second] = directiveSpans(CSS);
 	/** The span of the entry `text` is, as a resolver gives a diagnostic about it. */
 	const entry = (text: string): [number, number] => spanOf(CSS, text);
 	/** Whether the comments silence `code`, said at `span` or nowhere. */
-	const silenced = (code: RiCode, span?: Span): boolean =>
-		suppression(diagnostic(code, "x", { span }));
+	const silenced = (code: RiCode, span?: Span): boolean => silences(CSS, code, span);
 
 	it("silences a file-wide code wherever it is raised, positioned or not", () => {
-		expect(suppression(diagnostic("RI-1401", "no sources"))).toBe(true);
+		expect(silenced("RI-1401")).toBe(true);
+		expect(silenced("RI-1401", entry("x: 0.9 30;"))).toBe(true);
 	});
 
 	it("guards all of the directive after a comment outside every body, entry or not", () => {
@@ -385,11 +398,8 @@ describe("readSuppression", () => {
 	it("holds back what reading the comments raised, file-wide ones first", () => {
 		const css =
 			"/* ri-disable-next-line RI-0001 */\n/* ri-disable nonsense */\n@color { a: 0.1 30; }";
-		const { problems } = readSuppression(
-			css,
-			extractDirectives(css, DISCARD).map((d) => d.span),
-		);
-		expect(problems.map((p) => p.message)).toEqual([
+		const { problems } = readSuppression(css, directiveSpans(css));
+		expect(messagesOf(problems)).toEqual([
 			'[RI-1040] Unreadable ri-disable comment "nonsense". Name one or more codes such as "RI-1124", separated by commas. The comment was ignored.',
 			'[RI-1040] ri-disable can\'t silence "RI-0001". RI-00xx and RI-20xx report a broken build or a broken call, not a style choice. The code was ignored.',
 		]);
@@ -397,32 +407,24 @@ describe("readSuppression", () => {
 });
 
 describe("pragma parsing", () => {
-	it("does not read `ri-disable-next-line` as the file-wide form", async () => {
-		// `ri-disable` needs whitespace after it, so the longer word cannot match
-		// the shorter pattern — otherwise every next-line comment would silence
-		// its code for the whole file.
-		expect(await codes(`/* ri-disable-next-line RI-1124 */\n${TWO}`)).toEqual(["RI-1124"]);
-	});
-
 	/**
 	 * Whether the comments in `body`, as a `@rounded` body, silence `code` about
 	 * the entry `text` starts, which the diagnostic spans.
 	 */
-	const silences = (body: string, code: RiCode, text: string): boolean => {
+	const silencesIn = (body: string, code: RiCode, text: string): boolean => {
 		const css = `@rounded {${body}}`;
-		const span = spanOf(css, text);
-		return readSuppression(css, [[0, css.length]]).suppression(diagnostic(code, "x", { span }));
+		return silences(css, code, spanOf(css, text));
 	};
 
 	it("names the entry that follows, skipping comments and blank lines", () => {
 		const body = "roof: 1px;\n/* ri-disable-next-line RI-1124 */\n\n/* why */\nfull: 30px;";
-		expect(silences(body, "RI-1124", "full: 30px;")).toBe(true);
-		expect(silences(body, "RI-1124", "roof: 1px;")).toBe(false);
+		expect(silencesIn(body, "RI-1124", "full: 30px;")).toBe(true);
+		expect(silencesIn(body, "RI-1124", "roof: 1px;")).toBe(false);
 	});
 
 	it("names a functional block", () => {
 		const body = "/* ri-disable-next-line RI-1035 */\nroof-minus-* { border-radius: 0; }";
-		expect(silences(body, "RI-1035", "roof-minus-* { border-radius: 0; }")).toBe(true);
+		expect(silencesIn(body, "RI-1035", "roof-minus-* { border-radius: 0; }")).toBe(true);
 	});
 
 	it.each([
@@ -526,8 +528,11 @@ describe("ri-disable on the scanned path", () => {
 		// The group stands at an offset in App.tsx that the directive's span holds,
 		// so a span read as the CSS's would land in it and be silenced.
 		const source = `${"\n".repeat(directive + 1)}${GROUP_IN_SOURCE}`;
-		expect(source.indexOf("hover:")).toBeLessThan(css.length);
-		expect(source.indexOf("hover:")).toBeGreaterThan(directive);
+		expectInOrder([
+			["the directive", directive],
+			["the group", source.indexOf("hover:")],
+			["the stylesheet's end", css.length],
+		]);
 		expect(withCode(await scanWith(css, source), "RI-1413")).toHaveLength(1);
 	});
 });

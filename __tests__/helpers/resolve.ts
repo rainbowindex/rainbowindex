@@ -6,27 +6,51 @@
  * `@apply` expansion, the class enumeration. A test that builds the request by
  * hand (`{ utility: "bg-info-200", value: null, negative: false }`) skips the
  * parser, its shorthands and the arbitrary-property and `-physical-` handling,
- * and depends on how the resolver happens to join a request back together. This
- * is the one place a test reaches the resolution entry, so a change to it is a
- * change here.
+ * and depends on how the resolver happens to join a request back together. A
+ * test whose subject is the request — how the dispatch reads one name split at
+ * any dash — resolves the one it built through {@link resolveRequest}, which
+ * reads the answer as a parse's is read. This is the one place a test reaches
+ * the resolution entry, so a change to it is a change here.
  */
 
+import type { Report } from "../../src/report.js";
 import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
-import type { CSSDeclaration, UtilityResult } from "../../src/utilities/result.js";
-import { type ResolvePolicy, resolveUtility } from "../../src/utilities/index.js";
+import { contextAt, type UtilityContext } from "../../src/utilities/context.js";
+import {
+	type ResolvePolicy,
+	type ResolveRequest,
+	resolveUtility,
+} from "../../src/utilities/index.js";
 import { parseUtility } from "../../src/utilities/parser.js";
-import { type Heard, heard, quiet } from "./diagnostics.js";
-import { defaultTheme } from "./theme.js";
-import { collect } from "../../src/report.js";
+import type { CSSDeclaration, UtilityResult } from "../../src/utilities/result.js";
+import { type Heard, hearing, quiet } from "./diagnostics.js";
+import { shippedDefaults } from "./theme.js";
 
-/** What resolving one utility class gave: its declarations, and every warning it raised. */
+/** One declaration a class emits, `[property, value]`; an important one reads `<value> !important`. */
+export type Emitted = readonly [property: string, value: string];
+
+/** `declaration` as {@link Emitted} writes it. */
+export const asEmitted = ({ property, value, important }: CSSDeclaration): Emitted => [
+	property,
+	important ? `${value} !important` : value,
+];
+
+/**
+ * What resolving one utility class gave: its declarations, and every warning it
+ * raised. The declarations are one list, {@link emitted}; the other fields are
+ * read off it.
+ */
 export interface ResolvedUtility extends Heard {
 	/**
-	 * What the class sets, property → value, in the order it sets them; a value
-	 * marked `!important` reads `<value> !important`. Null when nothing answers
-	 * the class. Covers the top-level declarations only: nested blocks and a
-	 * nested selector are on {@link result}. A property set twice keeps its last
-	 * value here and both in {@link declarations}.
+	 * What the class sets, in the order it sets it, a property set twice listed
+	 * twice. Null when nothing answers the class. Covers the top-level
+	 * declarations only: nested blocks and a nested selector are on
+	 * {@link result}.
+	 */
+	readonly emitted: readonly Emitted[] | null;
+	/**
+	 * {@link emitted} as a record, property → value: a property set twice keeps
+	 * its last value here. Null when nothing answers the class.
 	 */
 	readonly decls: Readonly<Record<string, string>> | null;
 	/** The properties set, in emission order, repeats kept. Empty when nothing answers. */
@@ -54,7 +78,7 @@ export interface ResolvedUtility extends Heard {
  */
 export function resolveClass(
 	cls: string,
-	theme: ResolvedTheme = defaultTheme(),
+	theme: ResolvedTheme = shippedDefaults(),
 	policy?: ResolvePolicy,
 ): ResolvedUtility {
 	const parsed = parseUtility(cls);
@@ -63,24 +87,50 @@ export function resolveClass(
 			`resolveClass() reads one utility; "${cls}" carries a variant or "!", which the compiler applies. Use compileClasses().`,
 		);
 	}
-	const warnings = collect();
-	const result = resolveUtility(parsed, theme, warnings, policy);
-	const declarations = result?.declarations ?? [];
+	return resolveRequest(parsed, theme, policy);
+}
+
+/**
+ * Resolve a request built by hand, as {@link resolveClass} resolves a parse:
+ * for a test of how the dispatch reads one request whatever the parser would
+ * make of the class — the same name split at another dash, say. Every warning
+ * is on the result.
+ */
+export function resolveRequest(
+	request: ResolveRequest,
+	theme: ResolvedTheme = shippedDefaults(),
+	policy?: ResolvePolicy,
+): ResolvedUtility {
+	const {
+		value: result,
+		warnings,
+		codes,
+	} = hearing((report) => resolveUtility(request, theme, report, policy));
+	const emitted = result?.declarations.map(asEmitted) ?? null;
 	return {
-		decls: result === null ? null : declarationRecord(declarations),
-		order: declarations.map((declaration) => declaration.property),
-		declarations,
+		emitted,
+		decls: emitted && Object.fromEntries(emitted),
+		order: emitted?.map(([property]) => property) ?? [],
+		declarations: result?.declarations ?? [],
 		result,
-		...heard(warnings),
+		warnings,
+		codes,
 	};
 }
 
-function declarationRecord(declarations: readonly CSSDeclaration[]): Record<string, string> {
-	const record: Record<string, string> = {};
-	for (const { property, value, important } of declarations) {
-		record[property] = important ? `${value} !important` : value;
-	}
-	return record;
+/**
+ * What the dispatch hands a resolver on `root` for `cls`: the class parsed,
+ * then cut at `root` (`contextAt`), as the dispatch cuts every class it reads.
+ * For a test of one reading on a root no row registers — a ladder on `x`, say.
+ * The reading says what it found to `report`: run it through `hearing`.
+ */
+export function resolverContext(
+	cls: string,
+	root: string,
+	report: Report,
+	theme: ResolvedTheme = shippedDefaults(),
+): UtilityContext {
+	return contextAt(root, { request: parseUtility(cls), theme, report });
 }
 
 /**
@@ -95,7 +145,7 @@ function declarationRecord(declarations: readonly CSSDeclaration[]): Record<stri
  */
 export function declsOf(
 	cls: string,
-	theme: ResolvedTheme = defaultTheme(),
+	theme: ResolvedTheme = shippedDefaults(),
 ): Readonly<Record<string, string>> | null {
 	const resolved = resolveClass(cls, theme);
 	return quiet(`declsOf("${cls}")`, "resolveClass()", resolved, resolved.decls);

@@ -12,17 +12,20 @@ import {
 	mergeTokenUsage,
 	recordTokenReferences,
 	type TokenUsage,
-} from "../theme/token-refs.js";
-import { classTokens } from "../chars.js";
+} from "../theme/tokens/token-refs.js";
+import { cssWords } from "../css/whitespace.js";
 import { type Diagnostic, stop } from "../diagnostics.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
 import { createRi } from "../merge/index.js";
-import { compareCodeUnits } from "../text.js";
 import type { SlotRegistration } from "../utilities/slots.js";
 import type { Report } from "../report.js";
 import { DiagnosticSink } from "../sink.js";
-import { compareRules, type OrderedRule } from "../cascade/ordering.js";
-import { type CompiledRule, compileClassMemo } from "./class-entry.js";
+import {
+	type ClassCompileEntry,
+	type CompiledRule,
+	compareEntries,
+	compileClassMemo,
+} from "./class-entry.js";
 import { SUPPORT_BLOCKS, type SupportBlock } from "./support-blocks.js";
 import { createThemeSnapshot } from "./theme-snapshot.js";
 
@@ -104,22 +107,6 @@ export function compileClasses(
 	{ authored, userCSS }: CompileInput,
 	report: Report,
 ): CompiledClasses {
-	// A bare string is iterable per-character, so it is read as a class list
-	// instead of compiling nothing, split as a class attribute is: on ASCII
-	// whitespace, as `ri()` and `@apply` split one too (`classTokens`).
-	const list = typeof classNames === "string" ? classTokens(classNames) : classNames;
-	if (list == null || typeof list[Symbol.iterator] !== "function") {
-		throw stop(
-			"RI-2008",
-			`compile() got a class list that isn't iterable (${typeof classNames}). Pass an iterable or a string.`,
-		);
-	}
-	if (!theme || typeof theme !== "object") {
-		throw stop(
-			"RI-2007",
-			`compile() got a theme that isn't an object (${typeof theme}). Pass a ResolvedTheme.`,
-		);
-	}
 	const result: CompiledClasses = Object.assign(createTokenUsage(), {
 		rules: [],
 		keyframes: [],
@@ -129,9 +116,9 @@ export function compileClasses(
 	const seen = new Set<string>();
 	const support = new Set<SupportBlock>();
 	/** The entries that have a rule, which hold the key the rules are sorted by. */
-	const ruled: Array<OrderedRule & { readonly rule: CompiledRule }> = [];
+	const ruled: Extract<ClassCompileEntry, { kind: "rule" }>[] = [];
 
-	for (const raw of list) {
+	for (const raw of classNames) {
 		if (seen.has(raw)) continue;
 		seen.add(raw);
 
@@ -159,9 +146,8 @@ export function compileClasses(
 		}
 	}
 
-	// The emitted order (cascade key, then selector), so scan/glob order never
-	// reaches the output. Two rules it leaves equal break on their text.
-	ruled.sort((a, b) => compareRules(a, b) || compareCodeUnits(a.rule.css, b.rule.css));
+	// The emitted order, so scan/glob order never reaches the output.
+	ruled.sort(compareEntries);
 	for (const { rule } of ruled) result.rules.push(rule);
 
 	// The user's own CSS is demand like a class is: a `var(--text-lg)` written
@@ -196,7 +182,7 @@ export function compileClasses(
  * instances is keyed by theme object or by an object a theme holds, and
  * read-only once built: the per-class compile memo, the variant memo and the
  * theme's merge snapshot, each a pure function of its key.
- * `analyzeProjectCSSMemo` (compile/analyze.ts) states the contract that makes
+ * `keptThemeAnalysis` (compile/analyze.ts) states the contract that makes
  * that sound. Nothing `compile()` returns aliases them, so a result may be
  * mutated freely. The pipeline resolves Google Fonts metadata before `compile()`
  * runs, and what is handed in here is the resulting theme.
@@ -226,8 +212,25 @@ export function createCompiler(): {
 			theme: ResolvedTheme,
 			options: CompileOptions = {},
 		): CompilationResult {
+			// Untyped callers reach here, so what they pass is checked here. A bare
+			// string is iterable per-character, so it is read as a class list instead
+			// of compiling nothing, split as a class attribute is: on ASCII
+			// whitespace, as `ri()` and `@apply` split one too (`cssWords`).
+			const list = typeof classNames === "string" ? cssWords(classNames) : classNames;
+			if (list == null || typeof list[Symbol.iterator] !== "function") {
+				throw stop(
+					"RI-2008",
+					`compile() got a class list that isn't iterable (${typeof classNames}). Pass an iterable or a string.`,
+				);
+			}
+			if (!theme || typeof theme !== "object") {
+				throw stop(
+					"RI-2007",
+					`compile() got a theme that isn't an object (${typeof theme}). Pass a ResolvedTheme.`,
+				);
+			}
 			const sink = new DiagnosticSink();
-			const compiled = compileClasses(classNames, theme, settled(options), sink);
+			const compiled = compileClasses(list, theme, settled(options), sink);
 			latest = theme;
 			return { ...compiled, diagnostics: [...sink.diagnostics] };
 		},

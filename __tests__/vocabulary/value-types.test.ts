@@ -7,12 +7,13 @@
  *   exponent, no hex — what `Number()` would also have accepted.
  * - On a family whose arbitrary value is either its own value or its colour,
  *   the value's type decides which, inferred the way Tailwind 4.3.3 infers it.
- *   The tables below were recorded from Tailwind 4.3.3's own compiler.
+ *   The tables (tailwind-values.ts) were recorded from Tailwind 4.3.3's own
+ *   compiler.
  *
  * This file holds the engine to Tailwind. `ri()` is held to the engine by
- * merge/merge-parity-props.test.ts, which sweeps every value column here, and
- * every type hint, on every root; what is left here of `ri()` is the merges a
- * person writes.
+ * merge/merge-parity-props.test.ts, which sweeps every value of those tables
+ * and every type hint, on every root; what is left here of `ri()` is the
+ * merges a person writes.
  */
 
 import { describe, expect, it, test } from "vitest";
@@ -20,10 +21,16 @@ import { ARBITRARY_TYPE_HINTS } from "../../src/vocabulary/arbitrary.js";
 import type { NON_COLOR_TYPES } from "../../src/vocabulary/value-types.js";
 import { cssWarnings } from "../helpers/css-parse.js";
 import { riFor } from "../helpers/merge.js";
-import { presetTheme } from "../helpers/preset.js";
 import { declsOf, resolveClass } from "../helpers/resolve.js";
-import { emits } from "../helpers/rows.js";
+import { emits, emitted } from "../helpers/rows.js";
+import { presetTheme } from "../helpers/shipped-styles.js";
 import { themeOf } from "../helpers/theme.js";
+import {
+	type Reading,
+	TAILWIND_READS,
+	TAILWIND_WIDTH,
+	type WidthTypes,
+} from "./tailwind-values.js";
 
 /** The properties `cls` sets, in order, or none when it emits nothing. */
 const propertiesOf = (cls: string, theme = THEME): string[] => [...resolveClass(cls, theme).order];
@@ -36,23 +43,24 @@ const ri = riFor(THEME);
 describe("a number is a number the way CSS writes one", () => {
 	const theme = presetTheme("@fluid { min: 20rem; max: 80rem; }");
 
-	test.each([
-		"rotate-Infinity",
-		"rotate-1e2",
-		"rotate-0x10",
-		"-rotate--1",
-		"scale-1e2",
-		"scale-Infinity",
-		"skew-x-0x10",
-		"p-fluid-1e2",
-		"from-1e2%",
-		"from-0x10%",
-		"from-%",
-		"mask-t-from-%",
-		"mask-t-from-1e2%",
-	])("%s emits nothing", (cls) => {
-		expect(resolveClass(cls, theme)).toMatchObject({ decls: null, warnings: [] });
-	});
+	emits(
+		[
+			"rotate-Infinity",
+			"rotate-1e2",
+			"rotate-0x10",
+			"-rotate--1",
+			"scale-1e2",
+			"scale-Infinity",
+			"skew-x-0x10",
+			"p-fluid-1e2",
+			"from-1e2%",
+			"from-0x10%",
+			"from-%",
+			"mask-t-from-%",
+			"mask-t-from-1e2%",
+		].map((cls) => [cls, null] as const),
+		theme,
+	);
 
 	test("the underscore decimal reads as the dot one, as it does on the spacing scale", () => {
 		expect(declsOf("rotate-1_5", theme)).toEqual(declsOf("rotate-1.5", theme));
@@ -64,110 +72,178 @@ describe("a number is a number the way CSS writes one", () => {
 		["from-50%", "--ri-gradient-from-position", "50%"],
 		["mask-t-from-5.5%", "--ri-mask-top-from-position", "5.5%"],
 	])("%s still compiles, writing %s first", (cls, property, value) => {
-		const { order, decls } = resolveClass(cls, theme);
-		expect(order[0]).toBe(property);
-		expect(decls?.[property]).toBe(value);
+		expect(emitted(cls, theme)?.[0]).toEqual([property, value]);
 	});
 });
 
 // ---------------------------------------------------------------------------
-// A width or a colour
+// A value of its own, or a colour
 // ---------------------------------------------------------------------------
 
-/** `width`, `color`, or null when the class emits nothing. */
-type Side = "width" | "color" | null;
-
-function sideOf(property: string): Side {
-	if (/-(?:width|thickness)$/.test(property)) return "width";
-	if (/-color$/.test(property) || property === "stroke") return "color";
-	return null;
+/** One column of a Tailwind table: how the family that reads by `key` reads each value. */
+function column<K extends string>(
+	table: Readonly<Record<string, Readonly<Record<K, Reading>>>>,
+	key: K,
+): Readonly<Record<string, Reading>> {
+	return Object.fromEntries(Object.entries(table).map(([value, reads]) => [value, reads[key]]));
 }
-
-/** The one side a list of properties sets, or null when it sets none. */
-function sideIn(properties: readonly string[], what: string): Side {
-	const sides = new Set(properties.map(sideOf).filter(Boolean));
-	expect(sides.size, `${what} sets one side`).toBeLessThanOrEqual(1);
-	return [...sides][0] ?? null;
-}
-
-type WidthFamily = "border" | "outline" | "stroke" | "decoration";
-type Inferred = "w" | "c";
 
 /**
- * Tailwind 4.3.3, per value and family: `w` when the class sets the width, `c`
- * the colour. Every border side reads its value as `border` does.
+ * A family that reads an arbitrary value two ways, and the property each reading
+ * writes. The pair is what makes the reading observable: `text-[20px]` writes
+ * `font-size` and `text-[red]` writes `color`, and no value writes both.
  */
-// biome-ignore format: a table reads as a table.
-const TAILWIND_WIDTH: Readonly<Record<string, Readonly<Record<WidthFamily, Inferred>>>> = {
-	"[2]":                       { border: "w", outline: "w", stroke: "w", decoration: "c" },
-	"[1.5]":                     { border: "w", outline: "w", stroke: "w", decoration: "c" },
-	"[0]":                       { border: "w", outline: "w", stroke: "w", decoration: "c" },
-	"[2px]":                     { border: "w", outline: "w", stroke: "w", decoration: "w" },
-	"[.5px]":                    { border: "w", outline: "w", stroke: "w", decoration: "w" },
-	"[1px_2px]":                 { border: "w", outline: "c", stroke: "c", decoration: "c" },
-	"[2px_thin]":                { border: "w", outline: "c", stroke: "c", decoration: "c" },
-	"[thin]":                    { border: "w", outline: "c", stroke: "c", decoration: "c" },
-	"[50%]":                     { border: "c", outline: "w", stroke: "w", decoration: "w" },
-	"[calc(1px*2)]":             { border: "w", outline: "w", stroke: "w", decoration: "w" },
-	"[min(1px,2px)]":            { border: "w", outline: "w", stroke: "w", decoration: "w" },
-	"[10deg]":                   { border: "c", outline: "c", stroke: "c", decoration: "c" },
-	"[url(/a.png)]":             { border: "c", outline: "c", stroke: "c", decoration: "c" },
-	"[red]":                     { border: "c", outline: "c", stroke: "c", decoration: "c" },
-	"[currentcolor]":            { border: "c", outline: "c", stroke: "c", decoration: "c" },
-	"[#fff]":                    { border: "c", outline: "c", stroke: "c", decoration: "c" },
-	"[rgb(calc(255*1)_0_0)]":    { border: "c", outline: "c", stroke: "c", decoration: "c" },
-	"[light-dark(white,black)]": { border: "c", outline: "c", stroke: "c", decoration: "c" },
-	"[var(--x)]":                { border: "c", outline: "c", stroke: "c", decoration: "c" },
-	"(--x)":                     { border: "c", outline: "c", stroke: "c", decoration: "c" },
-	"[1px_solid_red]":           { border: "c", outline: "c", stroke: "c", decoration: "c" },
-	"[0_0_2px_#fff]":            { border: "c", outline: "c", stroke: "c", decoration: "c" },
-	"[length:var(--x)]":         { border: "w", outline: "w", stroke: "w", decoration: "w" },
-	"(length:--x)":              { border: "w", outline: "w", stroke: "w", decoration: "w" },
-	"[color:var(--x)]":          { border: "c", outline: "c", stroke: "c", decoration: "c" },
-	"(color:--x)":               { border: "c", outline: "c", stroke: "c", decoration: "c" },
-};
+interface Family {
+	readonly root: string;
+	/** The property the family's own value writes — its size, position, width or shadow. */
+	readonly value: string;
+	/** The property its color writes. */
+	readonly color: string;
+	/** How Tailwind 4.3.3 reads each unhinted value: a column of a table above. */
+	readonly reads: Readonly<Record<string, Reading>>;
+	/**
+	 * The hints Tailwind 4.3.3 reads as the family's own value, sending every
+	 * other one to the color — its own list for the family, which NON_COLOR_TYPES
+	 * records. `undefined` for a shadow family: there every hint but `color` is
+	 * the shadow.
+	 */
+	readonly types?: keyof typeof NON_COLOR_TYPES;
+}
 
-/** Each width-or-colour root, and the family whose reading it shares. */
-const WIDTH_ROOTS: ReadonlyArray<readonly [root: string, family: WidthFamily]> = [
-	["border", "border"],
-	["border-t", "border"],
-	["border-x", "border"],
-	["border-s", "border"],
-	["outline", "outline"],
-	["stroke", "stroke"],
-	["decoration", "decoration"],
+/** A width-or-colour family: its column is the one its type list names. */
+const widthFamily = (root: string, value: string, color: string, types: WidthTypes): Family => ({
+	root,
+	value,
+	color,
+	types,
+	reads: column(TAILWIND_WIDTH, types),
+});
+
+const FAMILIES: readonly Family[] = [
+	widthFamily("border", "border-width", "border-color", "border"),
+	widthFamily("border-t", "border-block-start-width", "border-block-start-color", "border"),
+	widthFamily("border-x", "border-inline-width", "border-inline-color", "border"),
+	widthFamily("border-s", "border-inline-start-width", "border-inline-start-color", "border"),
+	widthFamily("outline", "outline-width", "outline-color", "outline"),
+	widthFamily("stroke", "stroke-width", "stroke", "stroke"),
+	widthFamily("decoration", "text-decoration-thickness", "text-decoration-color", "decoration"),
+	{
+		root: "text",
+		value: "font-size",
+		color: "color",
+		reads: column(TAILWIND_READS, "size"),
+		types: "text",
+	},
+	{
+		root: "from",
+		value: "--ri-gradient-from-position",
+		color: "--ri-gradient-from",
+		reads: column(TAILWIND_READS, "size"),
+		types: "gradient-stop",
+	},
+	{
+		root: "via",
+		value: "--ri-gradient-via-position",
+		color: "--ri-gradient-via",
+		reads: column(TAILWIND_READS, "size"),
+		types: "gradient-stop",
+	},
+	{
+		root: "to",
+		value: "--ri-gradient-to-position",
+		color: "--ri-gradient-to",
+		reads: column(TAILWIND_READS, "size"),
+		types: "gradient-stop",
+	},
+	{
+		root: "ring",
+		value: "--ri-ring-shadow",
+		color: "--ri-ring-color",
+		reads: column(TAILWIND_READS, "width"),
+		types: "ring",
+	},
+	{
+		root: "inset-ring",
+		value: "--ri-inset-ring-shadow",
+		color: "--ri-inset-ring-color",
+		reads: column(TAILWIND_READS, "width"),
+		types: "ring",
+	},
+	{
+		root: "ring-offset",
+		value: "--ri-ring-offset-width",
+		color: "--ri-ring-offset-color",
+		reads: column(TAILWIND_READS, "width"),
+		types: "ring",
+	},
+	{
+		root: "shadow",
+		value: "--ri-shadow",
+		color: "--ri-shadow-color",
+		reads: column(TAILWIND_READS, "shadow"),
+	},
+	{
+		root: "inset-shadow",
+		value: "--ri-inset-shadow",
+		color: "--ri-inset-shadow-color",
+		reads: column(TAILWIND_READS, "shadow"),
+	},
+	{
+		root: "text-shadow",
+		value: "text-shadow",
+		color: "--ri-text-shadow-color",
+		reads: column(TAILWIND_READS, "shadow"),
+	},
+	{
+		root: "drop-shadow",
+		value: "--ri-drop-shadow",
+		color: "--ri-drop-shadow-color",
+		reads: column(TAILWIND_READS, "shadow"),
+	},
 ];
+
+/** The family `root` names. */
+function familyOf(root: string): Family {
+	const family = FAMILIES.find((candidate) => candidate.root === root);
+	if (family === undefined) throw new Error(`no family is rooted at ${root}`);
+	return family;
+}
 
 /**
  * Where this engine reads a value differently, on purpose. A bare number is a
  * decoration's thickness, as `decoration-2` is; Tailwind writes it into
  * `text-decoration-color`.
  */
-const DEVIATIONS: Readonly<Record<string, Side>> = {
-	"decoration-[2]": "width",
-	"decoration-[1.5]": "width",
-	"decoration-[0]": "width",
+const DEVIATIONS: Readonly<Record<string, Reading>> = {
+	"decoration-[2]": "v",
+	"decoration-[1.5]": "v",
+	"decoration-[0]": "v",
 };
 
-describe("an arbitrary value on a width-or-color family", () => {
-	describe.each(WIDTH_ROOTS)("%s", (root, family) => {
-		test.each(Object.entries(TAILWIND_WIDTH))(
-			`${root}-%s sets the side Tailwind infers`,
-			(value, inferred) => {
-				const cls = `${root}-${value}`;
-				const expected: Side = DEVIATIONS[cls] ?? (inferred[family] === "w" ? "width" : "color");
-				expect(sideIn(propertiesOf(cls), `${cls} in the engine`), cls).toBe(expected);
-			},
-		);
-	});
+/** Which of the family's two properties `cls` writes, failing unless it writes exactly one. */
+function readingOf(cls: string, family: Family): Reading {
+	const properties = propertiesOf(cls);
+	const value = properties.includes(family.value);
+	const color = properties.includes(family.color);
+	expect(
+		[value, color],
+		`${cls} must write exactly one of ${family.value} / ${family.color}, wrote [${properties.join(", ")}]`,
+	).toEqual([!color, !value]);
+	return value ? "v" : "c";
+}
 
+describe("an arbitrary value on a width-or-color family", () => {
 	it("keeps a hint other than `color` on the width, and `color` on the color", () => {
 		// `border-[length:1rem]` is the documented example; Tailwind sends a hint
 		// its list does not name (`[number:2]`) to the color.
-		for (const cls of ["border-[number:2]", "outline-[line-width:thin]", "stroke-[any:2]"]) {
-			expect(sideIn(propertiesOf(cls), cls), cls).toBe("width");
+		for (const [root, value, reading] of [
+			["border", "[number:2]", "v"],
+			["outline", "[line-width:thin]", "v"],
+			["stroke", "[any:2]", "v"],
+			["border", "[color:2px]", "c"],
+		]) {
+			expect(readingOf(`${root}-${value}`, familyOf(root))).toBe(reading);
 		}
-		expect(sideIn(propertiesOf("border-[color:2px]"), "border-[color:2px]")).toBe("color");
 	});
 
 	// A bare number compiles to the width Tailwind writes.
@@ -180,13 +256,11 @@ describe("an arbitrary value on a width-or-color family", () => {
 	];
 	emits(BARE_WIDTHS, THEME);
 
-	it("writes those widths as CSS that parses, and keeps a url on the color", () => {
+	it("writes those widths as CSS that parses", () => {
 		const css = BARE_WIDTHS.flatMap(([, decls]) => Object.entries(decls)).map(
 			([property, value]) => `${property}: ${value}`,
 		);
 		expect(cssWarnings(`.a { ${css.join("; ")} }`)).toEqual([]);
-		// `border-[url(…)]` is no width, so it stays the color.
-		expect(sideIn(propertiesOf("border-[url(/a.png)]"), "border-[url(/a.png)]")).toBe("color");
 	});
 
 	it("merges the width with the width and the color with the color", () => {
@@ -244,154 +318,14 @@ describe("a text value hinted as a length", () => {
 // The whole value-or-color surface, swept
 // ---------------------------------------------------------------------------
 
-/**
- * How Tailwind 4.3.3 reads an unhinted arbitrary value on a family with a
- * value of its own beside its colour — one of three rules:
- *
- * - `size`: text and the gradient stops take a length or a percentage;
- * - `width`: the ring families take a length only, so `[50%]` and `[0]` are
- *   the color;
- * - `shadow`: the shadow families have no type to infer — their value is a
- *   whole shadow — so only a value that reads as a color is the color.
- */
-type ValueRule = "size" | "width" | "shadow";
-
-/**
- * A family that reads an arbitrary value two ways, and the property each reading
- * writes. The pair is what makes the reading observable: `text-[20px]` writes
- * `font-size` and `text-[red]` writes `color`, and no value writes both.
- */
-interface Family {
-	readonly root: string;
-	readonly rule: ValueRule;
-	/** The property the family's own value writes — its size, position or width. */
-	readonly value: string;
-	/** The property its color writes. */
-	readonly color: string;
-	/**
-	 * The hints Tailwind 4.3.3 reads as the family's own value, sending every
-	 * other one to the color — its own list for the family, which NON_COLOR_TYPES
-	 * records. `undefined` for a shadow family: there every hint but `color` is
-	 * the shadow.
-	 */
-	readonly types?: keyof typeof NON_COLOR_TYPES;
-}
-
-const FAMILIES: readonly Family[] = [
-	{ root: "text", rule: "size", value: "font-size", color: "color", types: "text" },
-	{
-		root: "from",
-		rule: "size",
-		value: "--ri-gradient-from-position",
-		color: "--ri-gradient-from",
-		types: "gradient-stop",
-	},
-	{
-		root: "via",
-		rule: "size",
-		value: "--ri-gradient-via-position",
-		color: "--ri-gradient-via",
-		types: "gradient-stop",
-	},
-	{
-		root: "to",
-		rule: "size",
-		value: "--ri-gradient-to-position",
-		color: "--ri-gradient-to",
-		types: "gradient-stop",
-	},
-	{
-		root: "ring",
-		rule: "width",
-		value: "--ri-ring-shadow",
-		color: "--ri-ring-color",
-		types: "ring",
-	},
-	{
-		root: "inset-ring",
-		rule: "width",
-		value: "--ri-inset-ring-shadow",
-		color: "--ri-inset-ring-color",
-		types: "ring",
-	},
-	{
-		root: "ring-offset",
-		rule: "width",
-		value: "--ri-ring-offset-width",
-		color: "--ri-ring-offset-color",
-		types: "ring",
-	},
-	{ root: "shadow", rule: "shadow", value: "--ri-shadow", color: "--ri-shadow-color" },
-	{
-		root: "inset-shadow",
-		rule: "shadow",
-		value: "--ri-inset-shadow",
-		color: "--ri-inset-shadow-color",
-	},
-	{ root: "text-shadow", rule: "shadow", value: "text-shadow", color: "--ri-text-shadow-color" },
-	{
-		root: "drop-shadow",
-		rule: "shadow",
-		value: "--ri-drop-shadow",
-		color: "--ri-drop-shadow-color",
-	},
-];
-
-type Reading = "v" | "c";
-
-/**
- * Tailwind 4.3.3, per value and rule: `v` when the class writes the family's
- * own value, `c` when it writes the color. Recorded cell by cell from
- * Tailwind's own compiler, for every family under each rule. `[canvas]` is
- * here because a system color is a bare name too, the kind a color list is easy
- * to leave out.
- */
-// biome-ignore format: a table reads as a table.
-const TAILWIND_READS: Readonly<Record<string, Readonly<Record<ValueRule, Reading>>>> = {
-	"[2]":                       { size: "c", width: "c", shadow: "v" },
-	"[0]":                       { size: "c", width: "c", shadow: "v" },
-	"[2px]":                     { size: "v", width: "v", shadow: "v" },
-	"[50%]":                     { size: "v", width: "c", shadow: "v" },
-	"[calc(1px*2)]":             { size: "v", width: "v", shadow: "v" },
-	"[10deg]":                   { size: "c", width: "c", shadow: "v" },
-	"[1px_2px]":                 { size: "c", width: "c", shadow: "v" },
-	"[thin]":                    { size: "c", width: "c", shadow: "v" },
-	"[url(/a.png)]":             { size: "c", width: "c", shadow: "v" },
-	"[red]":                     { size: "c", width: "c", shadow: "c" },
-	"[currentcolor]":            { size: "c", width: "c", shadow: "c" },
-	"[transparent]":             { size: "c", width: "c", shadow: "c" },
-	"[tomato]":                  { size: "c", width: "c", shadow: "c" },
-	"[canvas]":                  { size: "c", width: "c", shadow: "c" },
-	"[#fff]":                    { size: "c", width: "c", shadow: "c" },
-	"[rgb(0_0_0)]":              { size: "c", width: "c", shadow: "c" },
-	"[light-dark(white,black)]": { size: "c", width: "c", shadow: "c" },
-	"[var(--x)]":                { size: "c", width: "c", shadow: "v" },
-	"(--x)":                     { size: "c", width: "c", shadow: "v" },
-	"[1px_solid_red]":           { size: "c", width: "c", shadow: "v" },
-	"[0_0_2px_#fff]":            { size: "c", width: "c", shadow: "v" },
-	"[0_0_2px_red]":             { size: "c", width: "c", shadow: "v" },
-};
-
-/** Which of the family's two properties this set of properties writes. */
-function readingIn(properties: readonly string[], family: Family, from: string): Reading {
-	const value = properties.includes(family.value);
-	const color = properties.includes(family.color);
-	expect(
-		[value, color],
-		`${from} must write exactly one of ${family.value} / ${family.color}, wrote [${properties.join(", ")}]`,
-	).toEqual([!color, !value]);
-	return value ? "v" : "c";
-}
-
 describe("an arbitrary value on a value-or-color family", () => {
 	describe.each(FAMILIES.map((family) => [family.root, family] as const))("%s", (root, family) => {
-		test.each(Object.entries(TAILWIND_READS))(
+		test.each(Object.entries(family.reads))(
 			`${root}-%s reads the way Tailwind reads it`,
 			(value, reads) => {
 				const cls = `${root}-${value}`;
-				const emitted = propertiesOf(cls);
-				expect(emitted.length, `${cls} compiles to something`).toBeGreaterThan(0);
-				expect(readingIn(emitted, family, `${cls} in the engine`)).toBe(reads[family.rule]);
+				expect(propertiesOf(cls).length, `${cls} compiles to something`).toBeGreaterThan(0);
+				expect(readingOf(cls, family)).toBe(DEVIATIONS[cls] ?? reads);
 			},
 		);
 	});
@@ -420,12 +354,11 @@ describe("an arbitrary value on a value-or-color family", () => {
 			for (const hint of ARBITRARY_TYPE_HINTS) {
 				for (const cls of hintSpellings(family.root, hint)) {
 					const expected = hint === "color" ? "c" : "v";
-					const emitted = propertiesOf(cls);
-					if (emitted.length === 0) {
+					if (propertiesOf(cls).length === 0) {
 						wrong.push(`${cls} compiles to nothing`);
 						continue;
 					}
-					const engine = readingIn(emitted, family, `${cls} in the engine`);
+					const engine = readingOf(cls, family);
 					if (engine !== expected) wrong.push(`${cls} engine=${engine} want=${expected}`);
 				}
 			}
@@ -485,9 +418,7 @@ describe("an arbitrary value on a value-or-color family", () => {
 		["via-[red]", "--ri-gradient-via", "red"],
 		["to-[tomato]", "--ri-gradient-to", "tomato"],
 	])("%s is the stop colour, not its position, with the stop list after it", (cls, slot, color) => {
-		const { order, decls } = resolveClass(cls, THEME);
-		expect(order[0]).toBe(slot);
-		expect(decls?.[slot]).toBe(color);
+		expect(emitted(cls, THEME)?.[0]).toEqual([slot, color]);
 	});
 
 	it("reads /modifier on an untyped custom property as the color's alpha, in both spellings", () => {
@@ -552,25 +483,25 @@ describe("an arbitrary value on a value-or-color family", () => {
  * they decline. A bracket on `bg-` that is an image is the background image.
  */
 describe("the color-only families", () => {
-	it.each(["bg", "accent", "caret", "fill", "placeholder", "divide"])(
-		"%s declines a plain length or a non-color hint",
-		(root) => {
-			for (const value of ["[3px]", "[50%]", "[length:var(--x)]", "(length:--x)", "[-4vh]"]) {
-				expect(resolveClass(`${root}-${value}`), `${root}-${value}`).toMatchObject({
-					decls: null,
-					warnings: [],
-				});
-			}
-			for (const value of ["[red]", "[#fff]", "[rgb(0_0_0)]", "[color:var(--x)]", "(--x)"]) {
-				expect(declsOf(`${root}-${value}`), `${root}-${value}`).not.toBeNull();
-			}
-		},
+	const ROOTS = ["bg", "accent", "caret", "fill", "placeholder", "divide"];
+
+	// A plain length, or a hint that names no colour, is no colour.
+	emits(
+		ROOTS.flatMap((root) =>
+			["[3px]", "[50%]", "[length:var(--x)]", "(length:--x)", "[-4vh]"].map(
+				(value) => [`${root}-${value}`, null] as const,
+			),
+		),
 	);
 
+	it.each(ROOTS)("%s takes a colour in every spelling", (root) => {
+		for (const value of ["[red]", "[#fff]", "[rgb(0_0_0)]", "[color:var(--x)]", "(--x)"]) {
+			expect(declsOf(`${root}-${value}`), `${root}-${value}`).not.toBeNull();
+		}
+	});
+
 	it("declines a non-color type", () => {
-		// A hint naming no type at all asks for a reading nothing has: one gate in
-		// resolveUtility, held over every root in utilities/arbitrary.test.ts
-		// ("what no root reads").
+		// A hint naming no type at all asks for a reading nothing has.
 		expect(declsOf("bg-[any:red]")).toBeNull();
 		// And `color` is still the hint that forces one.
 		expect(declsOf("bg-[color:red]")).toEqual({ "background-color": "red" });

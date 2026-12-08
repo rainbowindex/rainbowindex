@@ -1,24 +1,27 @@
 /**
  * The PostCSS plugin as a project registers it: the options it checks when it
  * is created, when it activates and when it leaves a stylesheet alone, what a
- * Vite config does with it, the CSS functions and `&` it compiles in the user's
- * own rules, and how a failure reaches the bundler.
+ * Vite config does with it, the CSS functions it compiles in the user's own
+ * rules, where a diagnostic about the tree stands, and how a failure reaches the
+ * bundler.
  *
  * The plugin's other subjects have files of their own: postcss-rebuild (watched
  * rebuilds), postcss-imports, postcss-referencing (a stylesheet that only
  * applies classes, `@reference` included), postcss-entry-kind and postcss-decide
- * (which compile a stylesheet asks for).
+ * (which compile a stylesheet asks for). The refusal of an option it cannot use
+ * is every integration's, so options.test.ts holds it; what an `@apply` in the
+ * user's own rules expands to is apply/expansion.test.ts's.
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { relative } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import { BRAND_COLOR, BRAND_THEME } from "../helpers/fixture-css.js";
 import { compileScannedProject } from "../../src/compile/scan.js";
 import { DiagnosticError, diagnostic } from "../../src/diagnostics.js";
 import rainbowindex, { type RainbowIndexOptions } from "../../src/integrations/postcss/index.js";
-import { type OptionFields, readOptions } from "../../src/integrations/options.js";
-import { compiledAs, declared } from "../helpers/compiled-css.js";
-import { runPostcss } from "../helpers/postcss.js";
-import { ACTIVATE, testProject } from "../helpers/test-project.js";
+import { compiledAs, declarationsOf, declared } from "../helpers/compiled-css.js";
+import { postcssSession, runPostcss } from "../helpers/postcss.js";
+import { entry, quietProject, testProject } from "../helpers/test-project.js";
 import { throwsDiagnostic } from "../helpers/diagnostics.js";
 
 // The real scan, observed: the failure-wrapping cases make it reject, which no
@@ -26,12 +29,12 @@ import { throwsDiagnostic } from "../helpers/diagnostics.js";
 vi.mock("../../src/compile/scan.js", async (original) =>
 	(await import("./observed-scan.js")).observeScan(await original()),
 );
-beforeEach(() => {
-	vi.mocked(compileScannedProject).mockClear();
-});
 
 /** An empty project, so the scan adds nothing to what a test compiles. */
 const cwd = testProject();
+
+/** The plugin over {@link cwd}, one processor for every run. */
+const compile = postcssSession({ cwd });
 
 /**
  * The plugin made with `options` as a JavaScript config hands them over —
@@ -44,34 +47,19 @@ describe("PostCSS plugin — the options it is created with", () => {
 		expect(create({ cwd, aliases: undefined, sources: undefined })).not.toThrow();
 	});
 
-	it("ties each option to a row of its own type", () => {
-		const rows: OptionFields<{ a?: readonly string[]; b?: string }> = {
-			a: "string[]",
-			// @ts-expect-error — a string option cannot take the row of a list
-			b: "string[]",
-		};
-		expect(readOptions({ a: ["x"] }, rows, "test option")).toEqual({ a: ["x"] });
+	it("takes a relative cwd, read from the directory the build runs in, and an empty one as none", async () => {
+		const relativeCwd = relative(process.cwd(), cwd);
+		expect(create({ cwd: relativeCwd })).not.toThrow();
+		expect(create({ cwd: "" })).not.toThrow();
+		const { codes } = await runPostcss(entry(), { cwd: relativeCwd, sources: ["src/**\0.tsx"] });
+		expect(codes).toEqual(["RI-1404", "RI-1401"]);
 	});
 
-	it("reads an alias map with each key as the specifier it names, the first of two winning", () => {
-		// Parsed, not only checked: a consumer reads the keys as the project model
-		// keys them, with no second pass of its own.
-		const fields: OptionFields<{ aliases?: Readonly<Record<string, string>> }> = {
-			aliases: "alias map",
-		};
-		const given = { aliases: { "~/": "./first", "~": "./second", "@": "./src" } };
-		expect(readOptions(given, fields, "test option")).toEqual({
-			aliases: { "~": "./first", "@": "./src" },
-		});
-	});
-
+	// A misspelt key and a `cwd` of another type are every integration's
+	// (options.test.ts); these are the values only this plugin's options take.
 	it.each([
-		["a cwd that is not a string", { cwd: 42 }, /"cwd" must be an absolute path/],
-		["an empty cwd", { cwd: "" }, /"cwd" must be an absolute path/],
-		["a cwd holding a null byte", { cwd: "/tmp/no\0pe" }, /"cwd" must be an absolute path/],
-		["a relative cwd", { cwd: "relative/dir" }, /"cwd" must be an absolute path/],
+		["a cwd holding a null byte", { cwd: "/tmp/no\0pe" }, /"cwd" must be a path/],
 		["sources that are a string", { sources: "src/**" }, /"sources" must be an array of strings/],
-		["a misspelt option", { source: ["src/**"] }, /"source" isn't a/],
 	])("refuses %s with RI-0002 where it is created", (_what, options, message) => {
 		expect(create(options)).toThrow(throwsDiagnostic("RI-0002", message));
 	});
@@ -85,10 +73,10 @@ describe("PostCSS plugin — the options it is created with", () => {
 		expect(create({ cwd, aliases })).toThrow(throwsDiagnostic("RI-0002", '"aliases" must be'));
 	});
 
-	it("warns RI-1015 for an unusable @source pattern instead of failing the build", async () => {
-		const { codes } = await runPostcss(ACTIVATE, { cwd, sources: ["src/**/*\0.tsx"] });
+	it("warns RI-1404 for an unusable `sources` pattern instead of failing the build", async () => {
+		const { codes } = await runPostcss(entry(), { cwd, sources: ["src/**/*\0.tsx"] });
 		// And RI-1401: with that pattern dropped, the empty project has nothing to scan.
-		expect(codes).toEqual(["RI-1015", "RI-1401"]);
+		expect(codes).toEqual(["RI-1404", "RI-1401"]);
 	});
 });
 
@@ -137,14 +125,14 @@ describe("PostCSS plugin — import aliases", () => {
 
 describe("PostCSS plugin — activation and limits", () => {
 	it("leaves CSS without an activating import untouched", async () => {
-		const { css } = await runPostcss(`.x { color: red; }`, { cwd });
+		const { css } = await compile(`.x { color: red; }`);
 		expect(css).toBe(`.x { color: red; }`);
 		expect(compileScannedProject).not.toHaveBeenCalled();
 	});
 
 	it("warns RI-1019 and skips input past the 5 MB directive limit", async () => {
 		const filler = `/* ${"x".repeat(5_242_880)} */\n`;
-		const { css, codes } = await runPostcss(`${ACTIVATE}${filler}.x { color: red; }`, { cwd });
+		const { css, codes } = await compile(entry(`${filler}.x { color: red; }`));
 		expect(codes).toEqual(["RI-1019"]);
 		// Nothing was generated, and the activating import survives untouched.
 		expect(css).toContain('@import "rainbowindex"');
@@ -154,9 +142,8 @@ describe("PostCSS plugin — activation and limits", () => {
 	it("takes out an activating import written in any case, as CSS reads an @import", async () => {
 		// `@IMPORT` is an import to CSS and to the bundler that reads what is left;
 		// left in, it would ask that bundler for a stylesheet named `rainbowindex`.
-		const { css, codes } = await runPostcss(
+		const { css, codes } = await compile(
 			`${BRAND_THEME}@IMPORT "rainbowindex";\n.a { color: red; }\n`,
-			{ cwd },
 		);
 		// RI-1401 alone: the empty project has nothing to scan.
 		expect(codes).toEqual(["RI-1401"]);
@@ -187,54 +174,41 @@ describe("PostCSS plugin — what a Vite config does with it", () => {
 		// `config`/`name` are never dispatched by PostCSS (it only fires visitor
 		// keys derived from node names), so a real run must succeed and, notably,
 		// a `config:` declaration must NOT trigger the guard.
-		const { css } = await runPostcss(`.x { config: 1; transform: none; }`, { cwd });
+		const { css } = await compile(`.x { config: 1; transform: none; }`);
 		expect(css).toBe(`.x { config: 1; transform: none; }`);
 	});
 });
 
 describe("PostCSS plugin — CSS functions in the project's own rules", () => {
 	it("resolves --spacing() in a declaration", async () => {
-		const { css } = await runPostcss(`${ACTIVATE}.x { padding: --spacing(4); }`, { cwd });
-		expect(css).toMatch(/\.x \{\s*padding: calc\(/);
-		expect(css).not.toContain("--spacing(4)");
+		const { css } = await compile(entry(`.x { padding: --spacing(4); }`));
+		expect(declarationsOf(css, ".x")).toEqual({ padding: "calc(4 * var(--spacing))" });
 	});
 
 	it("resolves --alpha() against a theme color", async () => {
-		const { css } = await runPostcss(
-			`${ACTIVATE}${BRAND_COLOR}.x { color: --alpha(var(--color-brand) / 50%); }\n`,
-			{ cwd },
+		const { css } = await compile(
+			entry(`${BRAND_COLOR}.x { color: --alpha(var(--color-brand) / 50%); }\n`),
 		);
-		expect(css).toContain("color: color-mix(in oklab, var(--color-brand) 50%, transparent)");
-		expect(css).not.toContain("--alpha(");
+		expect(declarationsOf(css, ".x")).toEqual({
+			color: "color-mix(in oklab, var(--color-brand) 50%, transparent)",
+		});
 	});
 });
 
-describe("PostCSS plugin — the `&` a nested utility fills with its rule's selector", () => {
-	it("copies a subject holding `$&` as written", async () => {
-		// `space-x-*` emits a sibling rule from a template with `&` in it. Filled
-		// through a replacement string, `$&` in the subject spelled the match —
-		// the `&` itself — so `[data-note="$&"]` became `[data-note="&"]`.
-		const { css } = await runPostcss(`${ACTIVATE}[data-note="$&"] { @apply space-x-4; }`, { cwd });
-		expect(css).toContain(':where([data-note="$&"] > :not(:last-child))');
-		expect(css).not.toContain('[data-note="&"]');
-	});
-
-	it("resolves a nested rule's own selector the same way", async () => {
-		// The rule a `group-*` variant is emitted for at the document root has its
-		// selector composed from its ancestors', `&` and all.
-		const { css } = await runPostcss(
-			`${ACTIVATE}[data-note="$&"] { @apply group; .child { @apply group-hover:underline; } }`,
-			{ cwd },
-		);
-		expect(css).toContain('[data-note="$&"]:hover .child');
-		expect(css).not.toContain('[data-note="&"]');
+describe("PostCSS plugin — a diagnostic about a node of the tree", () => {
+	it("is reported at the node", async () => {
+		// A project whose scan finds nothing, so the diagnostic is the only one.
+		const { diagnostics } = await runPostcss(entry(`.a {\n\tcolor: red;\n}\n@slot;\n`), {
+			cwd: quietProject(),
+		});
+		expect(diagnostics).toEqual([expect.objectContaining({ code: "RI-1037", line: 5, column: 1 })]);
 	});
 });
 
 describe("PostCSS plugin — failure wrapping", () => {
 	const fail = (reason: unknown) => {
 		vi.mocked(compileScannedProject).mockRejectedValueOnce(reason);
-		return runPostcss(ACTIVATE, { cwd });
+		return compile(entry());
 	};
 
 	it("passes a coded failure through unchanged", async () => {
@@ -258,8 +232,8 @@ describe("PostCSS plugin — failure wrapping", () => {
 		await expect(fail(syntax)).rejects.toThrow(/:7:12.*CSS syntax error/s);
 	});
 
-	it("adds a @source hint when the failure mentions a glob", async () => {
-		await expect(fail(new Error("bad glob given"))).rejects.toThrow(/glob or source error/);
+	it("guesses no hint from the words of a failure", async () => {
+		await expect(fail(new Error("bad glob given"))).rejects.toThrow(/: bad glob given$/);
 	});
 
 	it("stringifies a non-Error rejection", async () => {

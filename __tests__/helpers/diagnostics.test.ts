@@ -112,4 +112,15 @@ describe("hearing", () => {
 			codes: ["RI-1004", "RI-1035"],
 		});
 	});
+
+	it("hears an async reader once it settles, what it said after its first await included", async () => {
+		const read = hearing(async (report) => {
+			report.report(diagnostic("RI-1004", "before"));
+			await Promise.resolve();
+			report.report(diagnostic("RI-1035", "after"));
+			return "done";
+		});
+		expect(read).toBeInstanceOf(Promise);
+		expect(await read).toMatchObject({ value: "done", codes: ["RI-1004", "RI-1035"] });
+	});
 });

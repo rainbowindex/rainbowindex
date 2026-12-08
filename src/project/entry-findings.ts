@@ -82,7 +82,7 @@ export function findingsOf({
 	for (const { path, message } of unreadable) {
 		found.push({
 			about: "project",
-			diagnostic: diagnostic("RI-1404", `Couldn't read candidate CSS file "${path}": ${message}`),
+			diagnostic: diagnostic("RI-1404", `Candidate CSS file "${path}" ${message}.`),
 		});
 	}
 	if (entry !== null && secondEntries.length > 0) {

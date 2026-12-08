@@ -39,6 +39,7 @@ import {
 	VALUE_PLACEHOLDER,
 } from "../vocabulary/utility-value.js";
 import type { MigrationModel, Reading, Splice, Statement, StepOutput } from "./model.js";
+import { splice } from "./statements.js";
 import { type ManualStep, manualStep } from "./steps.js";
 import { namespacePrefix } from "./theme.js";
 
@@ -197,24 +198,20 @@ export function settleUtilities({ input, theme, utilities }: MigrationModel): St
 		const tokens = [...lookedUpNamespaces(calls)].flatMap((prefix) =>
 			[...theme.root.keys()].filter((key) => key.startsWith(prefix)),
 		);
-		let out = "";
-		let at = 0;
+		const rewrites: Splice[] = [];
 		for (const call of calls) {
 			const args = valueArgs(call.inner);
 			const translatable =
 				call.name === VALUE && args.length > 0 && args.every(({ kind }) => kind === "type");
-			if (!translatable) {
-				steps.push(step(call, args, text, rule.prelude, tokens));
-				continue;
-			}
-			out += text.slice(at, call.start) + VALUE_PLACEHOLDER;
-			at = call.end;
+			if (translatable)
+				rewrites.push({ start: call.start, end: call.end, text: VALUE_PLACEHOLDER });
+			else steps.push(step(call, args, text, rule.prelude, tokens));
 		}
-		if (at === 0) continue;
+		if (rewrites.length === 0) continue;
 		splices.push({
 			start: rule.start,
 			end: rule.end,
-			text: rewriteSpacing(out + text.slice(at)),
+			text: rewriteSpacing(splice(text, rewrites)),
 		});
 	}
 	return { splices, steps };

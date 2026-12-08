@@ -1,20 +1,21 @@
 /**
- * RI-1106 (theme/contrast.ts): a colour the build writes as text, measured by
+ * RI-1106 (theme/color/contrast.ts): a colour the build writes as text, measured by
  * APCA against the project's paper and ink, and the advice it gets. Which
  * colours a build writes as text is compile/compile-project.test.ts's.
  */
 
 import { describe, expect, it } from "vitest";
-import type { ColorDefinition } from "../../src/theme/colors.js";
+import type { ColorDefinition } from "../../src/theme/color/colors.js";
 import { DEFAULT_DARK_CONFIG } from "../../src/theme/dark-mode.js";
 import {
 	checkPaletteContrast,
 	DEFAULT_PALETTE_CONTRAST_LC,
 	type PaletteContrastOptions,
 	type PaletteUsage,
-} from "../../src/theme/contrast.js";
+} from "../../src/theme/color/contrast.js";
 import { type Heard, heard } from "../helpers/diagnostics.js";
-import { FIXTURE_COLORS, NEUTRAL } from "../helpers/fixture-colors.js";
+import { FIXTURE_COLORS } from "../helpers/fixture-colors.js";
+import { DARK_OFF, paletteOf } from "./palette.js";
 
 /**
  * What `checkPaletteContrast` reports, under the default dark mode unless
@@ -54,12 +55,9 @@ describe("checkPaletteContrast", () => {
 	it("checks nothing the build does not write as text, of any kind of entry", () => {
 		// One gate for every kind of entry: a fill says nothing about the label
 		// that will sit on it, whose colour is a token of its own.
-		const colors: Record<string, ColorDefinition> = {
-			brand: { type: "explicit", value: "oklch(0.7 0 0)" },
-			alias: { type: "alias", source: "brand" },
-			pair: { type: "pair", light: "oklch(0.7 0 0)", dark: "oklch(0.7 0 0)" },
-			fog: NEUTRAL,
-		};
+		const colors = paletteOf(
+			"brand: oklch(0.7 0 0); alias: brand; pair: oklch(0.7 0 0) / oklch(0.7 0 0); fog: 0 0;",
+		);
 		const read = usage({ brand: [500], alias: [500], pair: [500], fog: [450] }, []);
 		expect(contrastOf(colors, read).warnings).toEqual([]);
 	});
@@ -67,9 +65,7 @@ describe("checkPaletteContrast", () => {
 	it("measures a generative stop where the build writes THAT stop as text", () => {
 		// `bg-brand-500` used to warn: the most ordinary class in a palette,
 		// reporting a failure the project could do nothing about.
-		const colors: Record<string, ColorDefinition> = {
-			fog: NEUTRAL,
-		};
+		const colors = paletteOf("fog: 0 0;");
 		const read = usage({ fog: [450, 900] }, ["fog-900"]);
 		expect(contrastOf(colors, read).warnings).toEqual([]);
 		const asText = contrastOf(colors, usage({ fog: [450, 900] }, ["fog-450"])).warnings;
@@ -78,15 +74,15 @@ describe("checkPaletteContrast", () => {
 	});
 
 	it("checks an explicit value and both sides of a pair, where it is text", () => {
-		const colors: Record<string, ColorDefinition> = {
-			// oklch(0.7 0 0): |Lc| 52 on paper, 50 on ink — text on neither.
-			solo: { type: "explicit", value: "oklch(0.7 0 0)" },
-			duo: { type: "pair", light: "oklch(0 0 0)", dark: "oklch(0.7 0 0)" },
-			// #808080 reaches 67 against paper, so it is usable text and stays quiet.
-			mid: { type: "explicit", value: "#808080" },
-			// A value this cannot measure says nothing rather than guessing.
-			mixed: { type: "explicit", value: "color-mix(in oklab, #808080 50%, #999999)" },
-		};
+		const colors = paletteOf(`
+			solo: oklch(0.7 0 0);
+			duo: oklch(0 0 0) / oklch(0.7 0 0);
+			mid: #808080;
+			mixed: color-mix(in oklab, #808080 50%, #999999);
+		`);
+		// oklch(0.7 0 0): |Lc| 52 on paper, 50 on ink — text on neither. #808080
+		// reaches 67 against paper, so it is usable text and stays quiet. A value
+		// this cannot measure, the mix, says nothing rather than guessing.
 		const names = ["solo", "duo", "mid", "mixed"];
 		const result = contrastOf(colors, usage({}, names)).warnings;
 		expect(result).toHaveLength(2);
@@ -101,16 +97,13 @@ describe("checkPaletteContrast", () => {
 	});
 
 	it("measures an alias by the colour at the end of its chain", () => {
-		const colors: Record<string, ColorDefinition> = {
-			bad: { type: "explicit", value: "oklch(0.7 0 0)" },
-			body: { type: "alias", source: "bad" },
-			// Two hops, to prove the chain is followed rather than one level read.
-			deep: { type: "alias", source: "body" },
-			// A chain ending on a keyword has no value to measure, and says nothing.
-			word: { type: "alias", source: "tomato" },
-			// A dangling source is RI-1105's to report, not this check's.
-			gone: { type: "alias", source: "nowhere" },
-		};
+		// `deep` is two hops, to prove the chain is followed rather than one level
+		// read. A chain ending on a keyword (`word`) has no value to measure, and
+		// says nothing; a dangling source (`gone`) is RI-1105's to report, not
+		// this check's.
+		const colors = paletteOf(
+			"bad: oklch(0.7 0 0); body: bad; deep: body; word: tomato; gone: nowhere;",
+		);
 		const result = contrastOf(colors, usage({}, ["body", "deep", "word", "gone"])).warnings;
 		expect(result).toHaveLength(2);
 		expect(result[0]).toContain('@color "body"');
@@ -119,14 +112,9 @@ describe("checkPaletteContrast", () => {
 	});
 
 	it("measures a stop reference as the one stop it names", () => {
-		// `label: fog-450` is stored as the explicit value `var(--color-fog-450)`:
-		// the reference is followed rather than read as unmeasurable, and the advice
-		// is the ladder of the ramp it named.
-		const colors: Record<string, ColorDefinition> = {
-			fog: NEUTRAL,
-			label: { type: "explicit", value: "var(--color-fog-450)" },
-			edge: { type: "explicit", value: "var(--color-fog-950)" },
-		};
+		// The reference is followed rather than read as unmeasurable, and the
+		// advice is the ladder of the ramp it named.
+		const colors = paletteOf("fog: 0 0; label: fog-450; edge: fog-950;");
 		const result = contrastOf(colors, usage({}, ["label", "edge"])).warnings;
 		expect(result).toHaveLength(1);
 		expect(result[0]).toContain('@color "label"');
@@ -137,106 +125,69 @@ describe("checkPaletteContrast", () => {
 	it("says nothing about a pair's dark side when dark mode is off", () => {
 		// `mode: off` emits the light value only, so the dark side is not in the
 		// stylesheet and the project cannot act on a warning about it.
-		const colors: Record<string, ColorDefinition> = {
-			duo: { type: "pair", light: "oklch(0 0 0)", dark: "oklch(0.7 0 0)" },
-			inverse: { type: "pair", light: "oklch(0.7 0 0)", dark: "oklch(0 0 0)" },
-		};
+		const colors = paletteOf(
+			"duo: oklch(0 0 0) / oklch(0.7 0 0); inverse: oklch(0.7 0 0) / oklch(0 0 0);",
+		);
 		const read = usage({}, ["duo", "inverse"]);
 		const auto = contrastOf(colors, read).warnings;
 		expect(auto).toHaveLength(2);
-		const off = contrastOf(colors, read, {
-			darkConfig: { ...DEFAULT_DARK_CONFIG, mode: "off" },
-		}).warnings;
+		const off = contrastOf(colors, read, { darkConfig: DARK_OFF }).warnings;
 		expect(off).toHaveLength(1);
 		expect(off[0]).toContain('@color "inverse"');
 		expect(off[0]).toContain("The light side");
 	});
 
 	it("measures against the paper and ink the project declared", () => {
-		const colors: Record<string, ColorDefinition> = {
-			// A theme whose poles are not polar at all, which is the only way to
-			// tell "measured against the project's paper and ink" from "measured
-			// against white and black": white reaches 107 against black and 31
-			// against this paper.
-			paper: { type: "explicit", value: "oklch(0.75 0 0)" },
-			ink: { type: "explicit", value: "oklch(0.8 0 0)" },
-			pale: { type: "explicit", value: "#ffffff" },
-		};
-		const names = ["pale"];
-		expect(contrastOf(colors, usage({}, names)).warnings).toHaveLength(1);
-		const { paper: _paper, ink: _ink, ...defaultPoles } = colors;
-		expect(contrastOf(defaultPoles, usage({}, names)).warnings).toEqual([]);
+		// A theme whose poles are not polar at all, which is the only way to tell
+		// "measured against the project's paper and ink" from "measured against
+		// white and black": white reaches 107 against black and 31 against this
+		// paper.
+		const declared = paletteOf("paper: oklch(0.75 0 0); ink: oklch(0.8 0 0); pale: #ffffff;");
+		const read = usage({}, ["pale"]);
+		expect(contrastOf(declared, read).warnings).toHaveLength(1);
+		expect(contrastOf(paletteOf("pale: #ffffff;"), read).warnings).toEqual([]);
 	});
 
 	it("follows the poles through an alias and through a stop of the project's ramp", () => {
 		// Both are documented `@color` value forms. A pole left at white or black
 		// because its value was a reference is the check measuring a page nobody
 		// ships: white passes against the default ink and fails against this paper.
-		const viaAlias: Record<string, ColorDefinition> = {
-			mid: { type: "explicit", value: "oklch(0.75 0 0)" },
-			paper: { type: "alias", source: "mid" },
-			ink: { type: "alias", source: "mid" },
-			pale: { type: "explicit", value: "#ffffff" },
-		};
-		expect(contrastOf(viaAlias, usage({}, ["pale"])).warnings).toHaveLength(1);
-		const viaStop: Record<string, ColorDefinition> = {
-			grey: NEUTRAL,
-			paper: { type: "explicit", value: "var(--color-grey-450)" },
-			ink: { type: "explicit", value: "var(--color-grey-450)" },
-			pale: { type: "explicit", value: "#ffffff" },
-		};
-		expect(contrastOf(viaStop, usage({}, ["pale"])).warnings).toHaveLength(1);
+		const pale = (poles: string) =>
+			contrastOf(paletteOf(`${poles} pale: #ffffff;`), usage({}, ["pale"]));
+		expect(pale("mid: oklch(0.75 0 0); paper: mid; ink: mid;").warnings).toHaveLength(1);
+		expect(pale("grey: 0 0; paper: grey-450; ink: grey-450;").warnings).toHaveLength(1);
 		// A cycle has no colour at the end of it: the poles stay at their defaults
 		// rather than throwing or looping. RI-1107 reports the cycle itself.
-		const cyclic: Record<string, ColorDefinition> = {
-			paper: { type: "alias", source: "ink" },
-			ink: { type: "alias", source: "paper" },
-			pale: { type: "explicit", value: "#ffffff" },
-		};
-		expect(contrastOf(cyclic, usage({}, ["pale"])).warnings).toEqual([]);
+		expect(pale("paper: ink; ink: paper;").warnings).toEqual([]);
 		// A cycle of references, and one that mixes the two, end the same way.
-		const references: Record<string, ColorDefinition> = {
-			paper: { type: "explicit", value: "var(--color-ink)" },
-			ink: { type: "alias", source: "paper" },
-			pale: { type: "explicit", value: "#ffffff" },
-		};
-		expect(contrastOf(references, usage({}, ["pale"])).warnings).toEqual([]);
+		expect(pale("paper: var(--color-ink); ink: paper;").warnings).toEqual([]);
 	});
 
 	it("follows a pole to a stop of a palette with a non-ASCII name", () => {
 		// `@color` accepts `café` as a name, so a reference to `café-450` has to
 		// be read as that stop: read as no reference at all, the pole stayed at
 		// white and this passed.
-		const colors: Record<string, ColorDefinition> = {
-			café: NEUTRAL,
-			paper: { type: "explicit", value: "var(--color-café-450)" },
-			ink: { type: "explicit", value: "var(--color-café-450)" },
-			pale: { type: "explicit", value: "#ffffff" },
-		};
+		const colors = paletteOf("café: 0 0; paper: café-450; ink: café-450; pale: #ffffff;");
 		expect(contrastOf(colors, usage({}, ["pale"])).warnings).toHaveLength(1);
 	});
 
 	it("RI-1106 names the nearest passing stop on each side, lighter below and darker above", () => {
-		const colors: Record<string, ColorDefinition> = { fog: NEUTRAL };
+		const colors = paletteOf("fog: 0 0;");
 		const [warning] = contrastOf(colors, usage({ fog: [450] })).warnings;
 		// A lower suffix is the lighter stop; the message once said the opposite.
 		expect(warning).toContain("a lighter stop (lower suffix) such as fog-");
 		expect(warning).toContain("a darker stop (higher suffix) such as fog-");
-		const [, lighter] = /lighter stop \(lower suffix\) such as fog-(\d+)/.exec(warning)!;
-		const [, darker] = /darker stop \(higher suffix\) such as fog-(\d+)/.exec(warning)!;
-		expect(Number(lighter)).toBeLessThan(450);
-		expect(Number(darker)).toBeGreaterThan(450);
-		expect(contrastOf(colors, usage({ fog: [Number(lighter), Number(darker)] })).warnings).toEqual(
-			[],
-		);
+		const lighter = Number(/lighter stop \(lower suffix\) such as fog-(\d+)/.exec(warning)?.[1]);
+		const darker = Number(/darker stop \(higher suffix\) such as fog-(\d+)/.exec(warning)?.[1]);
+		expect(lighter).toBeLessThan(450);
+		expect(darker).toBeGreaterThan(450);
+		expect(contrastOf(colors, usage({ fog: [lighter, darker] })).warnings).toEqual([]);
 	});
 
 	it("fires RI-1106 for a stop unusable as text on both poles", () => {
 		// Under the example ramp, pure gray's worst-case APCA band sits near L≈0.70
 		// (suffix ~450): both LcVsPaper and LcVsInk land in the low 50s — below the default 60.
-		const colors: Record<string, ColorDefinition> = {
-			fog: NEUTRAL,
-		};
+		const colors = paletteOf("fog: 0 0;");
 		expect(contrastOf(colors, usage({ fog: [450] }))).toEqual({
 			codes: ["RI-1106"],
 			warnings: [expect.stringContaining('"fog-450"')],
@@ -255,9 +206,7 @@ describe("checkPaletteContrast", () => {
 	it("honors a custom minLc threshold", () => {
 		// At threshold 90 (preferred body text), a mid-light gray that comfortably
 		// passes the default 60 will instead warn.
-		const colors: Record<string, ColorDefinition> = {
-			fog: NEUTRAL,
-		};
+		const colors = paletteOf("fog: 0 0;");
 		const read = usage({ fog: [600] });
 		const lax = contrastOf(colors, read).warnings;
 		const strict = contrastOf(colors, read, { minLc: 90 }).warnings;
@@ -270,9 +219,7 @@ describe("checkPaletteContrast", () => {
 	});
 
 	it("warning text includes the per-pole Lc values for actionable feedback", () => {
-		const colors: Record<string, ColorDefinition> = {
-			fog: NEUTRAL,
-		};
+		const colors = paletteOf("fog: 0 0;");
 		const [warning] = contrastOf(colors, usage({ fog: [450] })).warnings;
 		expect(warning).toMatch(/paper \d+/);
 		expect(warning).toMatch(/ink \d+/);
@@ -282,9 +229,7 @@ describe("checkPaletteContrast", () => {
 	it("emits stops in ascending suffix order for deterministic output", () => {
 		// Multiple stops in the low-contrast band — output order must not depend
 		// on Set iteration order, which is otherwise insertion-based.
-		const colors: Record<string, ColorDefinition> = {
-			fog: NEUTRAL,
-		};
+		const colors = paletteOf("fog: 0 0;");
 		const result = contrastOf(colors, usage({ fog: [450, 400, 425] })).warnings;
 		expect(result.length).toBeGreaterThanOrEqual(2);
 		const suffixes = result.map((w) => Number(w.match(/fog-(\d+)/)?.[1]));

@@ -17,27 +17,29 @@
  */
 
 import {
+	asciiLowercase,
 	CC_BRACE_OPEN,
 	CC_SEMICOLON,
-	CSS_WHITESPACE_CHARS,
-	CSS_WHITESPACE_CLASS,
 	isCSSWhitespace,
 	skipWhile,
-	trimCSSWhitespace,
 } from "../chars.js";
+import {
+	CSS_WHITESPACE_CHARS,
+	CSS_WHITESPACE_CLASS,
+	trimCSSWhitespace,
+} from "../css/whitespace.js";
 import { wholeCall } from "../css/calls.js";
-import { keyword } from "../css/keywords.js";
 import { closingBrace, preludeEnd, stopsAt, VALUE_TEXT, walk } from "../css/lexer.js";
 import { CSS_NAME_CLASS } from "../css/names.js";
 import { startsWithNumber } from "../css/numbers.js";
 import { topLevelCSSWords } from "../css/top-level.js";
-import { diagnostic } from "../diagnostics.js";
+import { type Diagnostic, diagnostic } from "../diagnostics.js";
 import type { Report } from "../report.js";
 import type { AnimationDefinition } from "../theme/resolved-theme.js";
-import { nestedBodyPolicy, wellFormed } from "./entries/policy.js";
+import { namedEntries, nestedBodyPolicy } from "./entries/policy.js";
 import { type BodyEntry, NESTED_ENTRIES, scanEntries } from "./entries/scan.js";
 import { removedAnimateDeclaration } from "./removed.js";
-import { acceptsKey, atEntry, type BodyReport } from "./report.js";
+import type { BodyReport } from "./report.js";
 
 /**
  * The words the `animation` shorthand reads as something other than a name:
@@ -67,7 +69,7 @@ const ANIMATION_KEYWORDS: ReadonlySet<string> = new Set([
 ]);
 
 /** What {@link ownKeyframes} reads: a block's `{`, and an at-rule's `@`. */
-const KEYFRAMES_AT = { ...VALUE_TEXT, stops: stopsAt("{@") };
+const KEYFRAMES_AT = { stops: stopsAt("{@") };
 
 /** A character that would continue an at-rule's name: `@keyframes-x` is another at-rule. */
 const NAME_CHAR_RE = new RegExp(CSS_NAME_CLASS, "u");
@@ -82,7 +84,7 @@ const KEYFRAMES = "@keyframes";
 
 /** Whether a full `@keyframes` at-rule name, not a prefix of a longer one, starts at `i`. */
 function keyframesAt(body: string, i: number): boolean {
-	if (keyword(body.slice(i, i + KEYFRAMES.length)) !== KEYFRAMES) return false;
+	if (asciiLowercase(body.slice(i, i + KEYFRAMES.length)) !== KEYFRAMES) return false;
 	const after = body[i + KEYFRAMES.length];
 	return after === undefined || !NAME_CHAR_RE.test(after);
 }
@@ -142,6 +144,7 @@ function ownKeyframes(block: string): { rules: OwnKeyframes[]; rest: string } {
 			});
 			return end;
 		},
+		VALUE_TEXT,
 		KEYFRAMES_AT,
 	);
 	let rest = "";
@@ -176,89 +179,95 @@ export function claimsAnimationBlock(name: string, block: string, report: Report
 }
 
 /**
+ * An animation entry, read: its definition, and what is said once the body is
+ * read if its shorthand names another animation ({@link settleShorthand}).
+ */
+interface ReadAnimation {
+	readonly definition: AnimationDefinition;
+	readonly misnamed?: Diagnostic;
+}
+
+/**
  * Read an `@animate` body's entries into the animations they define. The
  * registry row's reader: the utility blocks are already lifted out, so
  * anything colon-less that still has a block is an animation, and the
  * removals are the resolver's, which merges what this returns.
+ *
+ * An animation name reaches markup as `animate-<name>`, so a name the source
+ * scanner cannot read back is a token nothing can ever use: every entry's name
+ * is checked before it is read. A shorthand that names another animation is
+ * said of once the body is read, for the definition that stands.
  */
 export function readAnimateBody(
 	entries: Iterable<BodyEntry>,
 	report: BodyReport,
 ): Record<string, AnimationDefinition> {
-	const animations: Record<string, AnimationDefinition> = {};
-
+	const animations: Record<string, ReadAnimation> = {};
 	// A declaration is the removed `name: shorthand;`, whose block never closing
 	// changes nothing about what it is.
-	for (const entry of wellFormed(entries, nestedBodyPolicy(report), report)) {
-		const about = atEntry(report, entry.at);
+	for (const { entry, name, about } of namedEntries(entries, nestedBodyPolicy(report), report)) {
 		if (entry.kind === "declaration") {
-			if (acceptsKey(about, entry.key)) about.report(removedAnimateDeclaration(entry.key));
+			about.report(removedAnimateDeclaration(name));
 			continue;
 		}
-		// An animation name reaches markup as `animate-<name>`, so a name the source
-		// scanner cannot read back is a token nothing can ever use.
-		if (!acceptsKey(about, entry.name)) continue;
-		const parsed = parseNestedAnimation(entry.name, entry.block, about);
-		if (parsed !== null) animations[entry.name] = parsed;
+		const read = parseNestedAnimation(name, entry.block, about);
+		if (read !== null) animations[name] = read;
 	}
-
-	// The emitted rule is `animation: var(--animate-<name>)`, and the token is
-	// the shorthand — so it has to name the entry, or the keyframes never run.
-	// A shorthand that names no animation can only mean this one, so it gets
-	// the entry's name. One that names another animation is a mistake — a
-	// typo, most often — and it is reported, not guessed at.
-	for (const [name, definition] of Object.entries(animations)) {
-		const words = shorthandWords(definition.shorthand);
-		if (words.includes(name)) continue;
-		const other = words.find(
-			(word) => !ANIMATION_KEYWORDS.has(keyword(word)) && !startsWithNumber(word),
-		);
-		if (other === undefined) {
-			definition.shorthand = `${name} ${definition.shorthand}`;
-			continue;
-		}
-		report.report(
-			diagnostic(
-				"RI-1049",
-				`@animate entry "${name}" has the shorthand "${definition.shorthand}", which names "${other}" rather than "${name}", so \`animate-${name}\` never runs this entry's keyframes. Write "${name}" in its place, or leave the name out.`,
-			),
-		);
+	const definitions: Record<string, AnimationDefinition> = {};
+	for (const [name, { definition, misnamed }] of Object.entries(animations)) {
+		if (misnamed !== undefined) report.report(misnamed);
+		definitions[name] = definition;
 	}
+	return definitions;
+}
 
-	return animations;
+/**
+ * The shorthand an entry's animation runs by. The emitted rule is
+ * `animation: var(--animate-<name>)`, and the token is the shorthand — so it
+ * has to name the entry, or the keyframes never run. A shorthand that names no
+ * animation can only mean this one, so it gets the entry's name. One that
+ * names another animation is a mistake — a typo, most often — and it is
+ * reported (RI-1049), not guessed at.
+ */
+function settleShorthand(name: string, shorthand: string): string | Diagnostic {
+	const words = shorthandWords(shorthand);
+	if (words.includes(name)) return shorthand;
+	const other = words.find(
+		(word) => !ANIMATION_KEYWORDS.has(asciiLowercase(word)) && !startsWithNumber(word),
+	);
+	if (other === undefined) return `${name} ${shorthand}`;
+	return diagnostic(
+		"RI-1049",
+		`@animate entry "${name}" has the shorthand "${shorthand}", which names "${other}" rather than "${name}", so \`animate-${name}\` never runs this entry's keyframes. Write "${name}" in its place, or leave the name out.`,
+	);
 }
 
 /**
  * Read one canonical `@animate` entry: `name { animation: …; @keyframes … }`.
  *
  * Returns null — with a warning — when the block is not an animation after
- * all. `name` has already been held to the name rules by the sole caller,
- * which reports the names it rejects rather than dropping them.
+ * all. `name` has already been held to the name rules.
  */
 function parseNestedAnimation(
 	name: string,
 	block: string,
 	report: BodyReport,
-): AnimationDefinition | null {
+): ReadAnimation | null {
 	// The entry's own keyframes at-rule, lifted out — the last one with a body —
 	// and what remains is the entry's own declarations.
 	const { rules, rest } = ownKeyframes(block);
-	let keyframes: string | null = null;
-	let keyframesName: string | null = null;
-	for (const rule of rules) {
-		if (rule.body === null) continue;
-		keyframes = trimCSSWhitespace(rule.body);
-		keyframesName = rule.prelude;
-	}
+	let own: { readonly prelude: string; readonly body: string } | undefined;
+	for (const { prelude, body } of rules) if (body !== null) own = { prelude, body };
 
 	// The entry's own `animation`. A key it does not know is not this directive's
 	// to report.
 	let shorthand = "";
 	for (const entry of scanEntries(rest, NESTED_ENTRIES)) {
-		if (entry.kind === "declaration" && keyword(entry.key) === "animation") shorthand = entry.value;
+		if (entry.kind === "declaration" && asciiLowercase(entry.key) === "animation")
+			shorthand = entry.value;
 	}
 
-	if (keyframes === null) {
+	if (own === undefined) {
 		report.report(
 			diagnostic(
 				"RI-1047",
@@ -276,10 +285,11 @@ function parseNestedAnimation(
 		);
 		return null;
 	}
+	const { prelude, body } = own;
 	// A `@keyframes` with no name means this entry's — the emitted keyframes are
 	// named after the entry either way — so the animation stands. But Biome's
 	// CSS parser stops on it, so Biome cannot format or lint the file.
-	if (keyframesName === "") {
+	if (prelude === "") {
 		report.report(
 			diagnostic(
 				"RI-1050",
@@ -289,17 +299,20 @@ function parseNestedAnimation(
 	}
 	// The emitted `@keyframes` is named after the *entry*, so a block that names
 	// them anything else says one thing and compiles another.
-	if (keyframesName !== null && keyframesName !== "" && keyframesName !== name) {
+	if (prelude !== "" && prelude !== name) {
 		report.report(
 			diagnostic(
 				"RI-1048",
-				`@animate entry "${name}" holds \`@keyframes ${keyframesName}\`, but the emitted keyframes are named after the entry, so "${keyframesName}" would never exist. Rename one of them to match. To reuse another entry's keyframes, name them here too.`,
+				`@animate entry "${name}" holds \`@keyframes ${prelude}\`, but the emitted keyframes are named after the entry, so "${prelude}" would never exist. Rename one of them to match. To reuse another entry's keyframes, name them here too.`,
 			),
 		);
 		return null;
 	}
-	// Whether the shorthand names the entry is settled in readAnimateBody.
-	return { shorthand, keyframes: normalizeKeyframes(keyframes) };
+	const keyframes = normalizeKeyframes(trimCSSWhitespace(body));
+	const settled = settleShorthand(name, shorthand);
+	return typeof settled === "string"
+		? { definition: { shorthand: settled, keyframes } }
+		: { definition: { shorthand, keyframes }, misnamed: settled };
 }
 
 /** How {@link shorthandWords} cuts: at the comma between layers too. */

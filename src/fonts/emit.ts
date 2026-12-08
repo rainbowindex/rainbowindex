@@ -1,35 +1,23 @@
 /**
  * Pure `@font-face` emission — no network, no cache, no `node:` anything.
  * What a slot writes into the stylesheet: its `@font-face` and `@import`
- * rules, printed from what fonts/faces.ts says it loads, and its
- * `--font-<slot>` variables. The preload links a page's `<head>` takes are
- * fonts/preload.ts', and which fallback metrics a slot has is
- * fonts/metrics.ts'.
+ * rules, printed from what the slot loads (fonts/faces.ts), and its
+ * `--font-<slot>` variables.
  *
- * `compile/assembly.ts` writes a slot's CSS through this, and
- * `rainbowindex/editor` bundles `assembly.ts` to run in vscode.dev and in the
- * playground, so nothing here may import `node:` — directly, or through the
- * Google client next door (fonts/google/), which reaches `node:crypto` and
- * `node:fs` through its on-disk metadata cache. Everything here is strings in,
- * strings out: the network resolver hands its answers to the theme long before
- * anything in this file runs.
+ * Browser-safe: the editor bundle writes a slot's CSS through this, so nothing
+ * here may import `node:`, directly or through the Google client
+ * (fonts/google/). Everything here is strings in, strings out: the network
+ * resolver hands its answers to the theme before anything here runs.
  */
 
 import { escapeCSSString } from "../css/escape.js";
-import { CSS_WIDE_KEYWORDS, keyword } from "../css/keywords.js";
+import { asciiLowercase } from "../chars.js";
+import { CSS_WIDE_KEYWORDS } from "../css/keywords.js";
 import { isIdentifier } from "../css/names.js";
 import { printTokenBlock, type TokenDeclaration } from "../css/print.js";
 import { weakMemo } from "../memo.js";
-import { compareCodeUnits } from "../text.js";
 import { slotFaces } from "./faces.js";
-import {
-	BUILT_IN_FONT_SLOTS,
-	type FamilySlot,
-	type FontSlot,
-	slotVariables,
-	systemStack,
-	type SystemSlot,
-} from "./model.js";
+import { type FamilySlot, type FontSlot, slotVariables, systemStack, themeSlots } from "./model.js";
 
 // ---------------------------------------------------------------------------
 // A family's stack
@@ -64,7 +52,8 @@ const FONT_FAMILY_KEYWORDS: ReadonlySet<string> = new Set([
  */
 const RESERVED_FAMILY_WORDS: ReadonlySet<string> = new Set([...CSS_WIDE_KEYWORDS, "default"]);
 
-const isFamilyKeyword = (family: string): boolean => FONT_FAMILY_KEYWORDS.has(keyword(family));
+const isFamilyKeyword = (family: string): boolean =>
+	FONT_FAMILY_KEYWORDS.has(asciiLowercase(family));
 
 /**
  * Whether CSS reads a name bare as that name: a sequence of identifiers, none
@@ -77,7 +66,7 @@ const isFamilyKeyword = (family: string): boolean => FONT_FAMILY_KEYWORDS.has(ke
 const isIdentifierSequence = (family: string): boolean =>
 	family
 		.split(" ")
-		.every((word) => isIdentifier(word) && !RESERVED_FAMILY_WORDS.has(keyword(word)));
+		.every((word) => isIdentifier(word) && !RESERVED_FAMILY_WORDS.has(asciiLowercase(word)));
 
 const spellFamily = (family: string, bare: boolean): string =>
 	bare ? family : `"${escapeCSSString(family)}"`;
@@ -190,35 +179,15 @@ function generateFontCSS(slot: FontSlot): FontOutput {
 export const fontOutputOf: (slot: FontSlot) => FontOutput = weakMemo(generateFontCSS);
 
 /**
- * Each built-in slot as `@font` leaves it — a system slot, which the font
- * pipeline writes as its system stack and nothing else — sorted by name, one
- * object each, so {@link fontOutputOf} answers it once.
- */
-const UNCONFIGURED_SLOTS: readonly SystemSlot[] = [...BUILT_IN_FONT_SLOTS]
-	.sort(compareCodeUnits)
-	.map((slot) => Object.freeze({ kind: "system", slot }));
-
-/**
- * The font slots something reads, as the font row of the theme's variables
- * writes them (theme/variables.ts): a slot `@font` configures writes the font
- * pipeline's variables, and a built-in slot it leaves alone holds its system
- * stack, sorted by name.
+ * The variables of each slot of the theme something reads, in
+ * {@link themeSlots}' order: a built-in slot `@font` leaves alone holds its
+ * system stack.
  */
 export function fontDeclarations(
 	fonts: readonly FontSlot[],
 	used: ReadonlySet<string>,
 ): TokenDeclaration[] {
-	const declarations: TokenDeclaration[] = [];
-	const configured = new Set<string>();
-	for (const slot of fonts) {
-		if (!used.has(slot.slot)) continue;
-		declarations.push(...fontOutputOf(slot).variables);
-		configured.add(slot.slot);
-	}
-	for (const slot of UNCONFIGURED_SLOTS) {
-		if (!configured.has(slot.slot) && used.has(slot.slot)) {
-			declarations.push(...fontOutputOf(slot).variables);
-		}
-	}
-	return declarations;
+	return themeSlots(fonts)
+		.filter((slot) => used.has(slot.slot))
+		.flatMap((slot) => fontOutputOf(slot).variables);
 }

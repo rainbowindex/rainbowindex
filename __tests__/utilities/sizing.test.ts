@@ -5,12 +5,13 @@
  */
 
 import { describe, expect, test } from "vitest";
+import { spacing } from "../helpers/emitted.js";
 import { declsOf } from "../helpers/resolve.js";
 import { emits } from "../helpers/rows.js";
 
 describe("width and height", () => {
 	emits([
-		["w-4", { width: "calc(4 * var(--spacing))" }],
+		["w-4", { width: spacing("4") }],
 		["w-full", { width: "100%" }],
 		["w-px", { width: "1px" }],
 		["w-1/2", { width: "50%" }],
@@ -38,7 +39,7 @@ describe("width and height", () => {
 
 	// `size-*` sets the width, then the height.
 	emits([
-		["size-4", { width: "calc(4 * var(--spacing))", height: "calc(4 * var(--spacing))" }],
+		["size-4", { width: spacing("4"), height: spacing("4") }],
 		["size-px", { width: "1px", height: "1px" }],
 	]);
 
@@ -63,7 +64,7 @@ describe("width and height", () => {
  */
 describe("logical sizing", () => {
 	emits([
-		["inline-4", { "inline-size": "calc(4 * var(--spacing))" }],
+		["inline-4", { "inline-size": spacing("4") }],
 		["inline-auto", { "inline-size": "auto" }],
 		["inline-px", { "inline-size": "1px" }],
 		["inline-full", { "inline-size": "100%" }],
@@ -79,11 +80,11 @@ describe("logical sizing", () => {
 		["inline-[20cqi]", { "inline-size": "20cqi" }],
 		["inline-(--w)", { "inline-size": "var(--w)" }],
 		// The block axis: `screen` is the viewport's height.
-		["block-4", { "block-size": "calc(4 * var(--spacing))" }],
+		["block-4", { "block-size": spacing("4") }],
 		["block-screen", { "block-size": "100vh" }],
 		["block-full", { "block-size": "100%" }],
 		["block-lh", { "block-size": "1lh" }],
-		["min-inline-4", { "min-inline-size": "calc(4 * var(--spacing))" }],
+		["min-inline-4", { "min-inline-size": spacing("4") }],
 		["max-inline-full", { "max-inline-size": "100%" }],
 		["min-inline-1/2", { "min-inline-size": "50%" }],
 		["max-inline-[40rem]", { "max-inline-size": "40rem" }],
@@ -133,7 +134,8 @@ describe("fractions", () => {
 /**
  * The container ladder — Tailwind's `--container-*` namespace — is one table,
  * read by every inline-axis family upstream feeds from it, so `max-w-3xs`
- * resolves as `columns-3xs` does.
+ * resolves as `columns-3xs` does. That it stays off the block axis is
+ * enumerate.test.ts's (OFFERS: `h-md` is no class).
  */
 describe("the container ladder", () => {
 	emits([
@@ -146,24 +148,5 @@ describe("the container ladder", () => {
 		["columns-3xs", { columns: "16rem" }],
 		["inline-md", { "inline-size": "28rem" }],
 		["min-inline-md", { "min-inline-size": "28rem" }],
-	]);
-
-	// An inline-axis scale stays off the block axis, as upstream keeps it: the
-	// ladder is read per branch rather than added to the named sizes, which
-	// `size-` and `h-` would have read too.
-	emits([
-		["h-md", null],
-		["size-md", null],
-		["block-md", null],
-		["min-h-md", null],
-		["max-h-md", null],
-	]);
-
-	// …and shadows neither the spacing scale nor the keyword values.
-	emits([
-		["w-4", { width: "calc(4 * var(--spacing))" }],
-		["w-full", { width: "100%" }],
-		["basis-4", { "flex-basis": "calc(4 * var(--spacing))" }],
-		["min-w-0", { "min-width": "0px" }],
 	]);
 });

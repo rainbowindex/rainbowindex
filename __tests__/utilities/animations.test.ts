@@ -5,6 +5,7 @@
 
 import { describe } from "vitest";
 import { ANIMATIONS } from "../../src/utilities/animations.js";
+import { negativeSpacing, spacing } from "../helpers/emitted.js";
 import { emits, everyStatic } from "../helpers/rows.js";
 import { themeOf } from "../helpers/theme.js";
 
@@ -89,11 +90,11 @@ describe("the enter and exit slots", () => {
 		["blur-out-4", { "--ri-exit-blur": "4px" }],
 		// A slide is a spacing step toward its side, or the full offset bare.
 		["slide-in-from-top", { "--ri-enter-translate-y": "-100%" }],
-		["slide-in-from-top-4", { "--ri-enter-translate-y": "calc(4 * var(--spacing) * -1)" }],
+		["slide-in-from-top-4", { "--ri-enter-translate-y": negativeSpacing("4") }],
 		["slide-in-from-left", { "--ri-enter-translate-x": "-100%" }],
 		["slide-in-from-bottom-0", { "--ri-enter-translate-y": "0px" }],
 		["slide-out-to-right", { "--ri-exit-translate-x": "100%" }],
-		["slide-out-to-bottom-4", { "--ri-exit-translate-y": "calc(4 * var(--spacing))" }],
+		["slide-out-to-bottom-4", { "--ri-exit-translate-y": spacing("4") }],
 		["slide-out-to-left-[10px]", { "--ri-exit-translate-x": "calc(10px * -1)" }],
 	]);
 

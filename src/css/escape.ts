@@ -8,8 +8,7 @@
  * its "consume an escaped code point"
  * (https://www.w3.org/TR/css-syntax-3/#consume-escaped-code-point). Null bytes
  * are replaced with U+FFFD per the spec's input preprocessing rules. It reads
- * only the character classes, so the directive readers, the font emitter and
- * the class grammar hold it.
+ * only the character classes, so every layer can hold it.
  */
 
 import { isCSSWhitespace, isHexDigitCode } from "../chars.js";
@@ -105,11 +104,9 @@ const ESCAPE_RE = /\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\n\r\f])?|(\r\n|[\n\r\f])|
  * "consume an escaped code point" reads it; a `\` and any other character,
  * which is that character as text; or a `\` that ends the text, alone.
  *
- * The one terminator for every reader that has to know how long an escape is,
- * not only that one starts: the class grammar (vocabulary/grammar.ts) cuts a
- * class's variants and brackets by it, as the escape reader below decodes by
- * it. A vertical tab, which ASCII `\s` matches, is no CSS whitespace, and ends
- * nothing.
+ * For a reader that has to know how long an escape is, not only that one
+ * starts, as the escape reader below decodes by it. A vertical tab, which
+ * ASCII `\s` matches, is no CSS whitespace, and ends nothing.
  */
 export function escapeEnd(text: string, backslashAt: number): number {
 	let i = backslashAt + 1;

@@ -4,18 +4,12 @@ import { commaList } from "../css/top-level.js";
 import { diagnostic } from "../diagnostics.js";
 import type { LayerConfig } from "../theme/resolved-theme.js";
 import type { ResolveContext } from "./foundation.js";
-import { anyValue, listed, type OptionSchema, option, readBodyOptions } from "./options.js";
-
-const CASCADE_KEYS = {
-	order: option(anyValue),
-	utilities: option(anyValue),
-	base: option(anyValue),
-};
+import { anyValue, type OptionSchema, option, readBodyOptions } from "./options.js";
 
 const CASCADE_OPTIONS: OptionSchema<{ order?: string; utilities?: string; base?: string }> = {
-	options: CASCADE_KEYS,
-	unknown: (key) =>
-		diagnostic("RI-1120", `Unknown @cascade option "${key}". Use ${listed(CASCADE_KEYS, "or")}.`),
+	options: { order: option(anyValue), utilities: option(anyValue), base: option(anyValue) },
+	unknown: (key, _value, _about, takes) =>
+		diagnostic("RI-1120", `Unknown @cascade option "${key}". Use ${takes("or")}.`),
 };
 
 /**

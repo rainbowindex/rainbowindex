@@ -20,7 +20,7 @@ import {
 } from "./helper-names.js";
 import type { ScriptText } from "../js/cursor.js";
 import { findMatchingBracket, splitTopLevelArgs, trimmedRange } from "../js/scan.js";
-import { type ObjectEntry, readObjectLiteral } from "../js/object-literal.js";
+import { readObjectLiteral } from "../js/object-literal.js";
 import { type CallSpan, type SiteKind, type SiteReading, siteAt } from "./sites.js";
 import { type CandidateSink, type ClassContextOrigin, openSite } from "./sinks.js";
 
@@ -44,47 +44,40 @@ type CallRead = (
 
 /**
  * Read the call `match` found when its parentheses close, its arguments by
- * `read`, and answer its argument span, or null when they do not.
+ * `read`, and answer its argument span, or null when they do not. A helper's
+ * call (`owns`) is kept on the reading first, whose reader owns the
+ * `className:` keys in its arguments.
  */
-function readCall(reading: SiteReading, read: CallRead, match: RegExpExecArray): CallSpan | null {
+function readCall(
+	reading: SiteReading,
+	read: CallRead,
+	match: RegExpExecArray,
+	owns: boolean,
+): CallSpan | null {
 	const { source, regions, jsx } = reading;
 	const at = siteAt(regions, match.index);
 	// The pattern ends in `(`, so the opener is the last char of the match.
 	const openIndex = match.index + match[0].length - 1;
 	const end = findMatchingBracket(source, openIndex, Math.min(at.to, source.length), jsx);
 	if (end === -1) return null;
+	const span: CallSpan = [openIndex + 1, end];
+	if (owns) reading.calls.push({ span, config: false });
 	read(reading, match[0].slice(0, -1).trim(), openIndex + 1, end, at.written);
-	return [openIndex + 1, end];
+	return span;
 }
 
 /**
- * A family of calls as a site, found by `re`, its arguments read by `read`. A
- * call of the family inside another's arguments is that call's to read, so the
+ * A family of calls as a site, found by `re`, its arguments read by `read`,
+ * and kept on the reading when the family is a helper's (`owns`). A call of
+ * the family inside another's arguments is that call's to read, so the
  * family's next site starts past the call.
  */
-function callSite(re: RegExp, read: CallRead): SiteKind {
+function callSite(re: RegExp, read: CallRead, owns: boolean): SiteKind {
 	return {
 		re,
 		read: (reading, match) => {
-			const span = readCall(reading, read, match);
+			const span = readCall(reading, read, match, owns);
 			return span === null ? undefined : span[1] + 1;
-		},
-	};
-}
-
-/**
- * A family of helper calls as a site: a call site whose arguments' reader owns
- * the `className:` keys in them, so the reading's {@link SiteReading.callReach}
- * moves past each call it reads.
- */
-function helperSite(re: RegExp, read: CallRead): SiteKind {
-	const call = callSite(re, read);
-	return {
-		re,
-		read: (reading, match) => {
-			const next = call.read(reading, match);
-			if (next !== undefined) reading.callReach = Math.max(reading.callReach, next - 1);
-			return next;
 		},
 	};
 }
@@ -102,23 +95,6 @@ function argumentsOf(
 		const args = trimmedRange(reading.source, start, end);
 		if (!args) return;
 		visitor(openSite(reading.sink, written, start, end, origin, name), reading, args[0], args[1]);
-	};
-}
-
-/**
- * Whether an index lies inside one of `spans`, which are ascending by start
- * and may nest. Asked in ascending order, as a regex drive or a source walk
- * asks, so the spans are walked once.
- */
-export function insideSpans(spans: readonly CallSpan[]): (index: number) => boolean {
-	let next = 0;
-	let reach = -1;
-	return (index) => {
-		while (next < spans.length && spans[next][0] <= index) {
-			reach = Math.max(reach, spans[next][1]);
-			next++;
-		}
-		return index < reach;
 	};
 }
 
@@ -178,7 +154,11 @@ function routeOf(path: readonly string[]): Route {
 	return CONFIG_ROUTES.get(path[0])?.(path) ?? "ignore";
 }
 
-/** Read the config object `text.source[from, to)`: its class lists go to `classes`. */
+/**
+ * Read the config object `text.source[from, to)`: its class lists go to
+ * `classes`. A container is read entry by entry, and so is a class list that is
+ * an object literal, a slot map, each slot's class list in turn.
+ */
 function readVariantConfig(
 	classes: CandidateSink,
 	text: ScriptText,
@@ -186,18 +166,15 @@ function readVariantConfig(
 	to: number,
 ): void {
 	const { source } = text;
-	readObjectLiteral(text, from, to, (entry: ObjectEntry) => {
-		switch (routeOf(entry.path)) {
-			case "container":
-				return true;
-			case "class":
-				// A slot map: descend, and read each slot's class list in turn.
-				if (source.charCodeAt(entry.valueStart) === CC_BRACE_OPEN) return true;
-				collectClassishExpression(classes, text, entry.valueStart, entry.valueEnd);
-				return false;
-			default:
-				return false;
-		}
+	readObjectLiteral(text, from, to, {
+		descend: (path, opener) => {
+			const route = routeOf(path);
+			return route === "container" || (route === "class" && opener === CC_BRACE_OPEN);
+		},
+		entry: ({ path, valueStart, valueEnd }) => {
+			if (routeOf(path) !== "class" || source.charCodeAt(valueStart) === CC_BRACE_OPEN) return;
+			collectClassishExpression(classes, text, valueStart, valueEnd);
+		},
 	});
 }
 
@@ -208,7 +185,7 @@ function readVariantConfig(
  * prose, config and all.
  */
 const variantConfig: CallRead = (reading, name, start, end, written) => {
-	const { sink, source, configs, jsx } = reading;
+	const { sink, source, calls, jsx } = reading;
 	const reader = openSite(sink, written, start, end, "helper", name);
 	if (!written) {
 		collectClassishExpression(reader, reading, start, end);
@@ -227,7 +204,7 @@ const variantConfig: CallRead = (reading, name, start, end, written) => {
 	}
 	if (opensObject(config)) {
 		readVariantConfig(reader, reading, config.start, config.end);
-		configs.push([config.start, config.end]);
+		calls.push({ span: [config.start, config.end], config: true });
 	}
 };
 
@@ -238,13 +215,14 @@ const variantConfig: CallRead = (reading, name, start, end, written) => {
  * that holds script. Each name list is constant, so each pattern compiles once.
  */
 export const HELPER_SITES: readonly SiteKind[] = [
-	helperSite(callOf(CLASS_HELPER_NAMES), argumentsOf("helper")),
-	helperSite(callOf(VARIANT_HELPER_NAMES), variantConfig),
-	helperSite(
+	callSite(callOf(CLASS_HELPER_NAMES), argumentsOf("helper"), true),
+	callSite(callOf(VARIANT_HELPER_NAMES), variantConfig, true),
+	callSite(
 		callOf(CLASS_MAP_HELPER_NAMES),
 		argumentsOf("helper", (keys, text, from, to) =>
 			collectExpression(text, from, to, { values: null, keys }),
 		),
+		true,
 	),
 ];
 
@@ -262,4 +240,5 @@ const safelistValues: ValueVisitor = (values, text, from, to) =>
 export const SAFELIST_SITE: SiteKind = callSite(
 	/\bsafelist\s*\(/g,
 	argumentsOf("safelist", safelistValues),
+	false,
 );

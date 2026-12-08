@@ -7,7 +7,8 @@
 
 import { describe, expect, test } from "vitest";
 import { migrateTailwindCSS } from "../../src/migrate/tailwind.js";
-import { compiled, expectMigrated, migrate, expectStep } from "./helpers.js";
+import { occurrences } from "../helpers/text.js";
+import { compiled, expectMigrated, expectSteps, migrate } from "./helpers.js";
 
 describe("@keyframes", () => {
 	test("keyframes no token uses stay in the file", () => {
@@ -26,8 +27,8 @@ describe("@keyframes", () => {
 		expect(result.css).toContain("animation: fade-in 0.5s ease-out;");
 		expect(result.css).toContain("@keyframes fade-in {");
 		expect(result.css).not.toContain("fadeIn");
-		expectMigrated(result.css, { resolves: ["animate-fade-in"] });
-		expect(compiled(result.css, ["animate-fade-in"]).css).toContain("@keyframes fade-in");
+		const migrated = expectMigrated(result.css, { resolves: ["animate-fade-in"] });
+		expect(compiled(migrated, ["animate-fade-in"]).css).toContain("@keyframes fade-in");
 	});
 
 	test("keyframes the file's own rules name stay, beside the entry that took a copy", () => {
@@ -36,14 +37,14 @@ describe("@keyframes", () => {
 		const result = migrate(`@theme { --animate-marquee: marquee 20s linear infinite; }
 @keyframes marquee { to { transform: translateX(-100%); } }
 .ticker { animation: marquee 20s linear infinite; }`);
-		expect(result.css.match(/@keyframes marquee \{/g)).toHaveLength(2);
+		expect(occurrences(result.css, "@keyframes marquee {")).toBe(2);
 		expect(result.css).toMatch(/@animate \{\n\tmarquee \{/);
 	});
 
 	test("a word of a comma list names its keyframes, and the list keeps its commas", () => {
 		const result = migrate(`@theme { --animate-x: fade,slide 2s; }
 @keyframes fade { from { opacity: 0; } }`);
-		expect(result.manual).toEqual([]);
+		expectSteps(result, []);
 		expect(result.css).toContain("animation: x,slide 2s;");
 		expect(result.css).toContain("@keyframes x {");
 	});
@@ -55,7 +56,7 @@ describe("@keyframes", () => {
 		const result = migrate(`@theme { --animate-ふわっ: ふわっ 1s ease; }
 @keyframes ふわっ { from { opacity: 0; } }
 .card { animation: ふわっ 1s; }`);
-		expect(result.css.match(/@keyframes ふわっ \{/g)).toHaveLength(2);
+		expect(occurrences(result.css, "@keyframes ふわっ {")).toBe(2);
 		expect(result.css).toContain(".card { animation: ふわっ 1s; }");
 	});
 
@@ -66,16 +67,21 @@ describe("@keyframes", () => {
 @import "./components.css";
 @theme { --animate-marquee: marquee 20s linear infinite; }
 @keyframes marquee { to { transform: translateX(-100%); } }`);
-		expect(result.css.match(/@keyframes marquee \{/g)).toHaveLength(1);
-		expectStep(result, "@keyframes marquee", { kind: "keyframes/imported-elsewhere" });
-		expect(result.manual[0].reason).toContain("./components.css");
+		expect(occurrences(result.css, "@keyframes marquee {")).toBe(1);
+		expectSteps(result, [
+			{
+				found: "@keyframes marquee",
+				kind: "keyframes/imported-elsewhere",
+				reason: "./components.css",
+			},
+		]);
 	});
 
 	test("nothing is reported when the entry imports no other stylesheet", () => {
 		const result = migrate(`@import "tailwindcss";
 @theme { --animate-marquee: marquee 20s linear infinite; }
 @keyframes marquee { to { transform: translateX(-100%); } }`);
-		expect(result.manual).toEqual([]);
+		expectSteps(result, []);
 	});
 
 	test("a resolver that says the name is animated elsewhere keeps the keyframes", () => {
@@ -89,8 +95,8 @@ describe("@keyframes", () => {
 @keyframes marquee { to { transform: translateX(-100%); } }`,
 			{ usesKeyframesElsewhere: (name) => name === "marquee" },
 		);
-		expect(result.css.match(/@keyframes marquee \{/g)).toHaveLength(2);
-		expect(result.manual).toEqual([]);
+		expect(occurrences(result.css, "@keyframes marquee {")).toBe(2);
+		expectSteps(result, []);
 	});
 
 	test("a resolver that says nothing else animates with it takes the keyframes, silently", () => {
@@ -101,9 +107,9 @@ describe("@keyframes", () => {
 @keyframes marquee { to { transform: translateX(-100%); } }`,
 			{ usesKeyframesElsewhere: () => false },
 		);
-		expect(result.css.match(/@keyframes marquee \{/g)).toHaveLength(1);
+		expect(occurrences(result.css, "@keyframes marquee {")).toBe(1);
 		expect(result.css).toMatch(/@animate \{\n\tmarquee \{/);
-		expect(result.manual).toEqual([]);
+		expectSteps(result, []);
 	});
 
 	test("the resolver is asked only about a name the entry itself does not name", () => {
@@ -134,7 +140,33 @@ describe("@keyframes", () => {
 }`);
 		expect(result.css).toMatch(/@animate \{\n\tspin \{/);
 		expect(result.css).toContain("@keyframes wobble {");
-		expect(result.css.match(/@keyframes spin \{/g)).toHaveLength(1);
-		expect(result.manual).toEqual([]);
+		expect(occurrences(result.css, "@keyframes spin {")).toBe(1);
+		expectSteps(result, []);
+	});
+
+	test("a keyframes body keeps its blocks' nesting, one tab a level, wherever it lands", () => {
+		// `stray` closes a block on the line that opened it, so its `}` meets no
+		// open block, and stays at the body's own level.
+		const result = migrate(`@theme {
+  --animate-wiggle: wiggle 1s infinite;
+  @keyframes wiggle {
+    0%,
+    100% {
+      rotate: -3deg;
+    }
+  }
+  @keyframes stray {
+    from { opacity: 1;
+    } to {
+      opacity: 0;
+    }
+  }
+}`);
+		expect(result.css).toContain(
+			"\t\t@keyframes wiggle {\n\t\t\t0%,\n\t\t\t100% {\n\t\t\t\trotate: -3deg;\n\t\t\t}\n\t\t}",
+		);
+		expect(result.css).toContain(
+			"@keyframes stray {\n\tfrom { opacity: 1;\n\t} to {\n\t\topacity: 0;\n\t}\n}",
+		);
 	});
 });

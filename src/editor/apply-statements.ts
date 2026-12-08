@@ -15,10 +15,10 @@
  * act on exactly the class the build applies, and on nothing the build drops.
  */
 
-import { CSS_WHITESPACE_CHARS } from "../chars.js";
+import { CSS_WHITESPACE_CHARS } from "../css/whitespace.js";
 import { applyLikeStatements } from "../directives/apply-statement.js";
 import { expandApplyBodyGroups } from "../directives/apply-groups.js";
-import { OutputMap } from "../directives/output-map.js";
+import { OutputMap } from "../vocabulary/output-map.js";
 import { DISCARD, type Report } from "../report.js";
 import type { ClassCandidate } from "../scanner/sinks.js";
 import { sourceSpan } from "../scanner/source-span.js";

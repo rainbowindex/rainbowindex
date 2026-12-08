@@ -23,8 +23,10 @@ import plugin from "../../src/entries/eslint.js";
 import { forgetProjects } from "../../src/project/project.js";
 import { createNodeImportResolver } from "../../src/entries/index.js";
 import { type Hit, holdRule } from "../helpers/policy.js";
-import { importsOf, publishedNames, readRepoFile } from "../helpers/repo.js";
-import { ACTIVATE, testProject } from "../helpers/test-project.js";
+import { importsOf } from "../helpers/imports.js";
+import { publishedNames, readRepoFile } from "../helpers/repo.js";
+import { spanned } from "../helpers/spans.js";
+import { entry, testProject } from "../helpers/test-project.js";
 import { CLASS_CHECK_CASES, type ClassCheckCase } from "../helpers/class-check-cases.js";
 
 const ENTRY = "index.css";
@@ -87,14 +89,12 @@ function editorAnswers(
 	});
 	const path = join(root, MARKUP);
 	const options = ignore === undefined ? {} : { ignore };
-	const written = (candidate: { start: number; end: number }) =>
-		source.slice(candidate.start, candidate.end);
 	const unknown = session
 		.classProblems(source, path, options)
-		.map(({ candidate, message }) => `unknown:${written(candidate)}:${message}`);
+		.map(({ candidate, message }) => `unknown:${spanned(source, candidate)}:${message}`);
 	const conflicts = session
 		.classConflicts(source, path, options)
-		.map(({ candidate, message }) => `conflict:${written(candidate)}:${message}`);
+		.map(({ candidate, message }) => `conflict:${spanned(source, candidate)}:${message}`);
 	return [...unknown, ...conflicts].sort();
 }
 
@@ -110,7 +110,7 @@ describe("the lint rules and the editor entry give one answer", () => {
 	afterAll(() => forgetProjects());
 
 	const answered: ReadonlyArray<ClassCheckCase & Answers> = CLASS_CHECK_CASES.map((c) => {
-		const root = testProject({ [ENTRY]: `${ACTIVATE}${c.entry ?? ""}`, ...c.files });
+		const root = testProject({ [ENTRY]: entry(c.entry), ...c.files });
 		const source = `export const View = () => <div className="${c.classes}" />;\n`;
 		return {
 			...c,

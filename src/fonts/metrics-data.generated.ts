@@ -3,9 +3,9 @@
  * family name; a row is a `FontMetricsRow` (model.ts).
  *
  * GENERATED FILE — `pnpm gen font-metrics` writes it, and
- * `__tests__/generated.test.ts` fails when it is not what the script produces.
- * Do not edit: the rows are @capsizecss/metrics' (a devDependency), for the
- * families the script lists.
+ * `__tests__/core/generated.test.ts` fails when it is not what the script
+ * produces. Do not edit: the rows are @capsizecss/metrics' (a devDependency),
+ * for the families the script lists.
  */
 import type { FontMetricsRow } from "./model.js";
 

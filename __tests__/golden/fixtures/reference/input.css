@@ -1,0 +1,5 @@
+@reference "./imports/theme.css";
+
+.card {
+	@apply px-4 py-2 rounded-card bg-brand-500 text-white;
+}

@@ -3,14 +3,13 @@
  * — and whatever condition follows it.
  *
  * CSS-level readers with no knowledge of Rainbow Index: what an import *means*
- * to the compiler (a marker, a preset, a theme) is the activation layer's
- * question (directives/activation.ts), which reads targets through these and
- * decides on its own. Kept beside the lexer so the text inliner, the PostCSS
- * plugin, the migrator, the commands that edit a stylesheet and the `@font`
- * grammar all read a target one way.
+ * to the compiler (a marker, a preset, a theme) is a question for the layers
+ * above, which read targets through these, so every reader reads a target one
+ * way.
  */
 
-import { isCSSWhitespace, skipWhile, trimCSSWhitespace } from "../chars.js";
+import { isCSSWhitespace, skipWhile } from "../chars.js";
+import { trimCSSWhitespace } from "./whitespace.js";
 import { unescapeIdent, unescapeString } from "./escape.js";
 import { atRules, isCSSAtRuleNamed } from "./at-rules.js";
 import { readString, STYLESHEET } from "./lexer.js";
@@ -92,9 +91,6 @@ export function readImportTarget(src: string, paramsStart: number): ImportTarget
  * into the target it names and the condition after it: a media query,
  * `layer()`, `supports()`, empty for an unconditional import. Null when there
  * is no target to read.
- *
- * The text inliner (project/imports.ts), the PostCSS plugin's tree inliner, the
- * migrator and the commands that edit a stylesheet ask this.
  */
 export function readImportPrelude(prelude: string): { target: string; condition: string } | null {
 	const { target, nextIndex } = readImportTarget(prelude, 0);
@@ -144,8 +140,7 @@ const LEADING_STATEMENTS: ReadonlySet<string> = new Set([
  *
  * One written with a block ends the lead, whatever its name: a `@layer` block
  * is a rule, and the other three take no block, so one written with one is not
- * a statement the lead keeps. The one rule for the PostCSS plugin's splice
- * (integrations/postcss/tree.ts) and the migrator's (migrate/statements.ts).
+ * a statement the lead keeps.
  */
 export function isLeadingStatement(name: string, hasBlock: boolean): boolean {
 	return !hasBlock && LEADING_STATEMENTS.has(name);

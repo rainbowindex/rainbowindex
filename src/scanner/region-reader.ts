@@ -1,13 +1,14 @@
 // ---------------------------------------------------------------------------
 // Region reading — what every dialect's reader shares
 // ---------------------------------------------------------------------------
-// The leaf of the region readers (regions.ts): the kinds a region is written
-// as; the writer a reading marks them into, which owns the reading's protocol —
-// how deep it follows nesting, how a guess that does not hold is taken back and
-// what it costs, and the empty regions dropped once it is done — so a reader
-// marks, nests and attempts, and keeps no state of the reading itself; the
-// markup quote rule, which a JSX attribute, a markup attribute and the SVG
-// geometry blanking all close a value by; and the small steps every reader takes.
+// The leaf of the region readers: the kinds a region is written as; the writer
+// a reading marks them into, which owns the reading's protocol — how deep it
+// follows nesting, how a guess that does not hold is taken back and what it
+// costs, and the empty regions dropped once it is done — so a reader marks,
+// nests and attempts, and keeps no state of the reading itself; the markup
+// quote rule, which every markup value is closed by; and the small steps every
+// reader takes. Besides the regions, a reading records where each JSX element
+// and each expression container it read ends, which no region boundary says.
 
 /**
  * What a region is:
@@ -63,7 +64,7 @@ export const TEXT_TURNS = /[{<]/g;
  * element in an expression in an element, a script in a fence. Real source
  * nests a handful of levels; the bound keeps a file of openers from recursing
  * without end. A template in an interpolation in a template costs no level: the
- * JavaScript walk keeps those on a stack of its own (js-cursor.ts).
+ * JavaScript walk keeps those on a stack of its own (js/cursor.ts).
  */
 const MAX_DEPTH = 64;
 
@@ -96,13 +97,16 @@ export function isFailed<T extends number | object>(read: T | Failed): read is F
 
 /**
  * A file's regions, read: each one's start and kind, in order, the next one's
- * start its end — and where each JSX element the reading found ends, by its
- * `<`, which a walk over a stretch of the file reads its elements by.
+ * start its end — where each JSX element the reading found ends, by its `<`,
+ * which a walk over a stretch of the file reads its elements by — and the `}`
+ * that closes each expression container, by its `{`, or -1 for one that never
+ * closes.
  */
 export interface ReadRegions {
 	readonly starts: readonly number[];
 	readonly kinds: readonly RegionKind[];
 	readonly elements: ReadonlyMap<number, number>;
+	readonly containers: ReadonlyMap<number, number>;
 }
 
 /**
@@ -115,6 +119,10 @@ export class RegionReader {
 	readonly #kinds: RegionKind[] = [];
 	/** Where each guess that held ends, by where it opened: the JSX elements read. */
 	readonly #elements = new Map<number, number>();
+	/** The `}` closing each expression container read, by its `{`, or -1: see {@link container}. */
+	readonly #containers = new Map<number, number>();
+	/** The containers' `{`s, in the order read, so a guess that did not hold takes its own back. */
+	readonly #containerOrder: number[] = [];
 	/** How many levels the reading stands inside: {@link MAX_DEPTH} is its bound. */
 	#depth = 0;
 	/** What failed guesses may still read before none is made. */
@@ -142,6 +150,12 @@ export class RegionReader {
 		return this.#kinds.length;
 	}
 
+	/** The expression container whose `{` is at `open` is closed by the `}` at `close`, or by none (-1). */
+	container(open: number, close: number): void {
+		this.#containers.set(open, close);
+		this.#containerOrder.push(open);
+	}
+
 	/**
 	 * `read`, and when it answers that it did not hold, forget what it marked:
 	 * a guess the caller recovers from itself, at no cost to the budget
@@ -149,10 +163,12 @@ export class RegionReader {
 	 */
 	tryRead<T extends number | object>(read: () => T | Failed): T | Failed {
 		const saved = this.length;
+		const containers = this.#containerOrder.length;
 		const result = read();
 		if (isFailed(result)) {
 			this.#starts.length = saved;
 			this.#kinds.length = saved;
+			for (const open of this.#containerOrder.splice(containers)) this.#containers.delete(open);
 		}
 		return result;
 	}
@@ -199,7 +215,8 @@ export class RegionReader {
 	finish(): ReadRegions {
 		if (this.length === 0) this.mark(0, CODE);
 		const elements = this.#elements;
-		if (!this.#empty) return { starts: this.#starts, kinds: this.#kinds, elements };
+		const containers = this.#containers;
+		if (!this.#empty) return { starts: this.#starts, kinds: this.#kinds, elements, containers };
 		const starts: number[] = [];
 		const kinds: RegionKind[] = [];
 		const n = this.length;
@@ -211,7 +228,7 @@ export class RegionReader {
 			starts.push(start);
 			kinds.push(this.#kinds[region]);
 		}
-		return { starts, kinds, elements };
+		return { starts, kinds, elements, containers };
 	}
 }
 

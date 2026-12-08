@@ -5,27 +5,29 @@
  * layout touches only these.
  *
  * And which colours a class writes as text — what the RI-1106 contrast check
- * reads (theme/contrast.ts) — is read off the declarations the class's rule
+ * reads (theme/color/contrast.ts) — is read off the declarations the class's rule
  * prints. Each declaration ends where it ends in the rule: a `color:` reads its
  * own value, not the declarations printed after it.
  */
 
 import { describe, expect, it } from "vitest";
-import { readRepoFile } from "../helpers/repo.js";
-import { compileClasses, ruleText } from "../helpers/rules.js";
+import { compileClasses, compiledRuleText } from "../helpers/rules.js";
+import { themeText } from "../helpers/shipped-styles.js";
 import { compileStylesheet } from "../helpers/stylesheet.js";
 
 describe("a class's rule, as printed", () => {
 	it("is a block on its selector, a declaration a line, indented two spaces", () => {
-		expect(ruleText("[color:red]!")).toBe(".\\[color\\:red\\]\\! {\n  color: red !important;\n}");
+		expect(compiledRuleText("[color:red]!")).toBe(
+			".\\[color\\:red\\]\\! {\n  color: red !important;\n}",
+		);
 	});
 
 	it("puts a pseudo-class variant on the selector", () => {
-		expect(ruleText("hover:flex")).toBe(".hover\\:flex:hover {\n  display: flex;\n}");
+		expect(compiledRuleText("hover:flex")).toBe(".hover\\:flex:hover {\n  display: flex;\n}");
 	});
 
 	it("writes the at-rules a variant wraps around it flush around the rule", () => {
-		expect(ruleText("[@media(width>=123px)]:flex")).toBe(
+		expect(compiledRuleText("[@media(width>=123px)]:flex")).toBe(
 			"@media(width>=123px) {\n.\\[\\@media\\(width\\>\\=123px\\)\\]\\:flex {\n  display: flex;\n}\n}",
 		);
 	});
@@ -48,7 +50,7 @@ describe("the colours a class writes as text", () => {
 
 	it("leave a class that writes `color` before a fill out of RI-1106 for that fill", async () => {
 		const { codes } = await compileStylesheet(
-			`${readRepoFile("src/styles/themes/neutral.css")}\n@utility zz { color: red; &:focus-visible { outline: 2px solid var(--color-accent-border-focus); } }\n.part { @apply zz; }\n`,
+			`${themeText()}\n@utility zz { color: red; &:focus-visible { outline: 2px solid var(--color-accent-border-focus); } }\n.part { @apply zz; }\n`,
 		);
 		expect(codes).not.toContain("RI-1106");
 	});

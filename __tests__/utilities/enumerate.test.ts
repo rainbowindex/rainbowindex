@@ -8,22 +8,19 @@ import { describe, expect, test } from "vitest";
 import { createClassInspector } from "../../src/engine/inspector.js";
 import { BUILTIN_STATIC_PROPS } from "../../src/merge/claim-tables.js";
 import { compareCodeUnits } from "../../src/text.js";
-import { enumerateClassNames, UTILITY_VALUE_SPACES } from "../../src/utilities/enumerate.js";
+import { UTILITY_VALUE_SPACES } from "../../src/utilities/enumerate.js";
 import { BETWEEN_REVERSE } from "../../src/utilities/between.js";
 import { wholeNamesOf } from "../../src/utilities/roots/index.js";
 import { BRAND_COLOR } from "../helpers/fixture-css.js";
 import { readFile } from "../helpers/candidates.js";
+import { offered } from "../helpers/offered.js";
 import { everyLadder, rowOf } from "../helpers/roots.js";
-import { presetTheme } from "../helpers/preset.js";
 import { resolveClass } from "../helpers/resolve.js";
-import { rows } from "../helpers/rows.js";
-import { defaultTheme, readTheme, themeOf } from "../helpers/theme.js";
+import { faults, rows } from "../helpers/rows.js";
+import { presetTheme } from "../helpers/shipped-styles.js";
+import { readTheme, shippedDefaults, themeOf } from "../helpers/theme.js";
 
-// Enumerating probes the resolver once per candidate, so each theme's universe
-// is computed once for the file.
-const shipped = enumerateClassNames(defaultTheme());
-const shippedNames = new Set(shipped.classes.map((c) => c.name));
-const shippedByName = new Map(shipped.classes.map((c) => [c.name, c]));
+const shipped = offered();
 
 /** Each filter function's root on the `filter` chain and on the backdrop one. */
 const onBothChains = (fns: readonly string[]): string[] =>
@@ -36,7 +33,7 @@ const customTheme = themeOf(`
 ${BRAND_COLOR}@utility card { background: red; padding: 1rem; }
 @utility glow-* { box-shadow: 0 0 8px; }
 `);
-const custom = enumerateClassNames(customTheme);
+const custom = offered(customTheme);
 
 describe("value-space table coverage", () => {
 	test("every static utility from the merge tables is enumerated", () => {
@@ -46,7 +43,7 @@ describe("value-space table coverage", () => {
 		// space, and a claim row for a class no table names fails here instead of
 		// quietly enlarging the universe the merge parity walk reads.
 		const missing = [...Object.keys(BUILTIN_STATIC_PROPS), ...wholeNamesOf("wholeByRoot")].filter(
-			(name) => !shippedNames.has(name),
+			(name) => !shipped.names.has(name),
 		);
 		expect(missing, `statics missing from enumeration: ${missing.join(", ")}`).toEqual([]);
 	});
@@ -56,15 +53,19 @@ describe("enumeration validity", () => {
 	// The core guarantee: everything enumerated is accepted by the inspector
 	// (and therefore by the compiler — see the inspector's parity suite).
 	test.each([
-		["default", defaultTheme(), shipped],
+		["default", shippedDefaults(), shipped],
 		["custom", customTheme, custom],
 	] as const)("every enumerated class validates (%s theme)", (_label, theme, { classes }) => {
 		const inspector = createClassInspector(theme);
-		const invalid = classes.filter((c) => !inspector.validate(c.name).ok);
-		expect(
-			invalid.map((c) => c.name),
-			"enumerated classes must all validate",
-		).toEqual([]);
+		const invalid = faults(
+			classes,
+			({ name }) => {
+				const validation = inspector.validate(name);
+				return validation.ok ? null : `does not validate (${validation.reason})`;
+			},
+			({ name }) => name,
+		);
+		expect(invalid).toEqual([]);
 		expect(classes.length).toBeGreaterThan(300);
 	});
 
@@ -78,10 +79,9 @@ describe("enumeration validity", () => {
 describe("enumeration richness", () => {
 	// Named scales are enumerated from the theme, and none ships, so this theme
 	// defines the tokens the checks below name.
-	const { classes, templates } = enumerateClassNames(
+	const { templates, byName, names } = offered(
 		themeOf("@text { lg: 1.25rem, 1.4; }\n@weight { bold: 700; }"),
 	);
-	const names = new Set(classes.map((c) => c.name));
 
 	test.each([
 		"flex",
@@ -111,20 +111,16 @@ describe("enumeration richness", () => {
 	});
 
 	test("functional classes carry root and kind", () => {
-		expect(classes.find((c) => c.name === "bg-theme-500")).toMatchObject({
+		expect(byName.get("bg-theme-500")).toMatchObject({
 			root: "bg",
 			kind: "color",
 		});
-		expect(classes.find((c) => c.name === "p-4")).toMatchObject({ root: "p", kind: "spacing" });
+		expect(byName.get("p-4")).toMatchObject({ root: "p", kind: "spacing" });
 	});
 
 	test("a special colour is a colour, as a theme colour is", () => {
-		for (const name of ["bg-transparent", "text-current", "border-inherit", "fill-ink"]) {
-			expect(
-				classes.find((c) => c.name === name),
-				name,
-			).toMatchObject({ kind: "color" });
-		}
+		const special = ["bg-transparent", "text-current", "border-inherit", "fill-ink"];
+		expect(special.filter((name) => byName.get(name)?.kind !== "color")).toEqual([]);
 		for (const root of ["bg", "text", "fill", "from", "accent"]) {
 			expect(UTILITY_VALUE_SPACES.get(root)?.kinds, root).toContain("color");
 			expect(UTILITY_VALUE_SPACES.get(root)?.kinds, root).not.toContain("special-color");
@@ -140,16 +136,14 @@ describe("enumeration richness", () => {
 	});
 
 	test("font weights enumerate as the nine steps plus an open number template", () => {
-		for (const step of ["100", "400", "900"]) {
-			expect(names.has(`font-${step}`), `font-${step}`).toBe(true);
-		}
+		expect(["font-100", "font-400", "font-900"].filter((name) => !names.has(name))).toEqual([]);
 		expect(templates.find((t) => t.root === "font")).toMatchObject({ kind: "number" });
 	});
 
 	test("custom utilities enumerate as classes or templates", () => {
-		expect(custom.classes.some((c) => c.name === "card" && c.kind === "custom")).toBe(true);
+		expect(custom.byName.get("card")?.kind).toBe("custom");
 		expect(custom.templates.some((t) => t.root === "glow" && t.kind === "custom")).toBe(true);
-		expect(custom.classes.some((c) => c.name === "bg-brand-500")).toBe(true);
+		expect(custom.names.has("bg-brand-500")).toBe(true);
 	});
 
 	test("a custom utility that shadows a built-in enumerates as custom", () => {
@@ -158,10 +152,10 @@ describe("enumeration richness", () => {
 		// built-in it took the name from.
 		const { theme, codes } = readTheme("@utility flex { gap: 1rem; }");
 		expect(codes).toEqual(["RI-1032"]);
-		const { classes: shadowed } = enumerateClassNames(theme);
-		expect(shadowed.find((c) => c.name === "flex")).toMatchObject({ kind: "custom" });
+		const shadowed = offered(theme).byName;
+		expect(shadowed.get("flex")).toMatchObject({ kind: "custom" });
 		// The statics of the family are still the built-ins'.
-		expect(shadowed.find((c) => c.name === "flex-row")).toMatchObject({ kind: "static" });
+		expect(shadowed.get("flex-row")).toMatchObject({ kind: "static" });
 	});
 });
 
@@ -241,27 +235,27 @@ const DYNAMIC_FAMILY_VALUES: ReadonlyArray<readonly [family: string, names: read
 ];
 
 describe("the dynamically answered families come from their own value tables", () => {
-	test.each(DYNAMIC_FAMILY_VALUES)(
-		"%s: the enumeration holds exactly the ones that resolve",
-		(_family, names) => {
-			expect(names.length).toBeGreaterThan(0);
-			for (const name of names) {
-				expect(shippedByName.has(name), name).toBe(resolves(name));
-			}
-		},
-	);
+	describe("the enumeration holds exactly the ones that resolve", () => {
+		rows(DYNAMIC_FAMILY_VALUES, (_family, names) => {
+			const found = faults(names, (name) => {
+				const resolved = resolves(name);
+				if (shipped.names.has(name) === resolved) return null;
+				return resolved ? "resolves and is not offered" : "is offered and does not resolve";
+			});
+			expect(found).toEqual([]);
+		});
+	});
 
-	test.each(DYNAMIC_FAMILY_VALUES)("%s: none of them arrives as a static", (_family, names) => {
+	describe("none of them arrives as a static", () => {
 		// `static` labels a class that came from a generator's static-map keys, and
 		// no static map holds these. The label is the provenance: `static` here would
 		// mean a hand-kept name list is carrying the class, which would make the
-		// walk's universe depend on the claim table.
-		for (const name of names) {
-			const entry = shippedByName.get(name);
-			if (entry === undefined) continue; // declined by its family — asserted above
-			expect(entry.kind, name).not.toBe("static");
-			expect(entry.root, name).not.toBeNull();
-		}
+		// walk's universe depend on the claim table. A name its family declines is
+		// not offered at all, which the rows above hold.
+		rows(DYNAMIC_FAMILY_VALUES, (_family, names) => {
+			const arrived = names.flatMap((name) => shipped.byName.get(name) ?? []);
+			expect(arrived.filter((entry) => entry.kind === "static" || entry.root === null)).toEqual([]);
+		});
 	});
 
 	test("a class the claim table has no row for is in the universe all the same", () => {
@@ -271,7 +265,7 @@ describe("the dynamically answered families come from their own value tables", (
 		// names reach the enumeration with no claim row naming them.
 		expect(Object.hasOwn(BUILTIN_STATIC_PROPS, "ring-inset")).toBe(false);
 		expect(resolves("ring-inset")).toBe(true);
-		expect(shippedByName.has("ring-inset")).toBe(true);
+		expect(shipped.byName.has("ring-inset")).toBe(true);
 	});
 });
 
@@ -310,7 +304,7 @@ const OFFERS: ReadonlyArray<readonly [name: string, offer: Offer]> = [
 		["w-md", "w-3xs", "min-w-md", "max-w-md", "max-w-7xl", "basis-md", "columns-3xs", "inline-md"],
 		"offered",
 	),
-	...each(["h-md", "size-md", "block-md", "min-h-md"], "no class"),
+	...each(["h-md", "size-md", "block-md", "min-h-md", "max-h-md"], "no class"),
 	// `auto` is a minimum size and no maximum one; the union of named values is
 	// offered to every sizing root and filtered by what each resolves, so the
 	// logical spellings follow the physical ones and nothing invalid leaks in.
@@ -423,9 +417,11 @@ const OFFERS: ReadonlyArray<readonly [name: string, offer: Offer]> = [
 
 describe("a class is offered exactly when it resolves, or says why not", () => {
 	rows(OFFERS, (name, offer) => {
-		expect({ resolves: resolves(name), offered: shippedNames.has(name) }).toEqual({
+		const { result, codes } = resolveClass(name);
+		expect({ resolves: result !== null, offered: shipped.names.has(name), codes }).toEqual({
 			resolves: offer !== "no class",
 			offered: offer === "offered",
+			codes: [],
 		});
 	});
 });
@@ -446,8 +442,7 @@ describe("the divider axes state their own value spaces", () => {
  * extracts, for every radius side, `shadow` and `blur` under the Tailwind preset.
  */
 describe("a DEFAULT token", () => {
-	const theme = presetTheme();
-	const names = enumerateClassNames(theme).classes.map((c) => c.name);
+	const names = [...offered(presetTheme()).names];
 
 	test("is offered as the bare class", () => {
 		expect(names.filter((name) => name.includes("DEFAULT"))).toEqual([]);
@@ -468,20 +463,20 @@ describe("a DEFAULT token", () => {
 	 * name>`, the bare `backdrop-blur`, and every `backdrop-grayscale-<n>`.
 	 */
 	test("the backdrop family offers what the roots it mirrors offer", () => {
-		const offered = new Set(names);
+		const offers = new Set(names);
 		// `blur-in`/`blur-out` and their amounts are the enter/exit animation, not a
 		// filter, and `backdrop-filter` has no counterpart for them.
 		for (const blur of names.filter(
 			(name) => /^blur(-|$)/.test(name) && !/^blur-(in|out)(-|$)/.test(name),
 		)) {
-			expect(offered, blur).toContain(`backdrop-${blur}`);
+			expect(offers, blur).toContain(`backdrop-${blur}`);
 		}
 		// The percentage half is what `grayscale`/`invert`/`sepia` offer.
 		for (const fn of ["grayscale", "invert", "sepia"]) {
 			for (const percent of names.filter((name) => name.startsWith(`${fn}-`))) {
-				expect(offered, percent).toContain(`backdrop-${percent}`);
+				expect(offers, percent).toContain(`backdrop-${percent}`);
 			}
-			expect(offered, fn).toContain(`backdrop-${fn}`);
+			expect(offers, fn).toContain(`backdrop-${fn}`);
 		}
 	});
 });
@@ -489,7 +484,7 @@ describe("a DEFAULT token", () => {
 describe("what the enumeration offers of a theme's colours", () => {
 	test("offers a colour the bare name resolves to, on every colour root, and no ramp's bare name", () => {
 		const theme = themeOf("@color { brand: #123456; alias: brand; sea: 0.1 180; }");
-		const names = new Set(enumerateClassNames(theme).classes.map((entry) => entry.name));
+		const { names } = offered(theme);
 		for (const cls of ["bg-brand", "text-brand", "border-brand", "bg-alias", "bg-sea-500"]) {
 			expect(names, cls).toContain(cls);
 		}
@@ -498,6 +493,6 @@ describe("what the enumeration offers of a theme's colours", () => {
 	});
 
 	test("offers `via-none`, the fixed name that clears the middle stop", () => {
-		expect(shippedNames.has("via-none")).toBe(true);
+		expect(shipped.names.has("via-none")).toBe(true);
 	});
 });

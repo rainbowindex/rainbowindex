@@ -189,12 +189,10 @@ auto-cols {"kinds":[],"keywords":["auto","min","max","fr"]}
 auto-rows {"kinds":[],"keywords":["auto","min","max","fr"]}
 columns {"kinds":["int"],"keywords":["auto","3xs","2xs","xs","sm","md","lg","xl","2xl","3xl","4xl","5xl","6xl","7xl"]}
 object {"kinds":[]}
-cursor {"kinds":[]}
 basis {"kinds":["spacing","fraction"],"keywords":["3xs","2xs","xs","sm","md","lg","xl","2xl","3xl","4xl","5xl","6xl","7xl"]}
 flex {"kinds":["int","fraction"]}
 grow {"kinds":["int"],"keywords":[""]}
 shrink {"kinds":["int"],"keywords":[""]}
-position-area {"kinds":[]}
 border-spacing {"kinds":["spacing"]}
 border-spacing-x {"kinds":["spacing"]}
 border-spacing-y {"kinds":["spacing"]}
@@ -203,6 +201,9 @@ anchor-scope {"kinds":[]}
 @container {"kinds":[]}
 @anchor {"kinds":[]}
 @anchor-to {"kinds":[]}
+position-area {"kinds":[]}
+cursor {"kinds":[]}
+will-change {"kinds":[]}
 scrollbar-thumb {"kinds":["color"]}
 scrollbar-track {"kinds":["color"]}
 placeholder {"kinds":["color"]}
@@ -221,7 +222,6 @@ perspective {"kinds":["int"],"keywords":["dramatic","near","normal","midrange","
 perspective-origin {"kinds":[],"keywords":["top-left","top","top-right","left","center","right","bottom-left","bottom","bottom-right"]}
 transform {"kinds":[]}
 origin {"kinds":[]}
-will-change {"kinds":[]}
 zoom {"kinds":["percent"]}
 translate {"kinds":["spacing"],"keywords":["1/2","1/3","2/3","1/4","2/4","3/4","1/5","2/5","3/5","4/5","1/6","2/6","3/6","4/6","5/6","1/12","2/12","3/12","4/12","5/12","6/12","7/12","8/12","9/12","10/12","11/12","full"]}
 translate-x {"kinds":["spacing"],"keywords":["1/2","1/3","2/3","1/4","2/4","3/4","1/5","2/5","3/5","4/5","1/6","2/6","3/6","4/6","5/6","1/12","2/12","3/12","4/12","5/12","6/12","7/12","8/12","9/12","10/12","11/12","full"]}

@@ -6,11 +6,10 @@
 import { diagnostic } from "../diagnostics.js";
 import {
 	type FontSlot,
-	fontSlot,
-	isBuiltInFontSlot,
 	loadsFont,
 	type SlotVariable,
 	slotVariables,
+	themeSlot,
 } from "../fonts/model.js";
 import { describeLoadedWeights, describeSlotWeights, weightIsLoaded } from "../fonts/weights.js";
 import type { Report } from "../report.js";
@@ -35,10 +34,10 @@ import { sampled, STRETCH_SAMPLES } from "./samples.js";
  * check ({@link checkAppliedFontWeights}) both ask, so the two cannot read a
  * name differently: a `@weight` token named `550` is that token on both.
  */
-export type FontName =
+type FontName =
 	| { readonly kind: "token"; readonly css: string }
 	| { readonly kind: "weight"; readonly weight: number }
-	| { readonly kind: "slot"; readonly slot: FontSlot | undefined };
+	| { readonly kind: "slot"; readonly slot: FontSlot };
 
 function readFontName(name: string, theme: ResolvedTheme): FontName | null {
 	if (Object.hasOwn(theme.weights, name)) {
@@ -48,8 +47,8 @@ function readFontName(name: string, theme: ResolvedTheme): FontName | null {
 		const weight = readFontWeight(name);
 		return weight === null ? null : { kind: "weight", weight };
 	}
-	const slot = fontSlot(theme.fonts, name);
-	return slot !== undefined || isBuiltInFontSlot(name) ? { kind: "slot", slot } : null;
+	const slot = themeSlot(theme.fonts, name);
+	return slot === undefined ? null : { kind: "slot", slot };
 }
 
 /** The property each variable a font slot writes sets, in a `font-<slot>` class. */
@@ -72,7 +71,7 @@ export function resolveFont(ctx: UtilityContext): UtilityResult | null {
 			report.report(
 				diagnostic(
 					"RI-1504",
-					`"${ctx.full}": no loaded font provides weight ${named.weight}. Available: ${describeLoadedWeights(theme.fonts)}. Use one of those, or add the weight to the @font block.`,
+					`"${ctx.name}": no loaded font provides weight ${named.weight}. Available: ${describeLoadedWeights(theme.fonts)}. Use one of those, or add the weight to the @font block.`,
 				),
 			);
 		}
@@ -83,9 +82,8 @@ export function resolveFont(ctx: UtilityContext): UtilityResult | null {
 	// (`slotVariables`, fonts/model.ts), so the @font directive is the single
 	// source of truth. A built-in slot `@font` leaves alone holds its system stack.
 	if (named?.kind === "slot") {
-		const slot = named.slot ?? { kind: "system", slot: name };
 		return multi(
-			...slotVariables(slot).map(({ role, name: variable }): [string, string] => [
+			...slotVariables(named.slot).map(({ role, name: variable }): [string, string] => [
 				SLOT_PROPERTIES[role],
 				`var(${variable})`,
 			]),
@@ -136,7 +134,7 @@ export function checkAppliedFontWeights(
 				weightsByGroup.set(group, list);
 			}
 			list.push({ raw: parsed.raw, weight: named.weight });
-		} else if (named?.kind === "slot" && named.slot !== undefined) {
+		} else if (named?.kind === "slot") {
 			// Last family wins within a group — the order the cascade resolves.
 			familyByGroup.set(group, named.slot);
 		}

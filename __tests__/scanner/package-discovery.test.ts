@@ -5,7 +5,6 @@
  * (sources.test.ts) that the `@source` validator never sees.
  */
 
-import { utimesSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, test } from "vitest";
 import {
@@ -15,7 +14,16 @@ import {
 import { resolveSourceFilesAsync } from "../../src/scanner/sources.js";
 import { codesOf, messagesOf, withCode } from "../helpers/diagnostics.js";
 import { consumer, dependency } from "../helpers/package-layout.js";
-import { testProject, write } from "../helpers/test-project.js";
+import { type ProjectFiles, rewrite, testProject, write } from "../helpers/test-project.js";
+
+/**
+ * Lay `files` out under `root` after the memo has read it, each through
+ * `put`: `write` for a file that was not there, `rewrite` for one the memo
+ * stamped, so its new mtime is seen within the clock's resolution.
+ */
+function lay(root: string, files: ProjectFiles, put: typeof write = write): void {
+	for (const [path, content] of Object.entries(files)) put(root, path, content);
+}
 
 // Discovery keeps a result per project root; every test below has a root of
 // its own, and starts from an empty memo as well.
@@ -138,8 +146,7 @@ describe("the discovery memo", () => {
 		// installing it need not touch the consumer's manifest.
 		const root = testProject(consumer({ late: "1.0.0" }));
 		expect(discoverPackageSafelistSources(root).globs).toEqual([]);
-		const [path, content] = Object.entries(dependency("late", ["./out/*.js"]))[0];
-		write(root, path, content);
+		lay(root, dependency("late", ["./out/*.js"]));
 		expect(discoverPackageSafelistSources(root).globs).toEqual([
 			join(root, "node_modules/late/out/*.js"),
 		]);
@@ -151,10 +158,7 @@ describe("the discovery memo", () => {
 			...dependency("linked", undefined),
 		});
 		expect(discoverPackageSafelistSources(root).globs).toEqual([]);
-		const [path, content] = Object.entries(dependency("linked", ["./out/*.js"]))[0];
-		write(root, path, content);
-		const future = new Date(Date.now() + 60_000);
-		utimesSync(join(root, path), future, future);
+		lay(root, dependency("linked", ["./out/*.js"]), rewrite);
 		expect(discoverPackageSafelistSources(root).globs).toEqual([
 			join(root, "node_modules/linked/out/*.js"),
 		]);
@@ -172,16 +176,7 @@ describe("the discovery memo", () => {
 		expect(discoverPackageSafelistSources(root)).toBe(first);
 
 		// A dependency's manifest with a newer mtime is read again.
-		write(
-			root,
-			"node_modules/lib/package.json",
-			JSON.stringify({
-				name: "lib",
-				rainbowindex: { safelistSources: ["./out/*.js", "./extra/*.js"] },
-			}),
-		);
-		const future = new Date(Date.now() + 10_000);
-		utimesSync(join(root, "node_modules/lib/package.json"), future, future);
+		lay(root, dependency("lib", ["./out/*.js", "./extra/*.js"]), rewrite);
 		expect(discoverPackageSafelistSources(root).globs).toHaveLength(2);
 	});
 });

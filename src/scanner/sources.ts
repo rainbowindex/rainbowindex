@@ -8,18 +8,18 @@ import { compareCodeUnits } from "../text.js";
 import { type Diagnostic, diagnostic } from "../diagnostics.js";
 import type { SourceDirective } from "../theme/resolved-theme.js";
 import { errorMessage, withTimeout } from "../io.js";
-import { DEPENDENCY_FOLDER, UNWALKED_FOLDERS } from "../project/css-entry.js";
+import { DEPENDENCY_FOLDER, UNWALKED_FOLDERS } from "../project/folders.js";
 import type { Report } from "../report.js";
 import { DiagnosticSink } from "../sink.js";
 import { replay } from "./class-extraction.js";
-import { folderGlob, validateGlobPattern, withoutDotSlash } from "./glob-utils.js";
+import { validateGlobPattern, withoutDotSlash } from "./glob-utils.js";
 import { discoverPackageSafelistSources } from "./package-discovery.js";
-import { type FileScanResult, type ScanCache, type ScanPlan, scanCacheFor } from "./scan-cache.js";
-import { DEFAULT_PATTERNS } from "./source-files.js";
+import { type ScanCache, type ScanPlan, scanCacheFor } from "./scan-cache.js";
+import { DEFAULT_PATTERNS, folderGlob } from "./source-files.js";
 
 /**
  * The folders a pass leaves out, as globs, the user's own globs included: the
- * folders no walk of a project's own files enters (project/css-entry.ts), but
+ * folders no walk of a project's own files enters ({@link UNWALKED_FOLDERS}), but
  * the dependency folder for the pass that reads dependencies.
  *
  * The folders are skipped at the project's root only, where the entry walk
@@ -113,8 +113,7 @@ function planScan(
 
 	for (const src of sources) {
 		if (src.kind === "inline") continue;
-		// Every pattern a directive or a surface wrote is validated, which
-		// rejects absolute paths and parent traversal.
+		// An absolute path or a parent traversal is rejected.
 		const err = validateGlobPattern(src.pattern);
 		if (err) {
 			report.report(diagnostic("RI-1404", `@source pattern rejected: ${err}`));
@@ -257,16 +256,40 @@ export interface ScannedClasses {
 const CONCURRENCY_LIMIT = 32;
 
 /**
+ * `fn` of each of `items`, at most `limit` at once, the answers in the items'
+ * order. A sliding window: each worker takes the next item as it finishes, so
+ * one slow item stalls no batch, and the answers land in their items' slots
+ * whatever order they finish in.
+ */
+async function mapPool<T, R>(
+	items: readonly T[],
+	limit: number,
+	fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+	const results: R[] = new Array(items.length);
+	let next = 0;
+	const worker = async (): Promise<void> => {
+		while (next < items.length) {
+			const index = next++;
+			results[index] = await fn(items[index]);
+		}
+	};
+	await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+	return results;
+}
+
+/**
  * Every class `sources` reach under `cwd`: the inline ones, and those of every
  * file the patterns name, read through the cache — so a rebuild re-reads only
  * what changed, and re-counts only its classes. What the scan raises goes to
- * `report`, in a fixed order whatever order the files are read in.
+ * `report` in the files' order, whatever order they are read in.
  */
 async function scanSources(
 	sources: readonly SourceDirective[],
+	dependencies: readonly string[],
 	cwd: string,
 	report: Report,
-	{ dependencies = [], cache = scanCacheFor(cwd) }: ScanOptions,
+	cache: ScanCache,
 ): Promise<ScannedClasses> {
 	const classes = collectInlineClasses(sources, report);
 	// `@source inline(...)` classes are authored — the user typed them. Copy the
@@ -289,20 +312,7 @@ async function scanSources(
 		);
 	}
 
-	// Sliding-window pool: each worker pulls the next unclaimed index as it
-	// finishes, so one slow read can't stall a whole batch the way fixed
-	// Promise.all batches did. Results land in per-index slots and are
-	// reported in file order below, keeping classes and diagnostics
-	// deterministic regardless of completion order.
-	const results: FileScanResult[] = new Array(files.length);
-	let nextIndex = 0;
-	const worker = async (): Promise<void> => {
-		while (nextIndex < files.length) {
-			const index = nextIndex++;
-			results[index] = await cache.scan(files[index]);
-		}
-	};
-	await Promise.all(Array.from({ length: Math.min(CONCURRENCY_LIMIT, files.length) }, worker));
+	const results = await mapPool(files, CONCURRENCY_LIMIT, (file) => cache.scan(file));
 
 	for (let i = 0; i < results.length; i++) {
 		const result = results[i];
@@ -347,8 +357,5 @@ export async function collectProjectClasses(
 ): Promise<ScannedClasses> {
 	const discovered = discoverPackageSafelistSources(cwd);
 	for (const found of discovered.diagnostics) report.report(found);
-	return scanSources([...themeSources, ...surfaceSources], cwd, report, {
-		dependencies: discovered.globs,
-		cache,
-	});
+	return scanSources([...themeSources, ...surfaceSources], discovered.globs, cwd, report, cache);
 }

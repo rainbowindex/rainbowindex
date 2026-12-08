@@ -17,11 +17,17 @@ import {
 	registerCustomUtility,
 } from "../../src/merge/builder.js";
 import { createRi, ri } from "../../src/merge/index.js";
-import { defaultRiCache, publishSnapshot } from "../../src/merge/published.js";
-import { RI_CACHE_MAX } from "../../src/merge/published.js";
-import { captureConsole, consoleFromHere } from "../helpers/console.js";
+import { defaultRiCache, publishSnapshot, RI_CACHE_MAX } from "../../src/merge/published.js";
+import { consoleFromHere } from "../helpers/console.js";
 import { codesOf, withCode } from "../helpers/diagnostics.js";
-import { EMPTY, overTheWire, publishEmptyAfterEach, snapshotOf } from "../helpers/merge.js";
+import {
+	EMPTY,
+	freshMerge,
+	overTheWire,
+	publish,
+	publishEmptyAfterEach,
+	snapshotOf,
+} from "../helpers/merge.js";
 import { freshImport } from "../helpers/modules.js";
 
 publishEmptyAfterEach();
@@ -31,29 +37,25 @@ describe("publishing a snapshot changes what the default ri() knows", () => {
 		// The shipped bug: with no theme, `text-lg` is read as a colour and loses
 		// to `text-white`.
 		expect(ri("text-lg text-white")).toBe("text-white");
-		publishSnapshot(overTheWire(snapshotOf("@text { lg: 1.125rem, 1.5; }")));
+		publish("@text { lg: 1.125rem, 1.5; }");
 		expect(ri("text-lg text-white")).toBe("text-lg text-white");
 	});
 
 	it("keeps a project font slot beside a weight", () => {
 		expect(ri("font-display font-bold")).toBe("font-bold");
-		publishSnapshot(overTheWire(snapshotOf('@font { display: "Satoshi"; }')));
+		publish('@font { display: "Satoshi"; }');
 		expect(ri("font-display font-bold")).toBe("font-display font-bold");
 	});
 
 	it("resolves a custom utility's property claims", () => {
-		publishSnapshot(overTheWire(snapshotOf("@utility card { border-radius: 4px; }")));
+		publish("@utility card { border-radius: 4px; }");
 		// `card` claims border-radius, so a later rounded-* wins it outright.
 		expect(ri("card rounded-4")).toBe("rounded-4");
 	});
 
 	it("keeps a deferring root deferring, and an empty claim empty", () => {
-		publishSnapshot(
-			overTheWire(
-				snapshotOf(
-					"@utility flex-* { &:hover { gap: var(--value); } }\n@utility bg-grain-* { &::before { opacity: 0.5; } }",
-				),
-			),
+		publish(
+			"@utility flex-* { &:hover { gap: var(--value); } }\n@utility bg-grain-* { &::before { opacity: 0.5; } }",
 		);
 		// `flex-*` defers to the built-in `flex`, so the two still conflict…
 		expect(ri("flex-2 flex-3")).toBe("flex-3");
@@ -62,7 +64,7 @@ describe("publishing a snapshot changes what the default ri() knows", () => {
 	});
 
 	it("clears the cached results of the previous theme", () => {
-		publishSnapshot(overTheWire(snapshotOf("@text { lg: 1.125rem, 1.5; }")));
+		publish("@text { lg: 1.125rem, 1.5; }");
 		expect(ri("text-lg text-white")).toBe("text-lg text-white");
 		// Same input, another theme: a stale cache entry would answer wrongly.
 		publishSnapshot(EMPTY());
@@ -75,7 +77,7 @@ describe("createRi stays isolated from what is published", () => {
 		const light = createRi(overTheWire(snapshotOf("@text { lg: 1.125rem, 1.5; }")));
 		const none = createRi(EMPTY());
 
-		publishSnapshot(overTheWire(snapshotOf('@font { display: "Satoshi"; }')));
+		publish('@font { display: "Satoshi"; }');
 
 		// Bound to its own theme: unaffected by the publish, and by each other.
 		expect(light("text-lg text-white")).toBe("text-lg text-white");
@@ -104,7 +106,7 @@ describe("createRi stays isolated from what is published", () => {
 		const bound = createRi(overTheWire(snapshotOf("@text { lg: 1.125rem, 1.5; }")));
 		const answers = await Promise.all(
 			Array.from({ length: 20 }, async (_, i) => {
-				if (i % 2 === 0) publishSnapshot(overTheWire(snapshotOf(`@color { c${i}: 0.1 20; }`)));
+				if (i % 2 === 0) publish(`@color { c${i}: 0.1 20; }`);
 				return bound("text-lg text-white");
 			}),
 		);
@@ -116,17 +118,11 @@ describe("createRi stays isolated from what is published", () => {
  * The warning fires once per process, and publishing even an empty theme turns
  * the check off entirely, so a shared module instance can only ever show the
  * first outcome. Each of these gets a virgin module graph instead
- * (helpers/modules.ts), which is the only state a real client bundle is ever in.
+ * (`freshMerge`, helpers/merge.ts), which is the only state a real client bundle is ever in.
  */
 describe("RI-2004 — merging against no published theme", () => {
-	/** A fresh module's default `ri()`, and the console from the moment it loaded. */
-	async function freshRi() {
-		const { ri } = await freshImport(() => import("../../src/merge/index.js"));
-		return { ri, out: consoleFromHere() };
-	}
-
 	it("warns once, naming the class it had to guess about", async () => {
-		const { ri: fresh, out } = await freshRi();
+		const { ri: fresh, out } = await freshMerge();
 		fresh("p-4", "text-lg");
 		expect(withCode(out.warns, "RI-2004")).toEqual([expect.stringContaining("text-lg")]);
 		// Once per process: a second offender does not warn again.
@@ -135,14 +131,14 @@ describe("RI-2004 — merging against no published theme", () => {
 	});
 
 	it("warns for a class the built-in tables do not claim", async () => {
-		const { ri: fresh, out } = await freshRi();
+		const { ri: fresh, out } = await freshMerge();
 		// `card` is a custom utility under some theme, a typo under none.
 		fresh("card", "rounded-4");
 		expect(withCode(out.warns, "RI-2004")).toEqual([expect.stringContaining("card")]);
 	});
 
 	it("stays quiet for classes whose meaning no theme can change", async () => {
-		const { ri: fresh, out } = await freshRi();
+		const { ri: fresh, out } = await freshMerge();
 		// Built-in statics and prefixes resolve identically under every theme,
 		// whatever family they open with: `text-center` is the alignment and
 		// `font-mono` a built-in slot under every theme.
@@ -152,7 +148,7 @@ describe("RI-2004 — merging against no published theme", () => {
 	});
 
 	it("warns where a reading asked the theme for a name, whatever the family", async () => {
-		const { ri: fresh, out } = await freshRi();
+		const { ri: fresh, out } = await freshMerge();
 		// A border's value is a theme colour before it is a width, so with no theme
 		// `border-accent` reads as a width and drops `border-2`. The warning is the
 		// reading's to raise, not a list of prefixes beside it.
@@ -161,7 +157,7 @@ describe("RI-2004 — merging against no published theme", () => {
 	});
 
 	it("does not carry one class's guess over to the next, which asked nothing", async () => {
-		const { ri: fresh, out } = await freshRi();
+		const { ri: fresh, out } = await freshMerge();
 		// `border-accent` asks the theme and `p-4` does not: each resolution is
 		// watched on its own, so the one that asked is the one named.
 		fresh("p-2", "border-accent", "p-4");
@@ -169,14 +165,14 @@ describe("RI-2004 — merging against no published theme", () => {
 	});
 
 	it("warns for a class that claims nothing under any theme", async () => {
-		const { ri: fresh, out } = await freshRi();
+		const { ri: fresh, out } = await freshMerge();
 		// `z/20` compiles to no rule, and with no theme nobody can say so.
 		fresh("z/20", "p-4");
 		expect(withCode(out.warns, "RI-2004")).toEqual([expect.stringContaining("z/20")]);
 	});
 
 	it("stays quiet for a single class, which merges to itself", async () => {
-		const { ri: fresh, out } = await freshRi();
+		const { ri: fresh, out } = await freshMerge();
 		fresh("text-lg");
 		expect(out.warns).toEqual([]);
 	});
@@ -200,56 +196,42 @@ describe("RI-2004 — merging against no published theme", () => {
 	});
 
 	describe("every road to no theme warns, once, in production too", () => {
-		const out = captureConsole();
-
-		/** A virgin module graph in production, where a dev-only warning says nothing. */
-		const freshInProduction = () =>
-			freshImport(
-				async () => {
-					const [merge, published, snapshot, engine] = await Promise.all([
-						import("../../src/merge/index.js"),
-						import("../../src/merge/published.js"),
-						import("../../src/merge/snapshot.js"),
-						import("../../src/engine/index.js"),
-					]);
-					return { merge, published, snapshot, engine };
-				},
-				{ env: { NODE_ENV: "production" } },
-			);
+		/** Where a dev-only warning says nothing. */
+		const PRODUCTION = { env: { NODE_ENV: "production" } };
 
 		/** A generated module from another release's format. */
 		const STALE = { format: 1 };
 
 		it("publishing a stale generated module", async () => {
-			const { merge, published, snapshot } = await freshInProduction();
-			published.publishSnapshot(snapshot.hydrateSnapshot(STALE));
-			expect(merge.ri("text-lg text-white")).toBe("text-white");
+			const { ri: fresh, publishSnapshot, hydrateSnapshot, out } = await freshMerge(PRODUCTION);
+			publishSnapshot(hydrateSnapshot(STALE));
+			expect(fresh("text-lg text-white")).toBe("text-white");
 			expect(codesOf(out.warns)).toEqual(["RI-2004"]);
 		});
 
 		it("binding a stale generated module", async () => {
-			const { merge, snapshot } = await freshInProduction();
-			expect(merge.createRi(snapshot.hydrateSnapshot(STALE))("text-lg text-white")).toBe(
-				"text-white",
-			);
+			const { createRi, hydrateSnapshot, out } = await freshMerge(PRODUCTION);
+			expect(createRi(hydrateSnapshot(STALE))("text-lg text-white")).toBe("text-white");
 			expect(codesOf(out.warns)).toEqual(["RI-2004"]);
 		});
 
 		it("createRi() with nothing published", async () => {
-			const { merge } = await freshInProduction();
-			expect(merge.createRi()("text-lg text-white")).toBe("text-white");
+			const { createRi, out } = await freshMerge(PRODUCTION);
+			expect(createRi()("text-lg text-white")).toBe("text-white");
 			expect(codesOf(out.warns)).toEqual(["RI-2004"]);
 		});
 
 		it("a compiler's createRi() before it compiled", async () => {
-			const { engine } = await freshInProduction();
+			// The engine is no part of the merge entry: a fresh graph of its own.
+			const engine = await freshImport(() => import("../../src/engine/index.js"), PRODUCTION);
+			const out = consoleFromHere();
 			expect(engine.createCompiler().createRi()("text-lg text-white")).toBe("text-white");
 			expect(codesOf(out.warns)).toEqual(["RI-2004"]);
 		});
 
 		it("and a real theme says nothing, however it is bound", async () => {
-			const { merge } = await freshInProduction();
-			expect(merge.createRi(snapshotOf("@text { lg: 1rem; }"))("text-lg text-white")).toBe(
+			const { createRi, out } = await freshMerge(PRODUCTION);
+			expect(createRi(snapshotOf("@text { lg: 1rem; }"))("text-lg text-white")).toBe(
 				"text-lg text-white",
 			);
 			expect(out.warns).toEqual([]);

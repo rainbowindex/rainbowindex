@@ -8,9 +8,10 @@
 import { describe, expect, test } from "vitest";
 import { detectTailwind } from "../../src/migrate/detect.js";
 import { hasUnreadImport } from "../../src/migrate/imports.js";
-import { codesOf } from "../helpers/diagnostics.js";
+import { expectInOrder } from "../helpers/order.js";
 import { ACTIVATE } from "../helpers/test-project.js";
-import { expectMigrated, inspectorFor, migrate, expectActionable } from "./helpers.js";
+import { occurrences } from "../helpers/text.js";
+import { expectActionable, expectMigrated, expectSteps, migrate } from "./helpers.js";
 
 describe("the activation import", () => {
 	test("the activation import is replaced, and the preset is added", () => {
@@ -26,11 +27,11 @@ describe("@import", () => {
 		const result = migrate(
 			'@import "tailwindcss" prefix(tw) important source("../src") theme(static);',
 		);
-		expect(result.manual.map((step) => step.found)).toEqual([
-			'@import "tailwindcss" prefix(tw)',
-			'@import "tailwindcss" important',
-			'@import "tailwindcss" source("../src")',
-			'@import "tailwindcss" theme(static)',
+		expectSteps(result, [
+			{ found: '@import "tailwindcss" prefix(tw)', kind: "import-option/prefix" },
+			{ found: '@import "tailwindcss" important', kind: "import-option/important" },
+			{ found: '@import "tailwindcss" source("../src")', kind: "import-option/source" },
+			{ found: '@import "tailwindcss" theme(static)', kind: "import-option/theme" },
 		]);
 		expectActionable(result);
 		expect(result.css).not.toContain("tailwindcss");
@@ -45,7 +46,8 @@ describe("@import", () => {
 		const result = migrate(input);
 		expect(result.css).not.toContain('"tailwindcss/');
 		expect(result.css).toContain("@preflight off;");
-		expect(Object.values(inspectorFor(result.css).analysis.theme.preflight)).not.toContain(true);
+		const { analysis } = expectMigrated(result.css);
+		expect(Object.values(analysis.theme.preflight)).not.toContain(true);
 	});
 
 	test("split imports that include the preflight keep it on", () => {
@@ -59,7 +61,7 @@ describe("@import", () => {
 		'`@import "%s"` is the header\'s own, so a re-run writes the header once',
 		(specifier) => {
 			const result = migrate(`@import "${specifier}";\n@theme { --color-brand: red; }`);
-			expect(result.css.match(/@import /g)).toHaveLength(2);
+			expect(occurrences(result.css, "@import ")).toBe(2);
 			expect(result.css).toContain('@import "rainbowindex";');
 			expect(result.css).toContain('@import "rainbowindex/tailwind.css";');
 		},
@@ -70,11 +72,12 @@ describe("@import", () => {
 @import "tw-animate-css";
 @theme { --color-brand: oklch(0.6 0.2 250); }
 @import "rainbowindex/themes/neutral.css";`);
-		const lines = result.css.split("\n");
-		const firstBlock = lines.findIndex((line) => line.startsWith("@color"));
-		expect(lines.indexOf('@import "tw-animate-css";')).toBeLessThan(firstBlock);
 		// A `rainbowindex/…` import that is not the header's own is the project's.
-		expect(lines.indexOf('@import "rainbowindex/themes/neutral.css";')).toBeLessThan(firstBlock);
+		expectInOrder(result.css, [
+			'\n@import "tw-animate-css";\n',
+			'\n@import "rainbowindex/themes/neutral.css";\n',
+			"\n@color",
+		]);
 	});
 });
 
@@ -102,11 +105,9 @@ describe("statements that lead the file", () => {
 				'@charset "utf-8";\n@layer theme, base, components, utilities;\n@import "rainbowindex";',
 			),
 		).toBe(true);
-		expect(result.css.match(/@charset/g)).toHaveLength(1);
+		expect(occurrences(result.css, "@charset")).toBe(1);
 		// A layer block is a rule, and stays where it was, after the theme.
-		expect(result.css.indexOf("@layer components {")).toBeGreaterThan(
-			result.css.indexOf("@color {"),
-		);
+		expectInOrder(result.css, ["@color {", "@layer components {"]);
 		expectMigrated(result.css);
 	});
 
@@ -130,12 +131,12 @@ describe("statements that lead the file", () => {
 			result.css.startsWith(`@layer reset, app;
 @import "rainbowindex";`),
 		).toBe(true);
-		const at = (text: string) => result.css.indexOf(text);
-		expect(at('@import "./reset.css" layer(reset);')).toBeGreaterThan(
-			at('@import "rainbowindex/tailwind.css";'),
-		);
-		expect(at('@import "./late.css";')).toBeGreaterThan(at('@import "./reset.css"'));
-		expect(at('@import "./late.css";')).toBeLessThan(at("@color {"));
+		expectInOrder(result.css, [
+			'@import "rainbowindex/tailwind.css";',
+			'@import "./reset.css" layer(reset);',
+			'@import "./late.css";',
+			"@color {",
+		]);
 	});
 
 	test("a layer statement after the first rule is the file's, and stays where it was", () => {
@@ -143,8 +144,7 @@ describe("statements that lead the file", () => {
 .a { color: red; }
 @layer late;
 .b { color: blue; }`);
-		expect(result.css.indexOf("@layer late;")).toBeGreaterThan(result.css.indexOf(".a {"));
-		expect(result.css.indexOf("@layer late;")).toBeLessThan(result.css.indexOf(".b {"));
+		expectInOrder(result.css, [".a {", "@layer late;", ".b {"]);
 	});
 
 	test("a layer statement of one name is kept, and reported for the warning it now draws", () => {
@@ -157,19 +157,13 @@ describe("statements that lead the file", () => {
 .b { color: blue; }`);
 		expect(result.css).toContain("@layer late;");
 		expect(result.css).not.toContain("@cascade");
-		expect(result.manual).toEqual([
-			expect.objectContaining({
-				found: "@layer late;",
-				reason: expect.stringContaining("one name on its own"),
-			}),
-		]);
-		const { analysis } = expectMigrated(result.css, { clean: false });
-		expect(codesOf(analysis)).toEqual(["RI-1046"]);
+		expectSteps(result, [{ found: "@layer late;", reason: "one name on its own" }]);
+		expectMigrated(result.css, { codes: ["RI-1046"] });
 	});
 
 	test("a layer statement that lists its names draws no warning, and needs no one", () => {
 		const result = migrate("@layer a, b;\n.a { color: red; }");
-		expect(result.manual).toEqual([]);
+		expectSteps(result, []);
 		expectMigrated(result.css);
 	});
 });

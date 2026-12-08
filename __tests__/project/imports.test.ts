@@ -2,9 +2,8 @@
  * `@import` inlining (src/project/imports.ts): what the analyzer reads of the
  * files a stylesheet imports. `inlineDirectiveImports` is pure, so every policy
  * decision — cycles, depth, the byte budget, conditions, comments, what is
- * left alone — is asserted here over an in-memory resolver. The Node resolver
- * is resolve-import.test.ts's, and the surfaces that inline through it are
- * imports-surfaces.test.ts's.
+ * left alone — is asserted here over an in-memory resolver; the Node resolver,
+ * and the surfaces that inline through it, are held on a disk.
  */
 
 import { describe, expect, it } from "vitest";
@@ -20,40 +19,30 @@ import { entry } from "../helpers/test-project.js";
 import { codesOf, messagesOf } from "../helpers/diagnostics.js";
 import { memoryTree } from "../helpers/memory-tree.js";
 
-/**
- * Resolver over an in-memory file map; keys are the resolved identities. A
- * relative specifier resolves against the importing file's folder, as the Node
- * resolver does, so cycle keys stay comparable; a bare one under `/node_modules`.
- */
-const mapResolver = (files: Readonly<Record<string, string>>): ImportResolver =>
-	memoryTree(files).resolve;
-
 /** A resolver a case asserts is never asked: the text holds nothing it must read. */
 const NEVER: ImportResolver = () => {
 	throw new Error("resolver must not be called");
 };
 
 /**
- * `css` inlined as `/index.css` — the entry every case is — over `files` (or a
- * resolver of the case's own), with `options` besides.
+ * `css` inlined as `/index.css` — the entry every case is, unless `options`
+ * names another file — over `files` held in memory (`memoryTree`: a relative
+ * import from the importer's folder, a bare one under `/node_modules`), or over
+ * a resolver of the case's own, with `options` besides.
  */
 function inline(
 	css: string,
 	files: Readonly<Record<string, string>> | ImportResolver = {},
-	options: Omit<InlineImportsOptions, "resolve" | "from"> = {},
+	options: Omit<InlineImportsOptions, "resolve"> = {},
 ): InlineImportsResult {
-	const resolve = typeof files === "function" ? files : mapResolver(files);
+	const resolve = typeof files === "function" ? files : memoryTree(files).resolve;
 	return inlineDirectiveImports(css, { resolve, from: "/index.css", ...options });
 }
 
 describe("inlineDirectiveImports — what it replaces", () => {
 	it("answers a text with no `@import` as itself, having read nothing and asked nothing", () => {
 		const css = ".a {\n\tcolor: red;\n}\n";
-		const result = inlineDirectiveImports(css, {
-			resolve: () => {
-				throw new Error("resolver must not be called");
-			},
-		});
+		const result = inline(css, NEVER);
 		expect(result.css).toBe(css);
 		expect(result).toEqual({
 			css,
@@ -107,10 +96,10 @@ describe("inlineDirectiveImports — what it replaces", () => {
 	});
 
 	it("returns the input unchanged when there is nothing to inline", () => {
-		// Identity matters: analyzeProjectCSSMemo keys on the string, so a
+		// Identity matters: keptThemeAnalysis keys on the string, so a
 		// rebuild with no imports must not mint a new theme object.
 		const css = entry(".x { color: red; }");
-		const result = inlineDirectiveImports(css, { resolve: mapResolver({}) });
+		const result = inline(css);
 		expect(result.css).toBe(css);
 	});
 });
@@ -130,12 +119,11 @@ describe("inlineDirectiveImports — what it leaves alone", () => {
 		// gives it on its own. Inlined into the file importing it, it names
 		// nothing — and left in the text it would make that file report RI-1617
 		// for an at-rule it never wrote.
-		const result = inlineDirectiveImports('@reference "./theme.css";\n@import "./card.css";', {
-			resolve: mapResolver({
-				"/card.css": '@reference "./theme.css";\n.card { @apply flex; }',
-			}),
-			from: "/Button.module.css",
-		});
+		const result = inline(
+			'@reference "./theme.css";\n@import "./card.css";',
+			{ "/card.css": '@reference "./theme.css";\n.card { @apply flex; }' },
+			{ from: "/Button.module.css" },
+		);
 		expect(result.css).toBe('@reference "./theme.css";\n\n.card { @apply flex; }');
 		expect(messagesOf(result)).toEqual([]);
 	});
@@ -155,18 +143,14 @@ describe("inlineDirectiveImports — what it leaves alone", () => {
 		// `resolve.roots`, so a barrel whose tokens sit behind one reaches them. One
 		// the resolver cannot open is the URL it is written as — `/site.css` served
 		// from `public/` — so it is neither a warning nor a hole.
-		const asked: string[] = [];
-		const resolve: ImportResolver = (specifier) => {
-			asked.push(specifier);
-			return specifier === "/src/tokens.css"
-				? { path: "/p/src/tokens.css", content: `/* note */\n${BRAND_COLOR}` }
-				: null;
-		};
-		const read = inlineDirectiveImports('@import "/src/tokens.css";\n@import "/site.css";', {
-			resolve,
+		const tree = memoryTree({ "/p/src/tokens.css": `/* note */\n${BRAND_COLOR}` }, { root: "/p" });
+		const read = inline('@import "/src/tokens.css";\n@import "/site.css";', tree.resolve, {
 			from: "/p/src/index.css",
 		});
-		expect(asked).toEqual(["/src/tokens.css", "/site.css"]);
+		expect(tree.asked).toEqual([
+			{ specifier: "/src/tokens.css", from: "/p/src/index.css" },
+			{ specifier: "/site.css", from: "/p/src/index.css" },
+		]);
 		// The project's own file: inlined with its comments, as a relative import is.
 		expect(read.css).toBe(`/* note */\n${BRAND_COLOR}\n@import "/site.css";`);
 		expect(read.files).toEqual(["/p/src/tokens.css"]);
@@ -202,6 +186,10 @@ describe("inlineDirectiveImports — a conditioned import", () => {
 	// Left in place, it would be a hole no bundler has.
 	const TOKENS = BRAND_COLOR;
 
+	/** `@import <prelude>;` inlined over a one-rule `/a.css`. */
+	const inlined = (prelude: string): string =>
+		inline(`@import ${prelude};`, { "/a.css": ".a{}" }).css;
+
 	it.each([
 		['@import "./a.css" screen;', `@media screen {\n${TOKENS}\n}`],
 		['@import "./a.css" layer(base);', `@layer base {\n${TOKENS}\n}`],
@@ -215,9 +203,9 @@ describe("inlineDirectiveImports — a conditioned import", () => {
 			'@import "./a.css" layer(base) supports(display: grid) screen and (min-width: 40em);',
 			`@media screen and (min-width: 40em) {\n@supports (display: grid) {\n@layer base {\n${TOKENS}\n}\n}\n}`,
 		],
-	])("inlines %s inside the at-rules its condition spells", (css, inlined) => {
+	])("inlines %s inside the at-rules its condition spells", (css, wrapped) => {
 		const result = inline(css, { "/a.css": TOKENS });
-		expect(result.css).toBe(inlined);
+		expect(result.css).toBe(wrapped);
 		expect(messagesOf(result)).toEqual([]);
 		expect(result.files).toEqual(["/a.css"]);
 		expect(result.unreadImports).toEqual([]);
@@ -241,6 +229,32 @@ describe("inlineDirectiveImports — a conditioned import", () => {
 		expect(codesOf(result)).toEqual(["RI-1041"]);
 		expect(result.unreadImports).toEqual([{ specifier: "./gone.css", aliases: [] }]);
 	});
+
+	it("reads a media query that begins with `layer` as the one name it is", () => {
+		expect(inlined('"./a.css" layer-x')).toBe("@media layer-x {\n.a{}\n}");
+		expect(inlined('"./a.css" layers')).toBe("@media layers {\n.a{}\n}");
+	});
+
+	it("reads a media query that begins with `supports` as the one name it is", () => {
+		expect(inlined('"./a.css" supports-x')).toBe("@media supports-x {\n.a{}\n}");
+	});
+
+	it("reads `layer` and `supports` in any case, with what they hold as written", () => {
+		expect(inlined('"./a.css" LAYER(Base) SUPPORTS(display: grid) Screen')).toBe(
+			"@media Screen {\n@supports (display: grid) {\n@layer Base {\n.a{}\n}\n}\n}",
+		);
+	});
+
+	it("reads a bare `layer` as an anonymous one, and what follows it as the rest", () => {
+		expect(inlined('"./a.css" layer')).toBe("@layer {\n.a{}\n}");
+		expect(inlined('"./a.css" layer screen')).toBe("@media screen {\n@layer {\n.a{}\n}\n}");
+	});
+
+	it("reads `supports` with nested parens and a string as one group", () => {
+		expect(inlined('"./a.css" supports(not (content: ")"))')).toBe(
+			'@supports (not (content: ")")) {\n.a{}\n}',
+		);
+	});
 });
 
 describe("inlineDirectiveImports — a resource query or fragment", () => {
@@ -253,15 +267,9 @@ describe("inlineDirectiveImports — a resource query or fragment", () => {
 		['@import url("./a.css?inline") layer(base);', "./a.css"],
 		['@import "#theme/a.css";', "#theme/a.css"],
 	])("hands the resolver the file %s names", (css, file) => {
-		const asked: string[] = [];
-		inlineDirectiveImports(css, {
-			resolve: (specifier) => {
-				asked.push(specifier);
-				return null;
-			},
-			from: "/index.css",
-		});
-		expect(asked).toEqual([file]);
+		const tree = memoryTree({});
+		inline(css, tree.resolve);
+		expect(tree.asked).toEqual([{ specifier: file, from: "/index.css" }]);
 	});
 
 	it("inlines the file and names the import as written when it cannot", () => {
@@ -443,27 +451,18 @@ describe("at-rule names, which CSS reads in any case", () => {
 	};
 
 	it.each(["@IMPORT", "@Import", "@iMpOrT"])("inlines %s as it inlines @import", (at) => {
-		const out = inlineDirectiveImports(`${at} "./a.css";`, {
-			resolve: mapResolver(FILES),
-			from: "/entry.css",
-		});
+		const out = inline(`${at} "./a.css";`, FILES);
 		expect(out.css).toBe("@color { a: 0.5 100; }");
 		expect(out.files).toEqual(["/a.css"]);
 	});
 
 	it("reads every import of a stylesheet that mixes the two", () => {
-		const out = inlineDirectiveImports('@import "./b.css";\n@IMPORT "./a.css";', {
-			resolve: mapResolver(FILES),
-			from: "/entry.css",
-		});
+		const out = inline('@import "./b.css";\n@IMPORT "./a.css";', FILES);
 		expect(out.files).toEqual(["/b.css", "/a.css"]);
 	});
 
 	it("says RI-1041 for an @IMPORT nothing answers, rather than nothing", () => {
-		const out = inlineDirectiveImports('@IMPORT "./gone.css";', {
-			resolve: mapResolver(FILES),
-			from: "/entry.css",
-		});
+		const out = inline('@IMPORT "./gone.css";', FILES);
 		expect(out.unreadImports).toEqual([{ specifier: "./gone.css", aliases: [] }]);
 		expect(codesOf(out.diagnostics)).toEqual(["RI-1041"]);
 	});
@@ -473,46 +472,9 @@ describe("at-rule names, which CSS reads in any case", () => {
 		// (css/at-rules.ts): `@REFERENCE` is an unknown at-rule, left for the
 		// browser to drop, not the directive the imported file's own compile reads.
 		const inlined = (nested: string): string =>
-			inlineDirectiveImports('@import "./a.css";', {
-				resolve: mapResolver({ "/a.css": `${nested} "./x.css";\n.a { color: red; }` }),
-				from: "/entry.css",
-			}).css;
+			inline('@import "./a.css";', { "/a.css": `${nested} "./x.css";\n.a { color: red; }` }).css;
 		expect(inlined("@reference")).toBe("\n.a { color: red; }");
 		expect(inlined("@REFERENCE")).toBe('@REFERENCE "./x.css";\n.a { color: red; }');
-	});
-});
-
-describe("an import's condition", () => {
-	const inlined = (prelude: string): string =>
-		inlineDirectiveImports(`@import ${prelude};`, {
-			resolve: mapResolver({ "/a.css": ".a{}" }),
-			from: "/entry.css",
-		}).css;
-
-	it("reads a media query that begins with `layer` as the one name it is", () => {
-		expect(inlined('"./a.css" layer-x')).toBe("@media layer-x {\n.a{}\n}");
-		expect(inlined('"./a.css" layers')).toBe("@media layers {\n.a{}\n}");
-	});
-
-	it("reads a media query that begins with `supports` as the one name it is", () => {
-		expect(inlined('"./a.css" supports-x')).toBe("@media supports-x {\n.a{}\n}");
-	});
-
-	it("reads `layer` and `supports` in any case, with what they hold as written", () => {
-		expect(inlined('"./a.css" LAYER(Base) SUPPORTS(display: grid) Screen')).toBe(
-			"@media Screen {\n@supports (display: grid) {\n@layer Base {\n.a{}\n}\n}\n}",
-		);
-	});
-
-	it("reads a bare `layer` as an anonymous one, and what follows it as the rest", () => {
-		expect(inlined('"./a.css" layer')).toBe("@layer {\n.a{}\n}");
-		expect(inlined('"./a.css" layer screen')).toBe("@media screen {\n@layer {\n.a{}\n}\n}");
-	});
-
-	it("reads `supports` with nested parens and a string as one group", () => {
-		expect(inlined('"./a.css" supports(not (content: ")"))')).toBe(
-			'@supports (not (content: ")")) {\n.a{}\n}',
-		);
 	});
 });
 

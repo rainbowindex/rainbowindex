@@ -1,15 +1,16 @@
 // @ts-check
 
 /**
- * What a measurement reports: the record `measure.mjs` prints, `run.mjs` reads
- * back and folds into a results row, and `table.mjs` renders. One definition of
- * each field and each scenario. A row's `Tasks` are keyed by the scenarios' task
- * names, so renaming a field is a type error at its readers, and `table.mjs`
- * has no empty cell for a task to fall into. How each column is described is
- * the table's (`table.mjs`), not the record's.
+ * What a measurement reports: the scenarios it times, the record a measurement
+ * child prints, and the results row the records of one (engine, size) pair are
+ * folded into. One definition of each field and each scenario. A row's `Tasks`
+ * are keyed by the scenarios' task names, so renaming a field is a type error at
+ * its readers, and a table has no empty cell for a task to fall into. How each
+ * column is described is the table's, not the record's.
  */
 
 /** @typedef {import("./engines/index.mjs").EngineId} EngineId */
+/** @typedef {import("./harness.mjs").Tier} Tier */
 /** @typedef {import("./tree.mjs").SizeId} SizeId */
 
 /** The prefix of the stdout line a measurement child writes its record on. */
@@ -17,28 +18,30 @@ const RESULT_PREFIX = "##BENCH##";
 
 /**
  * The timed scenarios, in the order the table shows them: the tinybench task
- * each runs, which names its latency in the record, and the phase that measures
- * it. Each phase runs in a process of its own. `watched` is apart from `warm`
- * because it edits the tree on disk and each engine holds filesystem state
- * across rebuilds, so it must not share a heap with the in-memory phase it is
- * compared against.
+ * each runs, which names its latency in the record, and the tier it is measured
+ * on (`harness.mjs`). A measurement is one phase, in a process of its own: the
+ * cold build, or one tier's scenarios. The watched tier is apart from the
+ * library tier because it edits the tree on disk and each engine holds
+ * filesystem state across rebuilds, so it must not share a heap with the
+ * in-memory tier it is compared against.
  */
 export const SCENARIOS = Object.freeze(
-	/** @type {const} */ ([
-		{ task: "rebuild-watched", phase: "watched" },
-		{ task: "rebuild-unchanged", phase: "warm" },
-		{ task: "rebuild-incremental", phase: "warm" },
-		{ task: "scan", phase: "warm" },
-	]),
+	/** @satisfies {readonly { task: string; tier: Tier }[]} */ (
+		/** @type {const} */ ([
+			{ task: "rebuild-watched", tier: "watched" },
+			{ task: "rebuild-unchanged", tier: "library" },
+			{ task: "rebuild-incremental", tier: "library" },
+			{ task: "scan", tier: "library" },
+		])
+	),
 );
 
 /** @typedef {(typeof SCENARIOS)[number]} Scenario */
 /** @typedef {Scenario["task"]} TaskName */
-/** @typedef {Scenario["phase"]} TimedPhase */
-/** @typedef {"cold" | TimedPhase} Phase */
+/** @typedef {"cold" | Tier} Phase */
 
-/** The timed phases, in the order the scenarios name them. */
-export const TIMED_PHASES = Object.freeze([...new Set(SCENARIOS.map(({ phase }) => phase))]);
+/** The tiers the scenarios are measured on, in the order the scenarios name them. */
+export const TIMED_TIERS = Object.freeze([...new Set(SCENARIOS.map(({ tier }) => tier))]);
 
 /**
  * One task's latency, from tinybench.
@@ -81,10 +84,9 @@ export const TIMED_PHASES = Object.freeze([...new Set(SCENARIOS.map(({ phase }) 
 /** @typedef {Subject & ColdFields} ColdResult */
 
 /**
- * A timed phase, in a process of its own: the latencies of its own scenarios,
- * by task (`phaseTasks` holds them to that).
+ * One tier's scenarios, in a process of its own: their latencies, by task.
  *
- * @typedef {Subject & { phase: TimedPhase; tasks: Partial<Tasks> }} TimedResult
+ * @typedef {Subject & { phase: Tier; tasks: Partial<Tasks> }} TimedResult
  */
 
 /** @typedef {ColdResult | TimedResult} MeasureResult */
@@ -102,7 +104,7 @@ export const TIMED_PHASES = Object.freeze([...new Set(SCENARIOS.map(({ phase }) 
 
 /**
  * A results row, one line of `results/<date>.jsonl`: the fastest cold sample,
- * the tasks of every timed phase, and what it was measured under.
+ * the tasks of every tier, and what it was measured under.
  *
  * @typedef {Subject & Omit<ColdFields, "phase"> & {
  *   date: string;
@@ -141,48 +143,24 @@ export function readResult(stdout) {
 }
 
 /**
- * `tasks`, checked to be exactly the tasks of `scenarios`: a scenario that did
- * not run, or a task that is none of them, throws here rather than reaching a
- * row.
- *
- * @param {readonly Scenario[]} scenarios
- * @param {Readonly<Record<string, TaskResult>>} tasks
- * @param {string} ran What ran them, for the error.
- * @returns {Partial<Tasks>}
- */
-function checkTasks(scenarios, tasks, ran) {
-	const expected = scenarios.map(({ task }) => /** @type {string} */ (task));
-	const got = Object.keys(tasks);
-	const missing = expected.filter((task) => !got.includes(task));
-	const extra = got.filter((task) => !expected.includes(task));
-	if (missing.length > 0 || extra.length > 0) {
-		throw new Error(
-			`${ran} ran ${got.join(", ") || "nothing"}, and should have run exactly ${expected.join(", ")}`,
-		);
-	}
-	return tasks;
-}
-
-/**
- * A timed phase's latencies, checked to be exactly its own scenarios' tasks.
- *
- * @param {TimedPhase} phase
- * @param {Readonly<Record<string, TaskResult>>} tasks
- */
-export function phaseTasks(phase, tasks) {
-	const own = SCENARIOS.filter((scenario) => scenario.phase === phase);
-	return checkTasks(own, tasks, `the ${phase} phase`);
-}
-
-/**
- * The latencies of every timed phase together, checked to be exactly every
- * scenario's task: what a row holds.
+ * The latencies of every tier together, checked to be exactly every scenario's
+ * task: what a row holds. A scenario that did not run, or a task that is none of
+ * them, throws here rather than reaching a row.
  *
  * @param {Readonly<Record<string, TaskResult>>} tasks
  * @returns {Tasks}
  */
 export function rowTasks(tasks) {
-	return /** @type {Tasks} */ (checkTasks(SCENARIOS, tasks, "the timed phases"));
+	const expected = SCENARIOS.map(({ task }) => /** @type {string} */ (task));
+	const got = Object.keys(tasks);
+	const missing = expected.filter((task) => !got.includes(task));
+	const extra = got.filter((task) => !expected.includes(task));
+	if (missing.length > 0 || extra.length > 0) {
+		throw new Error(
+			`the timed phases ran ${got.join(", ") || "nothing"}, and should have run exactly ${expected.join(", ")}`,
+		);
+	}
+	return /** @type {Tasks} */ (tasks);
 }
 
 /**

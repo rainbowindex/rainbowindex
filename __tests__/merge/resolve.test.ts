@@ -5,19 +5,18 @@
  * Each family is a list of merges — what `ri()` is handed, and what it returns —
  * run against one theme, which declares the text sizes the dual-mode `text-*`
  * rows need (no type scale ships, so a size is a name a theme declares). A merge
- * that needs a theme of its own is a test of its own below the table, beside the
- * family it belongs to.
+ * that needs a theme of its own is a row of a THEMED family, which names the
+ * theme. Every family runs in one `merges()` call, which refuses a merge listed
+ * twice under one theme.
  *
  * A new case is a row in its family. A row whose comment names a bug is the
  * regression test for it.
  */
 
-import { describe, expect, test } from "vitest";
-import { analyzeMerge } from "../../src/merge/analyze.js";
-import { claimsFor, type Merge, merges, riFor, snapshotOf } from "../helpers/merge.js";
-import { resolveClass } from "../helpers/resolve.js";
-import { presetTheme } from "../helpers/preset.js";
-import { themeOf } from "../helpers/theme.js";
+import { expect, test } from "vitest";
+import { claimsFor, type Family, type Merge, merges, riFor } from "../helpers/merge.js";
+import { presetTheme } from "../helpers/shipped-styles.js";
+import { readClass } from "./claim-reading.js";
 
 const TEXT_SIZES =
 	"@text { xs: 0.75rem, 1.33; sm: 0.875rem, 1.43; base: 1rem, 1.5; lg: 1.125rem, 1.56; xl: 1.25rem, 1.4; }";
@@ -322,6 +321,7 @@ const FAMILIES: Readonly<Record<string, readonly Merge[]>> = {
 		["ring-2 ring-offset-2 ring-offset-white", "ring-2 ring-offset-2 ring-offset-white"],
 		["ring-offset-2 ring-2", "ring-offset-2 ring-2"],
 		["ring-2 ring-inset", "ring-2 ring-inset"],
+		["ring-blue-500 ring-inset", "ring-blue-500 ring-inset"],
 		["ring-blue-500 ring-offset-red-500", "ring-blue-500 ring-offset-red-500"],
 		["inset-ring-2 ring-offset-2", "inset-ring-2 ring-offset-2"],
 		// Among themselves they still merge: width with width, colour with colour,
@@ -538,50 +538,42 @@ const FAMILIES: Readonly<Record<string, readonly Merge[]>> = {
 	],
 };
 
-// One test per merge, and no merge listed twice across the families.
-merges(FAMILIES, ri);
-
 /**
  * An unhinted custom property in a width-or-colour family: the engine compiles
  * each of these to the family's colour property, so it keeps a width or a style
  * beside it and replaces a colour.
  */
-merges(
-	Object.fromEntries(
-		[
-			["border-2", "border-(--c)", "border-red-500"],
-			["border-2", "border-[var(--c)]", "border-red-500"],
-			["border-t-2", "border-t-(--c)", "border-t-red-500"],
-			["border-x-2", "border-x-[var(--c)]", "border-x-red-500"],
-			["outline-dashed", "outline-(--c)", "outline-red-500"],
-			["outline-2", "outline-[var(--c)]", "outline-red-500"],
-			["stroke-2", "stroke-[var(--c)]", "stroke-red-500"],
-			["stroke-1.5", "stroke-(--c)", "stroke-red-500"],
-			["decoration-2", "decoration-[var(--c)]", "decoration-red-500"],
-			["decoration-2", "decoration-(--c)", "decoration-red-500"],
-		].map(([width, custom, color]): [string, Merge[]] => [
-			`an unhinted custom property: ${width}, ${custom}, ${color}`,
-			[...apart(width, custom), [[color, custom], custom], [[custom, color], color]],
-		]),
-	),
-	ri,
+const UNHINTED: Readonly<Record<string, readonly Merge[]>> = Object.fromEntries(
+	[
+		["border-2", "border-(--c)", "border-red-500"],
+		["border-2", "border-[var(--c)]", "border-red-500"],
+		["border-t-2", "border-t-(--c)", "border-t-red-500"],
+		["border-x-2", "border-x-[var(--c)]", "border-x-red-500"],
+		["outline-dashed", "outline-(--c)", "outline-red-500"],
+		["outline-2", "outline-[var(--c)]", "outline-red-500"],
+		["stroke-2", "stroke-[var(--c)]", "stroke-red-500"],
+		["stroke-1.5", "stroke-(--c)", "stroke-red-500"],
+		["decoration-2", "decoration-[var(--c)]", "decoration-red-500"],
+		["decoration-2", "decoration-(--c)", "decoration-red-500"],
+	].map(([width, custom, color]): [string, Merge[]] => [
+		`an unhinted custom property: ${width}, ${custom}, ${color}`,
+		[...apart(width, custom), [[color, custom], custom], [[custom, color], color]],
+	]),
 );
 
-describe("a side of a border, under its axis", () => {
-	test.each(["width", "style", "color"])(
-		"the axis's %s covers the side's, whichever it is",
-		(part) => {
-			const side = `[border-inline-start-${part}:a]`;
-			const axis = `[border-inline-${part}:b]`;
-			expect(ri(side, axis)).toBe(axis);
-			expect(ri(axis, side)).toBe(`${axis} ${side}`);
-		},
-	);
+/** A border side's width, style or colour under its axis's: the axis covers the side, whichever it is. */
+const SIDES: readonly Merge[] = ["width", "style", "color"].flatMap((part): Merge[] => {
+	const side = `[border-inline-start-${part}:a]`;
+	const axis = `[border-inline-${part}:b]`;
+	return [
+		[[side, axis], axis],
+		[[axis, side], `${axis} ${side}`],
+	];
 });
 
 /**
  * A class that compiles to no rule claims nothing, or `ri()` keeps it and drops
- * the class beside it that styles the element.
+ * the class beside it that styles the element: `[live, dead]`, merged both ways.
  *
  * - A `/modifier` is an alpha, and an alpha lands on a colour: a padding, a
  *   width, a radius, a border width and a weight have none, so the class
@@ -598,92 +590,65 @@ describe("a side of a border, under its axis", () => {
  * merge-parity-props.test.ts holds every root to "emits nothing, claims nothing"
  * over these shapes; these are the merges that rule protects.
  */
-describe("a class that compiles to no rule leaves the class beside it", () => {
-	const COLOR_ONLY = [
+const STYLES_NOTHING: readonly (readonly [live: string, dead: string])[] = [
+	["p-4", "p-[3px]/7"],
+	["w-4", "w-[3px]/7"],
+	["rounded-md", "rounded-[3px]/7"],
+	["border-2", "border-[length:1px]/7"],
+	["font-bold", "font-[3px]/7"],
+	["mask-radial-at-top", "mask-radial-[3px]/7"],
+	["text-red-500", "text-[]"],
+	["text-red-500", "text-()"],
+	["bg-red-500", "bg-[]"],
+	["bg-red-500", "bg-(--)"],
+	["shadow-md", "shadow-[]"],
+	["p-4", "p-[]"],
+	...[
 		["accent", "accent-red-500"],
 		["caret", "caret-red-500"],
 		["fill", "fill-red-500"],
 		["placeholder", "placeholder-red-500"],
 		["divide", "divide-red-500"],
 		["bg", "bg-red-500"],
-	];
-	const STYLES_NOTHING: readonly (readonly [live: string, dead: string])[] = [
-		["p-4", "p-[3px]/7"],
-		["w-4", "w-[3px]/7"],
-		["rounded-md", "rounded-[3px]/7"],
-		["border-2", "border-[length:1px]/7"],
-		["font-bold", "font-[3px]/7"],
-		["mask-radial-at-top", "mask-radial-[3px]/7"],
-		["text-red-500", "text-[]"],
-		["text-red-500", "text-()"],
-		["bg-red-500", "bg-[]"],
-		["bg-red-500", "bg-(--)"],
-		["shadow-md", "shadow-[]"],
-		["p-4", "p-[]"],
-		...COLOR_ONLY.flatMap(([root, live]) =>
-			["[3px]", "[50%]", "[length:var(--x)]", "(length:--x)"].map(
-				(shape) => [live, `${root}-${shape}`] as const,
-			),
+	].flatMap(([root, live]) =>
+		["[3px]", "[50%]", "[length:var(--x)]", "(length:--x)"].map(
+			(shape) => [live, `${root}-${shape}`] as const,
 		),
-	];
+	),
+];
 
-	test.each(STYLES_NOTHING)("%s beside %s", (live, dead) => {
-		expect(resolveClass(dead).order).toEqual([]);
-		expect(ri(live, dead)).toBe(`${live} ${dead}`);
-		expect(ri(dead, live)).toBe(`${dead} ${live}`);
-	});
-});
-
-describe("a shadow family's alpha", () => {
-	// The shadow utilities the Tailwind preset writes, read from the preset
-	// itself: a copy of them drifted from every body it claimed to be.
-	const PRESET = presetTheme();
-	const preset = riFor(PRESET);
-
-	test("conflicts with the same size without one", () => {
-		// `inset-shadow-sm/50` resolves the preset's `@utility inset-shadow-sm`
-		// and changes what it emits, not which properties — so the claim is the
-		// utility's. Read as a prefix instead, the modifier form claimed the
-		// family's slot variable where the size claims only `box-shadow`, and the
-		// two stopped conflicting while the emitted rules fought over one property.
-		expect(preset("shadow-md/20 shadow-lg")).toBe("shadow-lg");
-		expect(preset("inset-shadow-sm/50 inset-shadow-xs")).toBe("inset-shadow-xs");
-		// A colour is still a colour beside a size: the alpha wraps the slot the
-		// colour writes, so each class does work the other does not.
-		expect(preset("shadow-md/20 shadow-theme-500")).toBe("shadow-md/20 shadow-theme-500");
-	});
-
-	test.each([
-		["shadow-md", "shadow-md/20", "--ri-shadow-alpha"],
-		["inset-shadow-sm", "inset-shadow-sm/50", "--ri-inset-shadow-alpha"],
-		["text-shadow-lg", "text-shadow-lg/50", "--ri-text-shadow-alpha"],
-		["drop-shadow-md", "drop-shadow-md/25", "--ri-drop-shadow-alpha"],
-		["shadow-[0_1px_2px_red]", "shadow-[0_1px_2px_red]/50", "--ri-shadow-alpha"],
-		["text-shadow-[0_1px_red]", "text-shadow-[0_1px_red]/50", "--ri-text-shadow-alpha"],
-	])(
-		"adds only an alpha slot nothing claims: %s and %s claim the same",
-		(plain, tinted, alphaSlot) => {
-			// The modifier changes values and adds the family's own alpha slot, ahead
-			// of what the plain form emits. No class claims that slot, so no merge can
-			// drop it from under a colour class that reads it, and the two spellings
-			// stay indistinguishable to `ri()`. A claim that drifted either way would
-			// keep two classes the CSS has fighting over one property, or drop one that
-			// styles something the other does not.
-			const claims = claimsFor(PRESET);
-			expect(resolveClass(tinted, PRESET).order).toEqual([
-				alphaSlot,
-				...resolveClass(plain, PRESET).order,
-			]);
-			expect(claims(tinted)).toEqual(claims(plain));
-		},
-	);
+test("each class STYLES_NOTHING holds apart compiles to no rule and claims nothing", () => {
+	// What makes its rows a test of that rule: a dead class that came to emit
+	// would test another merge.
+	const claims = claimsFor();
+	const live = STYLES_NOTHING.map(
+		([, dead]) => [dead, readClass(dead, "", claims)] as const,
+	).filter(([, read]) => read.emits.length > 0 || read.claims.length > 0);
+	expect(live).toEqual([]);
 });
 
 /**
- * The merges that need a theme of their own: each row is the theme's CSS — `""`
- * for none — and the merges it decides, with the reason beside the row.
+ * The merges that need a theme of their own: each family is the theme — its
+ * CSS, `""` for none — and the merges it decides, with the reason beside the row.
  */
-const THEMED: Readonly<Record<string, readonly [css: string, merges: readonly Merge[]]>> = {
+const THEMED: Readonly<Record<string, Family>> = {
+	// `inset-shadow-sm/50` resolves the preset's `@utility inset-shadow-sm` and
+	// changes what it emits, not which properties — so the claim is the
+	// utility's. Read as a prefix instead, the modifier form claimed the
+	// family's slot variable where the size claims only `box-shadow`, and the
+	// two stopped conflicting while the emitted rules fought over one property.
+	// A colour is still a colour beside a size: the alpha wraps the slot the
+	// colour writes, so each class does work the other does not. The shadow
+	// utilities are the preset's own: a copy of them drifted from every body it
+	// claimed to be.
+	"a shadow family's alpha conflicts with the same size without one": {
+		theme: presetTheme(),
+		rows: [
+			["shadow-md/20 shadow-lg", "shadow-lg"],
+			["inset-shadow-sm/50 inset-shadow-xs", "inset-shadow-xs"],
+			["shadow-md/20 shadow-theme-500", "shadow-md/20 shadow-theme-500"],
+		],
+	},
 	// The built-in families all claim `box-shadow` and a slot variable, so an
 	// over-broad `box-shadow` claim on ring-offset is invisible among them —
 	// neither set is a superset of the other, and every ring row passes. A
@@ -692,59 +657,66 @@ const THEMED: Readonly<Record<string, readonly [css: string, merges: readonly Me
 	// a shadow the user wrote. Found by mutating the claim and watching every
 	// other test stay green. The control: a family that does emit the shorthand
 	// still wins, so this is not asserting that nothing ever merges.
-	"ring-offset claims no box-shadow, so a project's own shadow utility survives it": [
-		"@utility lifted { box-shadow: 0 2px 6px #0003; }",
-		[
+	"ring-offset claims no box-shadow, so a project's own shadow utility survives it": {
+		theme: "@utility lifted { box-shadow: 0 2px 6px #0003; }",
+		rows: [
 			["lifted ring-offset-2", "lifted ring-offset-2"],
 			["lifted ring-offset-white", "lifted ring-offset-white"],
 			["lifted shadow-none", "shadow-none"],
 		],
-	],
+	},
 	// `ring-inset` compiles to nothing by default, so it claims a flag nothing
-	// else wants. A project may write `@color { inset: … }`, and then
-	// `ring-inset` compiles — to `--ri-ring-color` — and merges as the colour it
-	// is. So the colour reading is asked first; a width is still apart from a
-	// colour.
-	"ring-inset, with a theme colour of its name, conflicts with another ring colour": [
-		"@color { inset: 0.2 250; brand: 0.2 25; }",
-		[
+	// else wants: the ring family's rows. A project may write
+	// `@color { inset: … }`, and then `ring-inset` compiles — to
+	// `--ri-ring-color` — and merges as the colour it is. So the colour reading
+	// is asked first; a width is still apart from a colour.
+	"ring-inset, with a theme colour of its name, conflicts with another ring colour": {
+		theme: "@color { inset: 0.2 250; brand: 0.2 25; }",
+		rows: [
 			["ring-inset ring-brand", "ring-brand"],
 			["ring-brand ring-inset", "ring-inset"],
 			["ring-2 ring-inset", "ring-2 ring-inset"],
 		],
-	],
-	"ring-inset, without one, claims only its own flag": [
-		"",
-		[
-			["ring-2 ring-inset", "ring-2 ring-inset"],
-			["ring-blue-500 ring-inset", "ring-blue-500 ring-inset"],
-			["ring-inset ring-inset", "ring-inset"],
-		],
-	],
+	},
 	// `p-8` and `bg-black` each set a property `card` writes.
 	"a custom utility claims the properties it writes, so it covers each class before it that sets one":
-		[
-			"@utility card { padding: 1rem; background: white; border-radius: 4px; box-shadow: none; }",
-			[["p-8 bg-black card", "card"]],
-		],
+		{
+			theme:
+				"@utility card { padding: 1rem; background: white; border-radius: 4px; box-shadow: none; }",
+			rows: [["p-8 bg-black card", "card"]],
+		},
 	// Undeclared, `card` is a class no family claims, and conflicts with nothing.
-	"an undeclared custom utility claims nothing": ["", [["p-8 bg-black card", "p-8 bg-black card"]]],
-};
-
-for (const [what, [css, table]] of Object.entries(THEMED)) merges({ [what]: table }, riFor(css));
-
-test("a custom utility with only nested rules claims nothing, so it neither drops nor inherits a built-in prefix's claim", () => {
-	const theme = themeOf(`
+	"an undeclared custom utility claims nothing": {
+		theme: "",
+		rows: [["p-8 bg-black card", "p-8 bg-black card"]],
+	},
+	// `bg-noise` fell through to the `bg` prefix and claimed background-color.
+	"a custom utility with only nested rules claims nothing, so it neither drops nor inherits a built-in prefix's claim":
+		{
+			theme: `
 @color { brand: oklch(0.6 0.2 250); }
 @utility bg-noise { &::before { content: ""; background-image: url(/noise.png); } }
 @utility text-link { &:hover { text-decoration-line: underline; } }
 @utility bg-grain-* { &::before { opacity: 0.5; } }
-`);
-	const project = riFor(theme);
-	// `bg-noise` fell through to the `bg` prefix and claimed background-color.
-	expect(project("bg-brand bg-noise")).toBe("bg-brand bg-noise");
-	expect(project("bg-noise bg-brand")).toBe("bg-noise bg-brand");
-	expect(project("text-brand text-link")).toBe("text-brand text-link");
-	expect(project("bg-brand bg-grain-4")).toBe("bg-brand bg-grain-4");
-	expect(analyzeMerge(["bg-brand", "bg-noise"], snapshotOf(theme)).dropped).toEqual([]);
-});
+`,
+			rows: [
+				...apart("bg-brand", "bg-noise"),
+				["text-brand text-link", "text-brand text-link"],
+				["bg-brand bg-grain-4", "bg-brand bg-grain-4"],
+			],
+		},
+};
+
+// One test per merge, and no merge listed twice under one theme across the families.
+merges(
+	{
+		...FAMILIES,
+		...UNHINTED,
+		"a side of a border, under its axis": SIDES,
+		"a class that compiles to no rule leaves the class beside it": STYLES_NOTHING.flatMap(
+			([live, dead]) => apart(live, dead),
+		),
+		...THEMED,
+	},
+	ri,
+);

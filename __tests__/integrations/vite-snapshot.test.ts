@@ -9,35 +9,31 @@
 
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ACTIVATE, testProject, write } from "../helpers/test-project.js";
+import { entry, testProject, write } from "../helpers/test-project.js";
 import { BRAND_COLOR } from "../helpers/fixture-css.js";
 import {
 	configuredPlugin,
 	fakeServer,
 	type FakeServer,
 	moduleNode,
+	servedEntry,
 	startedPlugin,
 } from "../helpers/vite.js";
 import { SNAPSHOT_IDS } from "../../src/integrations/snapshot-module.js";
 
-const THEMED_CSS = `${ACTIVATE}@text { lg: 1.125rem, 1.5; }\n${BRAND_COLOR}`;
+const THEMED_CSS = entry(`@text { lg: 1.125rem, 1.5; }\n${BRAND_COLOR}`);
+/** An entry whose theme is partly behind `@import "./tokens.css"`. */
+const IMPORTING_CSS = entry(`@import "./tokens.css";\n${BRAND_COLOR}`);
 const PLAIN_CSS = `.a { color: red; }\n`;
 const { id: SNAPSHOT_ID, resolvedId: RESOLVED_ID } = SNAPSHOT_IDS.vite;
 
 /**
- * A plugin that has seen one themed CSS entry, as a dev server would: `files`
- * written beside `index.css`, the server listening, and the entry transformed.
+ * A dev server that has served one themed CSS entry, `css` as its `index.css`,
+ * with `files` written beside it.
  */
 async function themedPlugin(css: string = THEMED_CSS, files: Record<string, string> = {}) {
 	const dir = testProject({ "index.css": css, ...files });
-	const entry = join(dir, "index.css");
-	const server = fakeServer(dir);
-	const vite = await startedPlugin(server);
-	server.listen();
-	await vite.transform(css, entry);
-	/** The snapshot module as the plugin serves it now. */
-	const snapshot = async () => (await vite.load(RESOLVED_ID)) ?? "";
-	return { dir, entry, server, vite, snapshot };
+	return { dir, ...(await servedEntry(dir, css)) };
 }
 
 /**
@@ -62,7 +58,7 @@ describe("vite plugin — the snapshot module", () => {
 	});
 
 	it("serves a module that publishes the entry's theme", async () => {
-		const code = await (await themedPlugin()).snapshot();
+		const code = await (await themedPlugin()).vite.snapshot();
 		expect(code).toContain('from "rainbowindex"');
 		expect(code).toContain("publishSnapshot(hydrateSnapshot(");
 		// The theme itself, not a placeholder: the project's own tokens.
@@ -78,10 +74,10 @@ describe("vite plugin — the snapshot module", () => {
 		// documented start, which puts the whole theme behind
 		// `@import "rainbowindex/tailwind.css"` — and `ri()` would guess.
 		const code = await (
-			await themedPlugin(`${ACTIVATE}@import "./tokens.css";\n${BRAND_COLOR}`, {
+			await themedPlugin(IMPORTING_CSS, {
 				"tokens.css": `@text { imported: 2rem, 1.5; }\n`,
 			})
-		).snapshot();
+		).vite.snapshot();
 		expect(code).toContain('"imported"');
 		expect(code).toContain('"brand"');
 	});
@@ -91,12 +87,12 @@ describe("vite plugin — the snapshot module", () => {
 		// bundler config; Vite applies neither to a stylesheet's `@import`, so the
 		// theme the page gets is the one without what they point at.
 		const code = await (
-			await themedPlugin(`${ACTIVATE}@import "@/extra.css";\n@import "#x";\n${BRAND_COLOR}`, {
+			await themedPlugin(entry(`@import "@/extra.css";\n@import "#x";\n${BRAND_COLOR}`), {
 				"extra.css": `@text { aliased: 2rem, 1.5; }\n`,
 				"tsconfig.json": JSON.stringify({ compilerOptions: { paths: { "@/*": ["./*"] } } }),
 				"rainbowindex.json": JSON.stringify({ aliases: { "#x": "extra.css" } }),
 			})
-		).snapshot();
+		).vite.snapshot();
 		expect(code).toContain('"brand"');
 		expect(code).not.toContain('"aliased"');
 	});
@@ -105,8 +101,8 @@ describe("vite plugin — the snapshot module", () => {
 		// A resolver fault in `load` would be a dev-server crash, so the snapshot
 		// degrades to what it can see instead of throwing.
 		const code = await (
-			await themedPlugin(`${ACTIVATE}@import "./nope.css";\n${BRAND_COLOR}`)
-		).snapshot();
+			await themedPlugin(entry(`@import "./nope.css";\n${BRAND_COLOR}`))
+		).vite.snapshot();
 		expect(code).toContain('"brand"');
 	});
 
@@ -122,10 +118,10 @@ describe("vite plugin — the snapshot module", () => {
 		// and in no compile's.
 		const code = await (
 			await themedPlugin(THEMED_CSS, {
-				"other.css": `${ACTIVATE}@color { zed: 0.1 20; }\n`,
+				"other.css": entry(`@color { zed: 0.1 20; }\n`),
 				"Card.module.css": `@utility card-pad { padding: 3rem; }\n`,
 			})
-		).snapshot();
+		).vite.snapshot();
 		expect(code).toContain('"brand"');
 		expect(code).not.toContain('"zed"');
 		expect(code).not.toContain("card-pad");
@@ -138,7 +134,7 @@ describe("vite plugin — the snapshot module", () => {
 		// exact way the whole feature exists to prevent.
 		const dir = testProject({ "index.css": THEMED_CSS });
 		const vite = await configuredPlugin(dir);
-		const code = (await vite.load(RESOLVED_ID)) ?? "";
+		const code = await vite.snapshot();
 		expect(code).toContain('"lg"');
 		expect(code).toContain('"brand"');
 	});
@@ -148,11 +144,8 @@ describe("vite plugin — the snapshot module", () => {
 		// still in it: the theme is read the one way, resolving them itself.
 		const dir = testProject({ "index.css": THEMED_CSS });
 		const vite = await configuredPlugin(dir);
-		await vite.transform(
-			`${ACTIVATE}@text { fromtransform: 1rem, 1.5; }\n`,
-			join(dir, "index.css"),
-		);
-		const code = (await vite.load(RESOLVED_ID)) ?? "";
+		await vite.transform(entry(`@text { fromtransform: 1rem, 1.5; }\n`), join(dir, "index.css"));
+		const code = await vite.snapshot();
 		expect(code).toContain('"lg"');
 		expect(code).not.toContain('"fromtransform"');
 	});
@@ -236,8 +229,8 @@ describe("vite plugin — the snapshot import it prepends", () => {
 	});
 
 	it("does not inject into the virtual module itself", async () => {
-		const { vite, snapshot } = await themedPlugin();
-		expect(await vite.transform(await snapshot(), RESOLVED_ID)).toBeNull();
+		const { vite } = await themedPlugin();
+		expect(await vite.transform(await vite.snapshot(), RESOLVED_ID)).toBeNull();
 	});
 
 	// A module that already imports the snapshot gets a second import of the
@@ -256,18 +249,17 @@ describe("vite plugin — the snapshot on a hot update", () => {
 		// The entry and the stylesheets its `@import`s reach: nothing in the
 		// JavaScript graph imports them, so `load` names them, and Vite records
 		// them as the module's own dependencies.
-		const { dir, entry, vite, snapshot } = await themedPlugin(
-			`${ACTIVATE}@import "./tokens.css";\n${BRAND_COLOR}`,
-			{ "tokens.css": `@text { imported: 2rem, 1.5; }\n` },
-		);
-		await snapshot();
+		const { dir, entry, vite } = await themedPlugin(IMPORTING_CSS, {
+			"tokens.css": `@text { imported: 2rem, 1.5; }\n`,
+		});
+		await vite.snapshot();
 		expect(vite.watched).toEqual([entry, join(dir, "tokens.css")]);
 	});
 
 	it("sends the snapshot with a hot update of a file it rests on, and the next load serves the new theme", async () => {
-		const { dir, entry, server, vite, snapshot } = await themedPlugin();
+		const { dir, entry, server, vite } = await themedPlugin();
 		const served = serveSnapshot(server, [entry]);
-		await snapshot();
+		await vite.snapshot();
 
 		write(dir, "index.css", `${THEMED_CSS}@text { xl: 1.25rem, 1.5; }\n`);
 		const cssModule = moduleNode({ id: entry });
@@ -278,13 +270,13 @@ describe("vite plugin — the snapshot on a hot update", () => {
 			cssModule,
 			served,
 		]);
-		expect(await snapshot()).toContain('"xl"');
+		expect(await vite.snapshot()).toContain('"xl"');
 	});
 
 	it("does not send the snapshot when a CSS edit leaves the theme unchanged", async () => {
-		const { dir, entry, server, vite, snapshot } = await themedPlugin();
+		const { dir, entry, server, vite } = await themedPlugin();
 		const served = serveSnapshot(server, [entry]);
-		await snapshot();
+		await vite.snapshot();
 		const cssModule = moduleNode({ id: entry });
 		const update = () => vite.handleHotUpdate(server.hot(entry, { modules: [cssModule] }));
 
@@ -301,9 +293,9 @@ describe("vite plugin — the snapshot on a hot update", () => {
 	});
 
 	it("sends no snapshot for a stylesheet the theme does not rest on", async () => {
-		const { dir, entry, server, vite, snapshot } = await themedPlugin();
+		const { dir, entry, server, vite } = await themedPlugin();
 		serveSnapshot(server, [entry]);
-		await snapshot();
+		await vite.snapshot();
 
 		const card = write(dir, "Card.module.css", `.card { @apply p-4; }\n`);
 		expect(await vite.handleHotUpdate(server.hot(card))).toBeUndefined();
@@ -314,38 +306,37 @@ describe("vite plugin — the snapshot on a hot update", () => {
 		const server = fakeServer(dir);
 		const vite = await startedPlugin(server);
 		const served = serveSnapshot(server, []);
-		expect((await vite.load(RESOLVED_ID)) ?? "").not.toContain('"lg"');
+		expect(await vite.snapshot()).not.toContain('"lg"');
 
 		const entry = write(dir, "index.css", THEMED_CSS);
 		expect(await vite.handleHotUpdate(server.hot(entry))).toEqual([served]);
-		expect((await vite.load(RESOLVED_ID)) ?? "").toContain('"lg"');
+		expect(await vite.snapshot()).toContain('"lg"');
 	});
 
 	it("drops a CSS entry's theme when it stops activating Rainbow Index", async () => {
-		const { dir, entry, server, vite, snapshot } = await themedPlugin();
+		const { dir, entry, server, vite } = await themedPlugin();
 		const served = serveSnapshot(server, [entry]);
-		await snapshot();
+		await vite.snapshot();
 
 		write(dir, "index.css", PLAIN_CSS);
 		expect(await vite.handleHotUpdate(server.hot(entry))).toEqual([served]);
-		expect(await snapshot()).not.toContain('"lg"');
+		expect(await vite.snapshot()).not.toContain('"lg"');
 	});
 
 	it("reads its project again on a hot update of an imported token file, so the next load serves the new theme", async () => {
 		// The project is read through Vite's own resolver, which the model does
 		// not keep (project/project.ts): the plugin holds it, and opens it again
 		// when a stylesheet changes — the token file the entry imports included.
-		const { dir, entry, server, vite, snapshot } = await themedPlugin(
-			`${ACTIVATE}@import "./tokens.css";\n${BRAND_COLOR}`,
-			{ "tokens.css": `@text { imported: 2rem, 1.5; }\n` },
-		);
+		const { dir, entry, server, vite } = await themedPlugin(IMPORTING_CSS, {
+			"tokens.css": `@text { imported: 2rem, 1.5; }\n`,
+		});
 		const tokens = join(dir, "tokens.css");
 		const served = serveSnapshot(server, [entry, tokens]);
-		expect(await snapshot()).toContain('"imported"');
+		expect(await vite.snapshot()).toContain('"imported"');
 
 		write(dir, "tokens.css", `@text { edited: 3rem, 1.5; }\n`);
 		expect(await vite.handleHotUpdate(server.hot(tokens))).toEqual([served]);
-		const code = await snapshot();
+		const code = await vite.snapshot();
 		expect(code).toContain('"edited"');
 		expect(code).not.toContain('"imported"');
 	});

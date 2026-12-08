@@ -1,7 +1,7 @@
 /**
  * Numbers in CSS text: the grammar readers of a number, a dimension or an angle
- * build on. It reads only the keyword comparison and the word-table helper, so
- * every layer reads it.
+ * build on. It reads only the case fold and the word-table helper, so every
+ * layer reads it.
  *
  * It is CSS Syntax's `<number>`: an optional sign, digits with an optional
  * fraction or a fraction alone, and an optional exponent — `5`, `-.5`, `+1.5`,
@@ -9,16 +9,15 @@
  * so `opacity: 1.` is invalid and a browser drops it, and a reader that took
  * it would hand on text no browser keeps. A unit follows the number with
  * nothing between, and CSS compares it ASCII case-insensitively, as a
- * {@link keyword}: `90DEG` is `90deg`.
+ * keyword: `90DEG` is `90deg`.
  *
  * A surface that takes less says so with a narrower spelling named here — a
  * class name writes no sign and no exponent ({@link CLASS_NUMBER}) — or with a
  * range it checks on the value read, never with a grammar of its own.
- * `__tests__/css/number-spellings.test.ts` holds what each surface takes.
  */
 
+import { asciiLowercase } from "../chars.js";
 import { wordList } from "../text.js";
-import { keyword } from "./keywords.js";
 
 /** CSS's `<number>`, as a regular-expression source to splice into a pattern. */
 export const CSS_NUMBER = String.raw`[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?`;
@@ -84,7 +83,7 @@ export interface Dimension {
 export function readDimension(text: string, units?: ReadonlySet<string>): Dimension | null {
 	const match = DIMENSION_RE.exec(text);
 	if (match === null || match[2] === "") return null;
-	const unit = keyword(match[2]);
+	const unit = asciiLowercase(match[2]);
 	return units === undefined || units.has(unit) ? { value: Number(match[1]), unit } : null;
 }
 
@@ -123,7 +122,7 @@ const WEIGHT_KEYWORDS: Readonly<Record<string, number>> = { normal: 400, bold: 7
  * `@font-face` do.
  */
 export function readFontWeight(text: string): number | null {
-	const word = keyword(text);
+	const word = asciiLowercase(text);
 	if (Object.hasOwn(WEIGHT_KEYWORDS, word)) return WEIGHT_KEYWORDS[word];
 	const value = readNumber(text);
 	return value !== null && value >= 1 && value <= 1000 ? value : null;

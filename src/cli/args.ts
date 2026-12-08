@@ -15,10 +15,11 @@ import {
 	type CommandOptions,
 	type CommandSpec,
 	DEFAULT_COMMAND,
+	isSubcommand,
 	SPECS,
 	type Subcommand,
 } from "./commands.js";
-import { type CliContext, cliContext } from "./context.js";
+import type { CliContext } from "./context.js";
 import { GLOBAL_FLAGS } from "./flags.js";
 
 /** Flag name → takes-a-value, unioned over every command. Value tokens must be
@@ -32,10 +33,6 @@ for (const spec of SPECS.flatMap(([, command]) => command.flags)) {
 	}
 }
 
-function asSubcommand(token: string): Subcommand | null {
-	return Object.hasOwn(COMMANDS, token) ? (token as Subcommand) : null;
-}
-
 /**
  * A command, read off the command line with its options, ready to run: one
  * {@link Invocation} per command, so asking which command it is says which
@@ -46,18 +43,12 @@ export interface InvocationOf<K extends Subcommand> {
 	readonly command: K;
 	readonly options: CommandOptions[K];
 	/**
-	 * Runs the command in `cwd`, with the context of the process there (cli/context.ts),
-	 * to its end: a `--watch` ends once `stopRequested` resolves, which is never
-	 * unless a caller says otherwise. Every path a flag names for the command to
-	 * write to is held to the project first.
+	 * Runs the command in the folder `context` is for (cli/context.ts), to its
+	 * end: a `--watch` ends once `stopRequested` resolves, which is never unless
+	 * a caller says otherwise. Every path a flag names for the command to write
+	 * to is held to the project first.
 	 */
-	run(cwd: string, stopRequested?: StopRequested): Promise<void>;
-	/**
-	 * {@link run}, in the folder `context` is for and with `context` in place of
-	 * the process's own: for a caller that hands in parts of its own, as a test
-	 * hands in the stdio it reads back.
-	 */
-	runWith(context: CliContext, stopRequested?: StopRequested): Promise<void>;
+	run(context: CliContext, stopRequested?: StopRequested): Promise<void>;
 }
 
 /** A command, read off the command line: `command` narrows `options` to that command's. */
@@ -75,7 +66,7 @@ const NEVER: StopRequested = () => new Promise(() => {});
  * Read the command line. One that cannot be read stops here, with RI-1621, before
  * anything runs.
  */
-export function parseArgs(argv: string[]): CommandLine {
+export function parseArgs(argv: readonly string[]): CommandLine {
 	// No arguments at all asks what the binary does.
 	if (argv.length === 0) return { kind: "help" };
 	// Resolve the command up front from the first non-flag token so flags may
@@ -91,9 +82,8 @@ export function parseArgs(argv: string[]): CommandLine {
 			if (FLAG_TAKES_VALUE.get(token)) j++;
 			continue;
 		}
-		const named = asSubcommand(token);
-		if (named) {
-			command = named;
+		if (isSubcommand(token)) {
+			command = token;
 			keywordIndex = j;
 		}
 		break;
@@ -106,7 +96,7 @@ export function parseArgs(argv: string[]): CommandLine {
 function invoke<K extends Subcommand>(
 	command: K,
 	keywordIndex: number,
-	argv: string[],
+	argv: readonly string[],
 ): CommandLine {
 	const spec: CommandSpec<CommandOptions[K]> = COMMANDS[command];
 	const opts = spec.defaults();
@@ -148,16 +138,10 @@ function invoke<K extends Subcommand>(
 		}
 	}
 	spec.validate?.(opts);
-	const runWith = async (context: CliContext, stopRequested = NEVER): Promise<void> => {
+	const run = async (context: CliContext, stopRequested = NEVER): Promise<void> => {
 		await spec.run(heldToProject(spec, opts, context.cwd), context, stopRequested);
 	};
-	const invocation: InvocationOf<K> = {
-		kind: "run",
-		command,
-		options: opts,
-		run: (cwd, stopRequested) => runWith(cliContext(cwd), stopRequested),
-		runWith,
-	};
+	const invocation: InvocationOf<K> = { kind: "run", command, options: opts, run };
 	// One member of the union for every `K`, which the checker cannot see of a
 	// type parameter: it does not distribute `K` over `Subcommand` here.
 	return invocation as Invocation;

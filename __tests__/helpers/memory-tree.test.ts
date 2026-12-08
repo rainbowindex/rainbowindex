@@ -33,12 +33,24 @@ describe("memoryTree", () => {
 		expect(tree.listed()).toBe(1);
 	});
 
-	it("lists a folder's own entries, files and folders apart", () => {
-		expect(memoryTree(FILES).listFolder("/p/src")).toEqual([
+	it("lists a folder's own entries, files and folders apart, logging each folder listed", () => {
+		const tree = memoryTree(FILES);
+		expect(tree.listFolder("/p/src")).toEqual([
 			{ name: "index.css", path: "/p/src/index.css", folder: false },
 			{ name: "tokens.css", path: "/p/src/tokens.css", folder: false },
 			{ name: "ui", path: "/p/src/ui", folder: true },
 		]);
+		tree.listFolder("/p/src/ui");
+		expect(tree.folders).toEqual(["/p/src", "/p/src/ui"]);
+	});
+
+	it("hands a host's files over as a host with open documents does: read and listed whole", () => {
+		const tree = memoryTree(FILES);
+		expect(Object.keys(tree.hostFiles).sort()).toEqual(["list", "readText"]);
+		expect(tree.hostFiles.readText("/p/src/tokens.css")).toBe(FILES["/p/src/tokens.css"]);
+		expect([...tree.hostFiles.list("/p/src/ui")]).toEqual(["/p/src/ui/card.css"]);
+		expect(tree.reads).toEqual(["/p/src/tokens.css"]);
+		expect(tree.listed()).toBe(1);
 	});
 
 	it("resolves a relative import from its importer, and a bare one under the root's packages", () => {
@@ -53,6 +65,17 @@ describe("memoryTree", () => {
 		expect(lookUpImport(tree.resolve, "./gone.css", "/p/src/index.css")).toEqual({
 			reason: "missing",
 		});
+		expect(tree.asked).toEqual([
+			{ specifier: "./tokens.css", from: "/p/src/index.css" },
+			{ specifier: "kit/index.css", from: "/p/src/index.css" },
+			{ specifier: "./gone.css", from: "/p/src/index.css" },
+		]);
+	});
+
+	it("resolves a /-rooted import from the root, as Vite does", () => {
+		const tree = memoryTree(FILES, { root: "/p" });
+		expect(tree.resolve("/src/tokens.css", "/p/src/ui/card.css")?.path).toBe("/p/src/tokens.css");
+		expect(tree.resolve("/site.css", "/p/src/index.css")).toBeNull();
 	});
 
 	it("stamps a file once written, and again on each write", () => {

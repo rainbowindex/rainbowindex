@@ -1,25 +1,19 @@
 /**
  * The colour roots (src/utilities/color.ts), and the gradients and background
- * statics (src/utilities/backgrounds.ts).
+ * statics (src/utilities/backgrounds.ts). How a `/modifier` is read as an alpha
+ * is modifier.test.ts's; a gradient's interpolation method is read here, with
+ * the gradient it sets.
  */
 
-import { describe, expect, it } from "vitest";
-import { parseUtility } from "../../src/utilities/parser.js";
+import { describe } from "vitest";
 import { BACKGROUNDS } from "../../src/utilities/backgrounds.js";
 import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { colorMix as mix } from "../helpers/emitted.js";
+import { colorMix as mix, gradient, THREE_STOPS, TWO_STOPS } from "../helpers/emitted.js";
 import { emits, everyStatic } from "../helpers/rows.js";
 import { themeOf, withFixtures } from "../helpers/theme.js";
 
 /** The former default palette: every `error-*`, `info-*`, `success-*` and `general-*` row reads it. */
 const palette = withFixtures(["colors"]);
-
-/** The stops a `from-*` or `to-*` colour writes: two stops, each at its position slot. */
-const TWO_STOPS =
-	"var(--ri-gradient-position), var(--ri-gradient-from, transparent) var(--ri-gradient-from-position), var(--ri-gradient-to, transparent) var(--ri-gradient-to-position)";
-/** The stops a `via-*` colour writes: the via stop between the two. */
-const THREE_STOPS =
-	"var(--ri-gradient-position), var(--ri-gradient-from, transparent) var(--ri-gradient-from-position), var(--ri-gradient-via) var(--ri-gradient-via-position), var(--ri-gradient-to, transparent) var(--ri-gradient-to-position)";
 
 describe("every static the family's table lists", () => {
 	everyStatic(BACKGROUNDS.statics ?? {});
@@ -48,8 +42,6 @@ describe("a colour root writes its property", () => {
 			["text-[#ff0000]/0.5", { color: mix("#ff0000", "50%") }],
 			// Underscores in an arbitrary colour are its spaces.
 			["bg-[oklch(0.7_0.1_200)]", { "background-color": "oklch(0.7 0.1 200)" }],
-			// The percentage is written without float artifacts.
-			["bg-error-500/[0.55]", { "background-color": mix("var(--color-error-500)", "55%") }],
 		],
 		palette,
 	);
@@ -101,48 +93,82 @@ describe("gradient stops", () => {
 			["from-[length:var(--my-pos)]", { "--ri-gradient-from-position": "var(--my-pos)" }],
 			// `via-none` clears the via stop and falls back to the two-stop list.
 			["via-none", { "--ri-gradient-via": "initial", "--ri-gradient-stops": TWO_STOPS }],
+			// A stop colour takes an alpha on the (--x) shorthand too.
+			[
+				"from-(color:--c)/50",
+				{ "--ri-gradient-from": mix("var(--c)", "50%"), "--ri-gradient-stops": TWO_STOPS },
+			],
 		],
 		palette,
 	);
 });
 
 describe("gradient images", () => {
-	const linear = "linear-gradient(var(--ri-gradient-stops))";
-	const conic = "conic-gradient(var(--ri-gradient-stops))";
-	const radial = "radial-gradient(var(--ri-gradient-stops))";
-
 	emits([
-		["bg-linear-to-r", { "--ri-gradient-position": "to right", "background-image": linear }],
-		["bg-linear-45", { "--ri-gradient-position": "45deg", "background-image": linear }],
-		["bg-linear-[125deg]", { "--ri-gradient-position": "125deg", "background-image": linear }],
+		[
+			"bg-linear-to-r",
+			{ "--ri-gradient-position": "to right", "background-image": gradient("linear") },
+		],
+		["bg-linear-45", { "--ri-gradient-position": "45deg", "background-image": gradient("linear") }],
+		[
+			"bg-linear-[125deg]",
+			{ "--ri-gradient-position": "125deg", "background-image": gradient("linear") },
+		],
 		// A bare conic or radial gradient sets no position.
-		["bg-conic", { "background-image": conic }],
-		["bg-conic-45", { "--ri-gradient-position": "from 45deg", "background-image": conic }],
-		["bg-radial", { "background-image": radial }],
+		["bg-conic", { "background-image": gradient("conic") }],
+		[
+			"bg-conic-45",
+			{ "--ri-gradient-position": "from 45deg", "background-image": gradient("conic") },
+		],
+		["bg-radial", { "background-image": gradient("radial") }],
 		[
 			"bg-radial-[circle_at_top]",
-			{ "--ri-gradient-position": "circle at top", "background-image": radial },
+			{ "--ri-gradient-position": "circle at top", "background-image": gradient("radial") },
 		],
 		// The modifier names the interpolation method; a hue method interpolates in oklch.
 		[
 			"bg-linear-to-r/oklab",
-			{ "--ri-gradient-position": "to right in oklab", "background-image": linear },
+			{ "--ri-gradient-position": "to right in oklab", "background-image": gradient("linear") },
 		],
 		[
 			"bg-linear-to-r/shorter",
-			{ "--ri-gradient-position": "to right in oklch shorter hue", "background-image": linear },
+			{
+				"--ri-gradient-position": "to right in oklch shorter hue",
+				"background-image": gradient("linear"),
+			},
 		],
 		[
 			"bg-linear-to-r/hsl",
-			{ "--ri-gradient-position": "to right in hsl", "background-image": linear },
+			{ "--ri-gradient-position": "to right in hsl", "background-image": gradient("linear") },
 		],
 		[
 			"bg-linear-45/oklch",
-			{ "--ri-gradient-position": "45deg in oklch", "background-image": linear },
+			{ "--ri-gradient-position": "45deg in oklch", "background-image": gradient("linear") },
 		],
 		[
 			"bg-conic-45/longer",
-			{ "--ri-gradient-position": "from 45deg in oklch longer hue", "background-image": conic },
+			{
+				"--ri-gradient-position": "from 45deg in oklch longer hue",
+				"background-image": gradient("conic"),
+			},
+		],
+		// A bare conic gradient's method is its whole position.
+		[
+			"bg-conic/oklab",
+			{ "--ri-gradient-position": "in oklab", "background-image": gradient("conic") },
+		],
+		// A bracket modifier is the method as written, `_` decoded.
+		[
+			"bg-linear-45/[in_oklch]",
+			{ "--ri-gradient-position": "45deg in oklch", "background-image": gradient("linear") },
+		],
+		[
+			"bg-linear-[red]/[in_oklch]",
+			{ "--ri-gradient-position": "red in oklch", "background-image": gradient("linear") },
+		],
+		[
+			"bg-conic/[in_oklch]",
+			{ "--ri-gradient-position": "in oklch", "background-image": gradient("conic") },
 		],
 	]);
 });
@@ -220,113 +246,4 @@ describe("placeholder-<color>", () => {
 
 	// It is not a colour when it names nothing.
 	emits([["placeholder-nope", null]], theme);
-});
-
-describe("an alpha modifier", () => {
-	// Every numeric spelling normalizes.
-	emits(
-		[
-			["bg-error-500/[.5]", mix("var(--color-error-500)", "50%")],
-			["bg-error-500/[0.50]", mix("var(--color-error-500)", "50%")],
-			["bg-error-500/[0.5]", mix("var(--color-error-500)", "50%")],
-			["bg-error-500/[50.0%]", mix("var(--color-error-500)", "50%")],
-			// Full opacity is the colour itself.
-			["bg-error-500/[1.0]", "var(--color-error-500)"],
-			["bg-error-500/12.5", mix("var(--color-error-500)", "12.5%")],
-			// Not a number: CSS for the browser.
-			["bg-error-500/[var(--o)]", mix("var(--color-error-500)", "var(--o)")],
-		].map(([cls, value]) => [cls, { "background-color": value }] as const),
-		palette,
-	);
-
-	// Ignoring an unreadable modifier would paint a solid colour where the author
-	// asked for a translucent one, silently; Tailwind 4.3.3 emits no rule for
-	// any of these, and a class that produces nothing is noticed at once.
-	emits(
-		[
-			"bg-error-500/50x",
-			"bg-error-500/abc",
-			"bg-error-500/(foo)",
-			"bg-error-500/[]",
-			"bg-current/50x",
-			"bg-[#f00]/50x",
-			"text-error-500/50x",
-			"border-error-500/9x",
-			"bg-(--brand)/50x",
-		].map((cls) => [cls, null] as const),
-		palette,
-	);
-
-	// A CSS-wide keyword is not a `<color>`: `color-mix(in oklab, inherit 50%,
-	// transparent)` is invalid CSS a browser drops. The keyword is emitted
-	// unwrapped and an alpha on it has no reading, so the class emits nothing;
-	// Tailwind 4.3.3 emits no rule for these either.
-	emits(
-		[
-			"bg-inherit/50",
-			"text-inherit/50",
-			"border-inherit/50",
-			"ring-inherit/50",
-			"shadow-inherit/50",
-			"inset-shadow-inherit/50",
-			"text-shadow-inherit/50",
-			"drop-shadow-inherit/50",
-			"bg-[inherit]/50",
-			"bg-[revert]/50",
-			"text-[unset]/50",
-			"bg-[revert-layer]/[0.5]",
-		].map((cls) => [cls, null] as const),
-	);
-
-	// A keyword without a modifier, and a colour keyword with one, are left alone.
-	emits([
-		["bg-inherit", { "background-color": "inherit" }],
-		["shadow-inherit", { "--ri-shadow-color": "inherit" }],
-		// `transparent` and `currentColor` are colours, not CSS-wide keywords.
-		["bg-transparent/50", { "background-color": mix("transparent", "50%") }],
-		["bg-current/50", { "background-color": mix("currentColor", "50%") }],
-	]);
-
-	describe("on a declared @color keyword is refused as on the built-in one", () => {
-		emits(
-			[
-				["bg-kw", { "background-color": "inherit" }],
-				["bg-kw/50", null],
-			],
-			themeOf("@color { kw: inherit; }"),
-		);
-	});
-
-	// `opacity-soft` emits `opacity: var(--x)`, so `/soft` reaches the same
-	// value: the modifier names a real token whose value is CSS, not a number.
-	describe("naming a declared @opacity token reads the token's value, CSS or number", () => {
-		emits(
-			[
-				["bg-brand/soft", { "background-color": mix("var(--color-brand)", "var(--x)") }],
-				["bg-brand/half", { "background-color": mix("var(--color-brand)", "50%") }],
-			],
-			themeOf("@color { brand: oklch(0.6 0.18 250); }\n@opacity { soft: var(--x); half: 50%; }"),
-		);
-	});
-
-	// A modifier on the (--x) shorthand reads as on its bracket spelling.
-	emits([
-		["bg-(--brand)/50", { "background-color": mix("var(--brand)", "50%") }],
-		["border-(--c)/25", { "border-color": mix("var(--c)", "25%") }],
-		["decoration-(--c)/[.5]", { "text-decoration-color": mix("var(--c)", "50%") }],
-		["fill-(--c)/(--o)", { fill: mix("var(--c)", "var(--o)") }],
-		["outline-(--c)/75", { "outline-color": mix("var(--c)", "75%") }],
-		[
-			"from-(color:--c)/50",
-			{ "--ri-gradient-from": mix("var(--c)", "50%"), "--ri-gradient-stops": TWO_STOPS },
-		],
-	]);
-
-	it("on the (--x) shorthand parses as the bracket value plus the modifier", () => {
-		const parsed = parseUtility("bg-(--brand)/50");
-		expect(parsed.utility).toBe("bg");
-		expect(parsed.value).toBe("[var(--brand)]/50");
-		// A trailing slash with nothing after it is not a modifier.
-		expect(parseUtility("bg-(--brand)/").value).not.toBe("[var(--brand)]/");
-	});
 });

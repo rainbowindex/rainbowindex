@@ -7,12 +7,11 @@
 
 import { describe, expect, it } from "vitest";
 import { applyTo } from "../helpers/apply.js";
-import { ruleBody } from "../helpers/compiled-css.js";
-import { expectInOrder } from "../helpers/rows.js";
-import { entry } from "../helpers/test-project.js";
-import { defaultTheme, themeOf } from "../helpers/theme.js";
+import { readRules, ruleBody } from "../helpers/compiled-css.js";
+import { expectInOrder } from "../helpers/order.js";
+import { shippedDefaults, themeOf } from "../helpers/theme.js";
 import {
-	applyRun,
+	applyEntry,
 	CYCLE,
 	circularApply,
 	markupRuleBody,
@@ -23,14 +22,12 @@ import {
 describe("a class listed in several rules", () => {
 	it("expands in each, with its variant rule right after its own", async () => {
 		const background = "@color { background: oklch(0.978 0 0) / oklch(0.182 0 0); }";
-		const { css, codes } = await applyRun(
-			entry(`${background}
+		const { css, codes } = await applyEntry(`${background}
 @slot header { color: red; }
 .a { @apply flex px-4 bg-background; }
 .b { @apply flex px-4 hover:flex; }
 .c { @apply flex nosuchutility; }
-.d { @apply nosuchutility px-4; }`),
-		);
+.d { @apply nosuchutility px-4; }`);
 		// A memo that cached PostCSS nodes would reparent the declarations out of
 		// the earlier rules into the last one. Each rule holds what markup
 		// compiles its classes to, in cascade order.
@@ -62,9 +59,18 @@ describe("a class listed in several rules", () => {
 		);
 		expect(warnings).toEqual([]);
 		for (const selector of [".x", ".y", ".z"]) {
-			expect(ruleBody(css, selector), selector).toContain("padding-inline");
+			expect(ruleBody(css, selector), selector).toBe(markupRuleBody("px-8"));
 		}
-		expect(css.match(/:hover/g)).toHaveLength(2);
+		expect(readRules(css).map(({ selector }) => selector)).toEqual([
+			".x",
+			".x:hover",
+			".y",
+			".y:hover",
+			".z",
+		]);
+		for (const selector of [".x:hover", ".y:hover"]) {
+			expect(ruleBody(css, selector), selector).toBe(markupRuleBody("flex"));
+		}
 	});
 });
 
@@ -78,7 +84,7 @@ describe("the cache kept across rebuilds", () => {
 		const second = applyTo(css, theme);
 		expect(second.css).toBe(first.css);
 		expect(second.warnings).toEqual(first.warnings);
-		expect(first.css).toContain("display: flex");
+		expect(ruleBody(first.css, ".x")).toContain(markupRuleBody("flex", theme));
 		expect(first.warnings).toEqual([unknownInApply("nope"), circularApply("one")]);
 	});
 
@@ -94,8 +100,8 @@ describe("the cache kept across rebuilds", () => {
 	it("is not reused for another theme", () => {
 		const red = themeOf("@utility tab { color: red; }");
 		const blue = themeOf("@utility tab { color: blue; }");
-		expect(applyTo(".x { @apply tab; }", red).css).toContain("color: red");
-		expect(applyTo(".x { @apply tab; }", blue).css).toContain("color: blue");
-		expect(applyTo(".x { @apply tab; }", defaultTheme()).warnings).toHaveLength(1);
+		expect(ruleBody(applyTo(".x { @apply tab; }", red).css, ".x")).toBe("color: red;");
+		expect(ruleBody(applyTo(".x { @apply tab; }", blue).css, ".x")).toBe("color: blue;");
+		expect(applyTo(".x { @apply tab; }", shippedDefaults()).warnings).toHaveLength(1);
 	});
 });

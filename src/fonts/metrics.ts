@@ -14,9 +14,10 @@
 
 import { FONT_METRICS_TABLE } from "./metrics-data.generated.js";
 import type { FontMetrics, FontMetricsRow, LoadedSlot } from "./model.js";
-import { trimCSSWhitespace } from "../chars.js";
-import { keyword } from "../css/keywords.js";
+import { asciiLowercase } from "../chars.js";
+import { trimCSSWhitespace } from "../css/whitespace.js";
 import { type Diagnostic, diagnostic } from "../diagnostics.js";
+import { roundTo } from "../text.js";
 
 /** The local font a fallback face renders in when nothing names one: in every OS, and in the table. */
 const DEFAULT_LOCAL_FALLBACK = "Arial";
@@ -37,12 +38,9 @@ const CATEGORY_FALLBACK: Readonly<Record<string, string>> = {
  * member and hand the arithmetic a function.
  */
 function lookupFontMetrics(family: string): FontMetricsRow | undefined {
-	const key = keyword(trimCSSWhitespace(family));
+	const key = asciiLowercase(trimCSSWhitespace(family));
 	return Object.hasOwn(FONT_METRICS_TABLE, key) ? FONT_METRICS_TABLE[key] : undefined;
 }
-
-/** Round to 4 decimal places — enough precision for override percentages. */
-const round4 = (n: number): number => Math.round(n * 10_000) / 10_000;
 
 /**
  * Compute the metrics-adjusted overrides for rendering `fallbackName` in the
@@ -58,12 +56,13 @@ function computeFallbackMetrics(
 	const [ascent, descent, lineGap, unitsPerEm, xWidthAvg] = font;
 	const [, , , fbUnitsPerEm, fbXWidthAvg] = fallbackFont;
 	const sizeAdjust = xWidthAvg / unitsPerEm / (fbXWidthAvg / fbUnitsPerEm);
+	// Each a percentage to 4 decimals, which is precision enough for an override.
 	return {
 		fallback: fallbackName,
-		sizeAdjust: round4(sizeAdjust * 100),
-		ascent: round4((ascent / unitsPerEm / sizeAdjust) * 100),
-		descent: round4((Math.abs(descent) / unitsPerEm / sizeAdjust) * 100),
-		lineGap: round4((lineGap / unitsPerEm / sizeAdjust) * 100),
+		sizeAdjust: roundTo(sizeAdjust * 100, 4),
+		ascent: roundTo((ascent / unitsPerEm / sizeAdjust) * 100, 4),
+		descent: roundTo((Math.abs(descent) / unitsPerEm / sizeAdjust) * 100, 4),
+		lineGap: roundTo((lineGap / unitsPerEm / sizeAdjust) * 100, 4),
 	};
 }
 

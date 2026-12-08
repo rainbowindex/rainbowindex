@@ -3,7 +3,7 @@
  * `-o` names, or that file again on every change.
  */
 
-import { folderFor, writeFileAtomic } from "./atomic-write.js";
+import { writeFileAtomic } from "./atomic-write.js";
 import { type BuildOptions, buildCSS, type BuildResult } from "./build.js";
 import type { CliContext } from "./context.js";
 import { PREFIX } from "./say.js";
@@ -29,7 +29,6 @@ export async function buildAndWrite(
 ): Promise<BuildResult> {
 	const result = await buildCSS(opts, context);
 	const css = await minifyIfRequested(result.css, opts);
-	await folderFor(outputFile);
 	await writeFileAtomic(outputFile, css);
 	return result;
 }

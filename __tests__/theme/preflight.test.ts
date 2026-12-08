@@ -1,18 +1,21 @@
-import postcss, { type Rule } from "postcss";
-import { describe, expect, it } from "vitest";
-import { callAt } from "../../src/css/calls.js";
+/**
+ * The preflight (theme/preflight.ts): the modules each category writes and
+ * what each is for, printed whole and bare for the compile to place in a
+ * layer. Then the focus fallback against a skin's reset, the two rules that
+ * meet in that layer.
+ */
+
+import { beforeAll, describe, expect, it } from "vitest";
 import {
-	DEFAULT_PREFLIGHT,
 	perPreflightCategory,
 	type PreflightCategory,
 	type PreflightConfig,
 	preflightModules,
 	printPreflight,
 } from "../../src/theme/preflight.js";
-import { splitSelectorList } from "../../src/vocabulary/selector-text.js";
+import { type ReadRule, readRules } from "../helpers/compiled-css.js";
 import { rows } from "../helpers/rows.js";
-import { compileAfterTheme } from "../helpers/theme-sheet.js";
-import { THEME } from "../helpers/workspace.js";
+import { compileAfterTheme } from "../helpers/shipped-styles.js";
 
 /** Every category off: a config to turn single ones back on in. */
 const NONE: PreflightConfig = perPreflightCategory(false);
@@ -45,52 +48,7 @@ const everyModule = (): string =>
 		.join("\n");
 
 /** The default sheet as compile prints it. */
-const printed = (layered?: boolean): string => printPreflight(preflightModules(), layered);
-
-/**
- * The specificity of a selector made of attributes and pseudo-classes, which
- * is what the fallback and a skin's reset are made of, as the count of them
- * that weighs: `:where()` adds nothing, and `:is()`, `:not()` and `:has()` add
- * their heaviest branch. With no id and no type to count, of two such rules in
- * one layer the higher count wins, and an equal count leaves it to the order
- * the sheets load in. Anything else throws, rather than be counted wrong.
- */
-function specificity(selector: string): number {
-	let weight = 0;
-	let at = 0;
-	while (at < selector.length) {
-		if (selector[at] === "[") {
-			weight++;
-			at = selector.indexOf("]", at) + 1;
-		} else if (selector[at] === ":" && selector[at + 1] !== ":") {
-			const call = callAt(selector, at + 1);
-			if (call && ["is", "not", "has", "where"].includes(call.name)) {
-				const branches = splitSelectorList(selector.slice(call.argStart, call.close)).map(
-					specificity,
-				);
-				if (call.name !== "where") weight += Math.max(...branches);
-				at = call.end;
-			} else {
-				weight++;
-				at = call?.end ?? at + 1 + (/^[\w-]*/.exec(selector.slice(at + 1))?.[0].length ?? 0);
-			}
-		} else {
-			throw new Error(`Not an attribute or a pseudo-class at ${at}: ${selector}`);
-		}
-	}
-	return weight;
-}
-
-/** The rules of a sheet that stand in a `@layer`, with the layer each is in. */
-function layered(css: string): { layer: string; rule: Rule }[] {
-	const rules: { layer: string; rule: Rule }[] = [];
-	postcss.parse(css).walkAtRules("layer", (layer) => {
-		layer.each((node) => {
-			if (node.type === "rule") rules.push({ layer: layer.params, rule: node });
-		});
-	});
-	return rules;
-}
+const printed = (): string => printPreflight(preflightModules());
 
 describe("the preflight", () => {
 	describe("writes each category's modules, and none of another's", () => {
@@ -167,17 +125,10 @@ describe("the preflight", () => {
 		);
 	});
 
-	it("stands in the base layer, so a skin in a later layer outranks every reset", () => {
+	it("prints the sheet bare, for the compile to place in a layer", () => {
 		const css = printed();
-		expect(css.startsWith("@layer base {\n")).toBe(true);
-		expect(css.endsWith("\n}")).toBe(true);
-		expect(postcss.parse(css).nodes).toHaveLength(1);
-	});
-
-	it("leaves the layer to `@cascade` when it names one for the base", () => {
-		const css = printPreflight(preflightModules(DEFAULT_PREFLIGHT), false);
 		expect(css).not.toContain("@layer");
-		expect(css).toContain("/* preflight: focus-visible */");
+		expect(css.startsWith("/* preflight: box-sizing */\n")).toBe(true);
 	});
 
 	it("resets a button's padding, written with the space every declaration has", () => {
@@ -188,48 +139,42 @@ describe("the preflight", () => {
 	});
 });
 
-/** A toggle's skin, compiled after the theme as an app's entry compiles it. */
-const TOGGLE_COMPILED = (
-	await compileAfterTheme(
-		THEME,
-		'@layer base {\n\t[data-ui="toggle"] {\n\t\t@a native-reset;\n\t}\n}\n',
-	)
-).toString();
-
 describe("a skin's reset", () => {
-	// A skin resets the browser's paint of its parts in the layer this fallback
-	// is in. While the fallback weighed as much as one attribute, a reset tied
-	// it and the sheet that loaded last won, so every reset listed each part
-	// twice, once more with `:focus-visible`, to win in either order.
-	const fallback = layered(printed()).find(({ rule }) => rule.selector.includes(":focus-visible"));
-	// The skin as an app compiles it, after the theme: it applies the theme's
-	// `native-reset` in its base layer, which writes the reset there.
-	const reset = layered(TOGGLE_COMPILED).find(({ rule }) =>
-		rule.some((node) => node.type === "decl" && node.prop === "all"),
-	);
+	// A skin resets the browser's paint of its parts in the layer the focus
+	// fallback is in. While the fallback weighed as much as one attribute, a
+	// reset tied it and the sheet that loaded last won, so every reset listed
+	// each part twice, once more with `:focus-visible`, to win in either order.
+	let layered: ReadRule[];
+	beforeAll(async () => {
+		// A toggle's skin as an app compiles it, after the theme: it applies the
+		// theme's `native-reset` in its base layer, which writes the reset there.
+		const toggle = await compileAfterTheme(
+			'@layer base {\n\t[data-ui="toggle"] {\n\t\t@a native-reset;\n\t}\n}\n',
+		);
+		expect(toggle.codes, "what compiling the skin reported").toEqual(["RI-1401"]);
+		layered = readRules(toggle.result.root).filter(({ wrappers }) => wrappers.length > 0);
+	});
+	const fallback = () => layered.find(({ selector }) => selector === ":where(:focus-visible)");
+	const reset = () => layered.find(({ own }) => "all" in own);
 
 	it("outranks the focus fallback in their one layer, with no `:focus-visible` twin", () => {
-		expect(fallback?.layer).toBe("base");
-		expect(reset?.layer).toBe(fallback?.layer);
-		const parts = splitSelectorList(reset?.rule.selector ?? "").filter(
-			(part) => !part.endsWith(":focus-visible"),
-		);
-		expect(parts).toEqual(['[data-ui="toggle"]']);
-		for (const part of parts) {
-			expect(specificity(part)).toBeGreaterThan(specificity(fallback?.rule.selector ?? ""));
-		}
-		// The bare pseudo-class it was written as tied with the same reset.
-		expect(specificity(":focus-visible")).toBe(specificity(parts[0] ?? ""));
+		expect(fallback()?.wrappers).toEqual(["@layer base"]);
+		expect(reset()?.wrappers).toEqual(["@layer base"]);
+		// `:where()` weighs nothing, so the one attribute the reset is written as
+		// outranks the fallback. The bare `:focus-visible` the fallback was once
+		// written as weighed as much as that attribute, and tied with it.
+		expect(reset()?.selector).toBe('[data-ui="toggle"]');
 	});
 
 	it("takes back every declaration the fallback writes", () => {
 		// `all: unset` resets every property but `direction` and `unicode-bidi`,
 		// and the fallback writes the outline alone.
-		expect(
-			(fallback?.rule.nodes ?? []).flatMap((node) => (node.type === "decl" ? [node.prop] : [])),
-		).toEqual(["outline-width", "outline-style", "outline-offset", "outline-color"]);
-		expect(
-			reset?.rule.nodes.find((node) => node.type === "decl" && node.prop === "all"),
-		).toMatchObject({ value: "unset" });
+		expect(Object.keys(fallback()?.own ?? {})).toEqual([
+			"outline-width",
+			"outline-style",
+			"outline-offset",
+			"outline-color",
+		]);
+		expect(reset()?.own.all).toBe("unset");
 	});
 });

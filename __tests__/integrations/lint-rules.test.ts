@@ -22,7 +22,7 @@
 
 import { RuleTester } from "eslint";
 import { afterAll, describe, expect, it } from "vitest";
-import oxlintPlugin from "../../src/integrations/oxlint.js";
+import oxlintPlugin from "../../src/entries/oxlint.js";
 import eslintPlugin, { rules } from "../../src/integrations/lint/index.js";
 import {
 	noConflictingClassesRule,
@@ -32,8 +32,9 @@ import {
 } from "../../src/integrations/lint/rules.js";
 import { forgetProjects } from "../../src/project/project.js";
 import { classCheckCase, overridden } from "../helpers/class-check-cases.js";
+import { throwsDiagnostic } from "../helpers/diagnostics.js";
 import { BRAND_THEME } from "../helpers/fixture-css.js";
-import { ACTIVATE, testProject } from "../helpers/test-project.js";
+import { entry, testProject } from "../helpers/test-project.js";
 
 // ---------------------------------------------------------------------------
 // A project on disk, because that is what the rules read
@@ -50,7 +51,7 @@ const foreign = testProject({ "index.css": `.button { color: red; }\n` });
  * Projects that name their entry where it cannot be used — a rainbowindex.json
  * that is not JSON, a `css` naming no file. Every command stops there; a rule
  * cannot stop anything, and with no theme to validate against it says nothing.
- * The session a host reads says why (project/entry-surfaces/aliases-and-naming.test.ts).
+ * The session a host reads says why (project/entry/aliases-and-naming.test.ts).
  */
 const unusable = ["{ not json", '{ "css": "gone.css" }'].map((config) => [
 	{
@@ -66,12 +67,13 @@ const unusable = ["{ not json", '{ "css": "gone.css" }'].map((config) => [
  */
 const styled = testProject({
 	"tokens.css": `@color { ink: 0.2 260; }\n.legend { font-size: 12px; }\n`,
-	"index.css":
-		`${ACTIVATE}@import "./tokens.css";\n` +
-		`.card { border: 1px solid; }\n` +
-		`@media (min-width: 40rem) { .card-wide { display: grid; } }\n` +
-		`.icon { background: url(./sprite.svg); }\n` +
-		`[data-state=".ghost"] { opacity: 0.5; }\n`,
+	"index.css": entry(
+		`@import "./tokens.css";\n` +
+			`.card { border: 1px solid; }\n` +
+			`@media (min-width: 40rem) { .card-wide { display: grid; } }\n` +
+			`.icon { background: url(./sprite.svg); }\n` +
+			`[data-state=".ghost"] { opacity: 0.5; }\n`,
+	),
 });
 const styledOptions = [{ cwd: styled }];
 
@@ -338,12 +340,14 @@ describe("the rule option, read without a linter to check it", () => {
 		expect(() => create({ css: "index.css", cwd: project, ignore: ["legacy-*"] })).not.toThrow();
 	});
 
-	it("names a key the schema does not, and a value of the wrong type", () => {
-		expect(() => create({ ignore: "legacy-*" })).toThrow(/"ignore" must be an array of strings/);
-		expect(() => create({ cwd: 42 })).toThrow(/"cwd" must be a string/);
-		expect(() => create({ entry: "index.css" })).toThrow(
-			/"entry" isn't a rainbowindex rule option\. The options are css, cwd, ignore\./,
+	it("names a value of the wrong type for the option only a lint rule takes", () => {
+		// A key the schema does not name, a `cwd` of another type and an option
+		// that is not an object are every integration's refusal (options.test.ts).
+		expect(() => create({ ignore: "legacy-*" })).toThrow(
+			throwsDiagnostic(
+				"RI-0002",
+				'The rainbowindex rule option "ignore" must be an array of strings.',
+			),
 		);
-		expect(() => create(["index.css"])).toThrow(/must be an object/);
 	});
 });

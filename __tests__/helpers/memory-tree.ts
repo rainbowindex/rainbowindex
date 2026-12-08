@@ -10,13 +10,15 @@
  * `undefined` or `null`, a relative import by `join` or by slicing, a listing
  * in one order or another — so a change to the contract was absorbed
  * differently by each. Here it is read once; a suite keeps only its own policy
- * (a file that cannot be read, a listing order).
+ * (a file that cannot be read, a listing order). Every call is logged — each
+ * read, listing, folder listed and import asked — so a suite that counts what
+ * a host was asked reads the log rather than wrapping the tree.
  *
  * Paths are absolute and `/`-separated, as a host spells them.
  */
 
 import { posix } from "node:path";
-import type { FolderEntry } from "../../src/project/css-entry.js";
+import type { FolderEntry } from "../../src/project/folders.js";
 import type { EntryLookupFiles } from "../../src/project/entry-lookup.js";
 import type { AliasFileReads } from "../../src/project/path-aliases.js";
 import type { ImportResolution, ImportResolver } from "../../src/project/resolver.js";
@@ -25,14 +27,21 @@ import type { ImportResolution, ImportResolver } from "../../src/project/resolve
 export interface MemoryTreeOptions {
 	/**
 	 * The project root: where a bare `@import` specifier is looked for, under
-	 * `node_modules`, and where an import from no file resolves. `/` by default.
+	 * `node_modules`, where a `/`-rooted one is read from, and where an import
+	 * from no file resolves. `/` by default.
 	 */
 	readonly root?: string;
 	/** Paths whose read throws, as a file the host cannot open does. */
 	readonly unreadable?: readonly string[];
 }
 
-/** The tree, as each interface takes it, with every read and listing counted. */
+/** One `@import` a tree was asked to resolve: what it names, and the stylesheet naming it. */
+export interface ResolveAsk {
+	readonly specifier: string;
+	readonly from: string | undefined;
+}
+
+/** The tree, as each interface takes it, with every call logged. */
 export interface MemoryTree extends Required<Pick<EntryLookupFiles, "readText" | "list">> {
 	/** The same reader, under the name `AliasFileReads` asks for. */
 	readonly readFile: AliasFileReads["readFile"];
@@ -42,16 +51,27 @@ export interface MemoryTree extends Required<Pick<EntryLookupFiles, "readText" |
 	readonly listFolder: (folder: string) => FolderEntry[];
 	/**
 	 * `@import`s resolved in the tree, an `ImportResolver`: a relative specifier
-	 * from its importer's folder (the root's, from no importer), a bare one under
-	 * the root's `node_modules`; one that names no file in the tree is `null`.
+	 * from its importer's folder (the root's, from no importer), a `/`-rooted one
+	 * from the root, as Vite reads it, and a bare one under the root's
+	 * `node_modules`; one that names no file in the tree is `null`.
 	 */
 	readonly resolve: (...args: Parameters<ImportResolver>) => ImportResolution | null;
 	/** Write (or overwrite) a file, bumping its stamp. */
 	write(path: string, text: string): void;
+	/**
+	 * The tree as a host with open documents hands it over, `EntryLookupFiles`
+	 * read and listed whole: `readText` and `list`, and no `listFolder` for the
+	 * lookup to walk a folder at a time.
+	 */
+	readonly hostFiles: EntryLookupFiles;
 	/** Every path read, through `readText` or `readFile`, in order, repeats kept. */
 	readonly reads: string[];
 	/** How many times `list` was asked. */
 	listed(): number;
+	/** Every folder `listFolder` was asked for, in order, repeats kept. */
+	readonly folders: string[];
+	/** Every import `resolve` was asked for, in order, repeats kept, whether it named a file or not. */
+	readonly asked: ResolveAsk[];
 }
 
 /** `files` (absolute path → text) as a {@link MemoryTree}. */
@@ -63,6 +83,8 @@ export function memoryTree(
 	const stamps = new Map([...text.keys()].map((path) => [path, 1]));
 	const locked = new Set(unreadable);
 	const reads: string[] = [];
+	const folders: string[] = [];
+	const asked: ResolveAsk[] = [];
 	let lists = 0;
 
 	const readText = (path: string): string | undefined => {
@@ -71,18 +93,21 @@ export function memoryTree(
 		return text.get(path);
 	};
 	const inside = (folder: string) => (folder.endsWith("/") ? folder : `${folder}/`);
+	const list = (from: string): string[] => {
+		lists++;
+		return [...text.keys()].filter(
+			(path) => path.startsWith(inside(from)) && path.endsWith(".css"),
+		);
+	};
 
 	return {
 		readText,
 		readFile: readText,
 		stamp: (path) => stamps.get(path),
-		list: (from) => {
-			lists++;
-			return [...text.keys()].filter(
-				(path) => path.startsWith(inside(from)) && path.endsWith(".css"),
-			);
-		},
+		list,
+		hostFiles: { readText, list },
 		listFolder: (folder) => {
+			folders.push(folder);
 			const prefix = inside(folder);
 			const entries = new Map<string, FolderEntry>();
 			for (const path of text.keys()) {
@@ -94,9 +119,12 @@ export function memoryTree(
 			return [...entries.values()];
 		},
 		resolve: (specifier, from): ImportResolution | null => {
+			asked.push({ specifier, from });
 			const path = specifier.startsWith(".")
 				? posix.join(from === undefined ? root : posix.dirname(from), specifier)
-				: posix.join(root, "node_modules", specifier);
+				: specifier.startsWith("/")
+					? posix.join(root, specifier)
+					: posix.join(root, "node_modules", specifier);
 			const content = text.get(path);
 			return content === undefined ? null : { path, content };
 		},
@@ -106,5 +134,7 @@ export function memoryTree(
 		},
 		reads,
 		listed: () => lists,
+		folders,
+		asked,
 	};
 }

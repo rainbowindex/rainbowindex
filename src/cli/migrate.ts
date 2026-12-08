@@ -16,7 +16,7 @@
 
 import { readdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { diagnostic, stop } from "../diagnostics.js";
+import { stop } from "../diagnostics.js";
 import { stripBOM } from "../io.js";
 import { animatedByImports, type AuthoredClasses, checkClasses } from "../migrate/check.js";
 import { detectTailwind, isTailwindEntry, notAV4Entry } from "../migrate/detect.js";
@@ -26,11 +26,11 @@ import { CSS_ENTRY_WALK } from "../project/css-entry.js";
 import { stylesheetToRewrite } from "../project/css-files.js";
 import { collect } from "../report.js";
 import { authoredCandidates } from "../scanner/candidates.js";
-import { readSource } from "../scanner/scan-cache.js";
+import { readSource } from "../scanner/read-source.js";
 import { globSource, resolveSourceFilesAsync } from "../scanner/sources.js";
 import type { CliContext } from "./context.js";
 import { blockComment, generatedFile, markdownTitle } from "./generated.js";
-import { type FileEdit, type Plan, plan } from "./plan.js";
+import { type FileEdit, type Plan, plan, withBackup } from "./plan.js";
 import { plain, wrote } from "./say.js";
 
 /** `rainbowindex migrate`'s options. */
@@ -138,7 +138,7 @@ export async function planMigration(opts: MigrateOptions, context: CliContext): 
 			.filter((e) => e.isFile())
 			.map((e) => e.name),
 	});
-	const refused = notAV4Entry(shownEntry, original, detection);
+	const refused = notAV4Entry(shownEntry, detection);
 	if (refused !== null) throw stop("RI-1624", refused);
 
 	// Tailwind resolves `@source` from the stylesheet and Rainbow Index from the
@@ -156,18 +156,15 @@ export async function planMigration(opts: MigrateOptions, context: CliContext): 
 	// replaced: one already there stops the command before the entry is touched.
 	const backup = `${entry}.tailwind.bak`;
 	const migrated: FileEdit = opts.write
-		? {
-				path: entry,
-				content: result.css,
-				said: [wrote(context.show(backup)), wrote(context.show(entry))],
-				backup: {
-					path: backup,
-					taken: diagnostic(
-						"RI-1604",
-						`${context.show(backup)} already exists, and it may be the only copy of an earlier original. Nothing was written. Move it aside and run again.`,
-					),
+		? withBackup(
+				{
+					path: entry,
+					content: result.css,
+					said: [wrote(context.show(backup)), wrote(context.show(entry))],
 				},
-			}
+				backup,
+				`${context.show(backup)} already exists, and it may be the only copy of an earlier original.`,
+			)
 		: await generatedFile(context, preview, previewOf(result.css, shownEntry), PREVIEW);
 
 	return plan({

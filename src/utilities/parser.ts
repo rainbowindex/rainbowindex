@@ -9,21 +9,13 @@
  * "pl-physical-4"     → { variants: [], utility: "pl", value: "4", physical: true }
  */
 
-import { CSS_VAR_NAME_SRC, endOfBracket } from "../vocabulary/grammar.js";
+import { bracketClose, CSS_VAR_NAME_SRC } from "../vocabulary/grammar.js";
 import { classParts, cutUtility } from "../vocabulary/class-parts.js";
 import { longestRoot } from "../vocabulary/roots.js";
 import { arbitraryParts, classArbitraryValue, withoutHint } from "../vocabulary/arbitrary.js";
-import { declarationText } from "../vocabulary/rule-text.js";
+import { ruleText } from "../vocabulary/rule-text.js";
 import { WHOLE_NAMES } from "../vocabulary/whole-names.js";
 import type { ParsedUtility } from "./result.js";
-
-/**
- * What one resolution asks of `resolveUtility` (utilities/index.ts): the class's
- * value, name and sign as the parser cuts them, and the value's split. A
- * ParsedUtility is one, and the parser is what makes one. Defined beside the
- * parse it is a view of, so the leaf helpers never read the parser.
- */
-export type UtilityRequest = Pick<ParsedUtility, "value" | "name" | "negative" | "parts">;
 
 // ---------------------------------------------------------------------------
 // Parser
@@ -44,7 +36,7 @@ function readArbitraryValue(written: string): Pick<ReadName, "value" | "parts"> 
 	const parts = arbitraryParts(written);
 	if (parts === null) return null;
 	if (written[0] === "[") {
-		const whole = parts.modifier === null && endOfBracket(written, 0) === written.length - 1;
+		const whole = parts.modifier === null && bracketClose(written, 0) === written.length - 1;
 		return whole ? { value: `[${parts.written}]`, parts } : null;
 	}
 	if (parts.modifier === "" || !SHORTHAND_VAR_RE.test(parts.written)) return null;
@@ -88,7 +80,7 @@ export function parseUtility(raw: string): ParsedUtility {
 	if (cut.kind === "property") {
 		// A value the bracket reading refuses rejects the class outright, and the
 		// class stays whole as its utility.
-		const value = declarationText(cut.value);
+		const value = ruleText(cut.value, "value").text;
 		const utility = value === null ? base : `[${cut.property}]`;
 		return {
 			raw,

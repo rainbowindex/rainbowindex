@@ -1,5 +1,7 @@
 /**
- * What `rainbowindex/tailwind.css` ships, by directive.
+ * What a migrated entry holds before its own directives, by directive: what
+ * `rainbowindex/tailwind.css` ships ({@link PRESET_SCALES}), and what Rainbow
+ * Index ships with or without it ({@link SHIPPED_SCALES}).
  *
  * `--color-*: initial` in a Tailwind `@theme` means "this scale is empty except
  * for what I declare". A migrated entry imports the preset, which is Tailwind's
@@ -11,14 +13,10 @@
  * `node:` in its graph so a browser can run it, so the names are generated
  * beside it instead: `scripts/generate-preset.mjs` writes
  * `preset-scales.generated.ts` in the same run, from the same read of Tailwind's
- * theme.css, as the preset. {@link PRESET_BREAKPOINTS} is the breakpoints with
- * their lengths, which is what a variant is compared against.
- * {@link PRESET_SCALES} is every token block, by directive; a directive
- * missing from it is one the preset ships nothing in
- * (`@z`, `@opacity`, `@duration`, `@font`, `@spacing`), so clearing that
- * namespace in Tailwind translates to nothing — there is no default scale for
- * the clear to fight. `DEFAULT` is Tailwind's bare `--radius` / `--shadow` /
- * `--blur`, which its namespace clear takes with the rest.
+ * theme.css, as the preset. A directive missing from {@link PRESET_SCALES} is
+ * one the preset ships nothing in (`@z`, `@opacity`, `@duration`, `@font`,
+ * `@spacing`). `DEFAULT` is Tailwind's bare `--radius` / `--shadow` / `--blur`,
+ * which its namespace clear takes with the rest.
  *
  * The preset also defines the shadow families (shadows.ts) as `@utility` blocks,
  * which no removal reaches, so a clear of one is reported instead of silently
@@ -26,22 +24,58 @@
  * what it says.
  */
 
+import { SCALES } from "../directives/scales.js";
+import { defaultTheme } from "../theme/defaults.js";
+import { FLAT_SCALES } from "../theme/scales.js";
 import { wordList } from "../text.js";
-import {
-	PRESET_BREAKPOINTS as BREAKPOINT_LENGTHS,
-	PRESET_TOKENS,
-} from "./preset-scales.generated.js";
+import { PRESET_TOKENS } from "./preset-scales.generated.js";
 import type { ManualStepKind } from "./steps.js";
 
 /** Directive → the tokens the preset defines in it, in the preset's own order. */
-export const PRESET_SCALES: ReadonlyMap<string, readonly string[]> = new Map(
+const PRESET_SCALES: ReadonlyMap<string, readonly string[]> = new Map(
 	Object.entries(PRESET_TOKENS).map(([directive, names]) => [directive, wordList(names)]),
 );
 
-/** Each breakpoint the preset defines → its length, in the preset's own order. */
-export const PRESET_BREAKPOINTS: ReadonlyMap<string, string> = new Map(
-	Object.entries(BREAKPOINT_LENGTHS),
-);
+/**
+ * Directive → the tokens Rainbow Index ships in it itself, with or without the
+ * preset: each scale a theme with no directives already holds a token of
+ * (theme/defaults.ts), read from that theme rather than listed here, so a token
+ * added there is removed from the day it ships. A directive whose scale starts
+ * empty is not here.
+ *
+ * A Tailwind clear of the namespace means "nothing here but what I declare",
+ * and these are as much in the way of that as the preset's tokens, so a
+ * `--<namespace>-*: initial` removes them along with the preset's, and
+ * `--*: initial` removes them on its own: deleting the preset import, which that
+ * clear is reported as, leaves them standing. Unlike {@link BUILT_IN_CLEARS},
+ * each is a scale token, and `token: initial` takes it out.
+ */
+export const SHIPPED_SCALES: ReadonlyMap<string, readonly string[]> = shippedScales();
+
+function shippedScales(): Map<string, readonly string[]> {
+	const theme = defaultTheme();
+	return new Map(
+		Object.entries({ ...FLAT_SCALES, ...SCALES })
+			.map(([directive, { field }]) => [directive, Object.keys(theme[field])] as const)
+			.filter(([, tokens]) => tokens.length > 0),
+	);
+}
+
+/**
+ * What a clear of `directive`'s namespace has to remove: the tokens the preset
+ * ships in it, and those Rainbow Index ships there itself. Both are empty for a
+ * namespace with no directive here, or one nothing ships in.
+ */
+export function tokensAClearRemoves(directive: string | null): {
+	readonly preset: readonly string[];
+	readonly shipped: readonly string[];
+} {
+	if (directive === null) return { preset: [], shipped: [] };
+	return {
+		preset: PRESET_SCALES.get(directive) ?? [],
+		shipped: SHIPPED_SCALES.get(directive) ?? [],
+	};
+}
 
 /**
  * Clears no removal here expresses, because what they clear is built into the

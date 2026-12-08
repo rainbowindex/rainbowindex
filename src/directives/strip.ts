@@ -11,7 +11,7 @@
  * package, and what `@reference` is.
  */
 
-import { trimCSSWhitespace } from "../chars.js";
+import { trimCSSWhitespace } from "../css/whitespace.js";
 import { isCSSAtRuleNamed } from "../css/at-rules.js";
 import { readImportTarget } from "../css/imports.js";
 import { firstStop, STYLESHEET } from "../css/lexer.js";
@@ -29,8 +29,7 @@ const STRIPPED_DIRECTIVES: ReadonlySet<string> = new Set([...DIRECTIVE_TYPES, RE
  * Whether an at-rule named `name` is one {@link stripRIDirectives} takes out:
  * a directive ({@link STRIPPED_DIRECTIVES}, as written), or an `@import` in any
  * case, which it strips when it activates the package. The one answer to
- * "which at-rules does stripping look at", which the PostCSS plugin's tree
- * (integrations/postcss/tree.ts) reads too.
+ * "which at-rules does stripping look at".
  */
 export function isStrippedAtRule(name: string): boolean {
 	return STRIPPED_DIRECTIVES.has(name) || isCSSAtRuleNamed(name, "import");
@@ -93,8 +92,7 @@ function strips(css: string, { name, nameEnd, ending }: DirectiveAtRule): boolea
  * read, and a `{` in it is a rule — `h1 { font-size: 2rem }`, a `@media`, a
  * `@font-face`, `.card { @apply p-4 }`. A file with none is a partial: it
  * declares part of a theme and styles nothing, which is what a `./tokens.css`
- * is, and what separates it from a stylesheet an app links
- * (project/entry-kind.ts reads it for exactly that).
+ * is, and what separates it from a stylesheet an app links.
  *
  * Cheap: a lookup asks it once per candidate, and the answer only ever has to
  * tell a token file from a stylesheet. But read as CSS, by the lexer: the

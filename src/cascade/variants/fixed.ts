@@ -9,6 +9,8 @@ import type { DarkVariantStrategy } from "../../theme/dark-mode.js";
 import {
 	PSEUDO_ELEMENT_VARIANT_NAMES,
 	type PseudoElementVariantName,
+	RETARGETING_VARIANT_NAMES,
+	type RetargetingVariantName,
 } from "../../vocabulary/pseudo-elements.js";
 import { weightOrder } from "../ordering.js";
 import type { ResolvedVariant } from "../wrappers.js";
@@ -91,6 +93,18 @@ const PSEUDO_ELEMENTS: Readonly<Record<PseudoElementVariantName, FixedVariant>> 
 	"first-letter": pseudoElement("::first-letter", 200),
 	backdrop: pseudoElement("::backdrop", 206),
 	"details-content": pseudoElement("::details-content", 207),
+};
+
+/**
+ * The selector and weight of each variant that retargets the match away from
+ * the element the class is on, keyed by the names the vocabulary spells
+ * (vocabulary/pseudo-elements.ts), as {@link PSEUDO_ELEMENTS} is.
+ *
+ * Tier 1: Tailwind puts these below everything else.
+ */
+const RETARGETING: Readonly<Record<RetargetingVariantName, FixedVariant>> = {
+	"*": special(":is(& > *)", 100),
+	"**": special(":is(& *)", 101),
 };
 
 /**
@@ -186,10 +200,11 @@ export const FIXED_VARIANTS: Readonly<Record<string, FixedVariant>> = Object.fre
 	ltr: special('&:where(:dir(ltr), [dir="ltr"], [dir="ltr"] *)', 702),
 	// Tier 3.
 	open: special("&:is([open], :popover-open, :open)", 302),
-	// Tier 1 — these retarget the match away from the element the class is on,
-	// and Tailwind puts that below everything else.
-	"*": special(":is(& > *)", 100),
-	"**": special(":is(& *)", 101),
+
+	// The retargeting variants, in the vocabulary's order (RETARGETING, above).
+	...Object.fromEntries(
+		RETARGETING_VARIANT_NAMES.map((name) => [name, RETARGETING[name]] as const),
+	),
 });
 
 /** Each fixed variant resolved once: a shared, frozen answer per name. */

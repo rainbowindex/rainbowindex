@@ -3,8 +3,8 @@
 import { existsSync } from "node:fs";
 import { relative, resolve, sep } from "node:path";
 import { errorMessage } from "../io.js";
-import { UNWALKED_FOLDERS } from "../project/css-entry.js";
-import { attachWatcher, scanCacheFor } from "../scanner/scan-cache.js";
+import { UNWALKED_FOLDERS } from "../project/folders.js";
+import { attachWatcher, inIgnoredFolder, scanCacheFor } from "../scanner/scan-cache.js";
 import type { BuildOptions, BuildResult } from "./build.js";
 import { buildAndSay, buildAndWrite } from "./build-command.js";
 import type { CliContext } from "./context.js";
@@ -20,26 +20,21 @@ export interface WatchSession {
 /**
  * Whether a path under the project can change the output, as far as the
  * watcher can tell without the build's globs: not inside `node_modules`, a
- * hidden folder such as `.git`, or a folder every scan excludes at the root —
- * the ones no walk of the project enters (project/css-entry.ts), which is where
- * the scanner's own excludes come from too (scanner/sources.ts). A path outside
- * the project starts with `..`, a hidden folder by this test.
+ * hidden folder such as `.git`, or anywhere outside the project
+ * (`inIgnoredFolder`), nor in a folder at the root that no walk of the project
+ * enters (`UNWALKED_FOLDERS`), which every scan excludes too.
  *
  * Deliberately an over-approximation. The build globs again on every run, so a
  * rebuild for a file no pattern names costs a build and changes nothing, while
  * a missed event is a stale stylesheet.
  */
 function holdsSources(root: string, path: string): boolean {
-	const segments = relative(root, path).split(sep);
-	return (
-		!UNWALKED_FOLDERS.has(segments[0]) &&
-		!segments.some((segment) => segment === "node_modules" || segment.startsWith("."))
-	);
+	return !UNWALKED_FOLDERS.has(relative(root, path).split(sep)[0]) && !inIgnoredFolder(root, path);
 }
 
 /**
  * Build once, then rebuild whenever something the output depends on changes.
- * Returns the session, for `runBuild` (cli/build-command.ts) to close, and a test.
+ * Returns the session, for the caller to close.
  *
  * chokidar watches paths, not globs — it dropped glob support in v4 — so this
  * watches the project folder itself and lets the build decide what a change

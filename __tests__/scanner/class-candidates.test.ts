@@ -6,14 +6,13 @@
  */
 
 import { describe, expect, test } from "vitest";
-import { authoredCandidates } from "../../src/scanner/candidates.js";
 import {
 	assignments,
 	byValue,
 	candidatesOf,
-	DIALECTS,
+	EACH_DIALECT,
+	expectReading,
 	pastLineLimit,
-	readFile,
 } from "../helpers/candidates.js";
 
 // ---------------------------------------------------------------------------
@@ -21,7 +20,8 @@ import {
 // ---------------------------------------------------------------------------
 
 describe("extractClassCandidates parity with extractClassesFromSource", () => {
-	// Each file is held to both by candidatesOf, which is the whole assertion.
+	// Each file is held to both by candidatesOf, which is the whole assertion:
+	// whole files, each mixing constructs no other suite writes together.
 	test.each([
 		[
 			"HTML document",
@@ -73,39 +73,12 @@ export function App({ active }) {
 			`<div class="grid gap-2" class:opacity-50={dim}>y</div>`,
 		],
 		[
-			"Astro markup, class:list, and frontmatter helpers",
-			"Page.astro",
-			`---
-const extra = clsx("text-lg", cond && "font-bold");
----
-<div class="flex gap-4" class:list={["shadow-md", extra, { underline: on }]}>x</div>`,
-		],
-		[
 			"variants, arbitrary values, important, negatives",
 			"kitchen.html",
 			`<div class="hover:text-red-500 sm:hover:bg-gray-700 -translate-x-2 p-[13px]! [color:red]"></div>`,
 		],
-		[
-			"safelist calls in plain js",
-			"icons.js",
-			`const base = safelist("stroke-cap-round", "stroke-join-round");
-const flipped = safelist(base, "-scale-x-100");`,
-		],
 	])("%s", (_case, path, content) => {
 		candidatesOf({ path, content });
-	});
-
-	test("markdown and unknown file types fall back to the plain scan", () => {
-		candidatesOf({
-			path: "notes.md",
-			content: `Use \`flex items-center\` for rows.`,
-		});
-		candidatesOf({ content: `class="px-8 underline"` });
-	});
-
-	test("empty and classless content", () => {
-		expect(candidatesOf({ content: "" })).toEqual([]);
-		candidatesOf({ path: "a.ts", content: "const x = 1 + 2;\n" });
 	});
 });
 
@@ -148,32 +121,34 @@ describe("candidate positions", () => {
 	});
 
 	test("template literal chunks around interpolations keep offsets", () => {
-		const content = `const c = \`flex gap-2 \${active ? "underline" : ""} px-3\`;`;
-		// candidatesOf holds every span to the text it covers.
-		expect(candidatesOf({ path: "a.ts", content }).map((c) => c.value)).toEqual(
-			expect.arrayContaining(["flex", "gap-2", "underline", "px-3"]),
-		);
+		// The reading holds every span to the text it covers.
+		expectReading({
+			path: "a.ts",
+			content: `const c = \`flex gap-2 \${active ? "underline" : ""} px-3\`;`,
+			values: { flex: "read", "gap-2": "read", underline: "read", "px-3": "read" },
+		});
 	});
 
-	test("child variants, percentages, a second slash and camelCase properties carry exact spans", () => {
-		const values = [
-			"*:py-2",
-			"hover:**:underline",
-			"from-10%",
-			"bg-red-500/50%",
-			"text-fluid-sm/3xl/7",
-			"w-(--sidebarWidth)",
-		];
-		for (const [name, { path, classList, origin }] of Object.entries(DIALECTS)) {
+	test.each(EACH_DIALECT)(
+		"child variants, percentages, a second slash and camelCase properties carry exact spans in .%s",
+		(_name, { path, classList, origin }) => {
+			const values = [
+				"*:py-2",
+				"hover:**:underline",
+				"from-10%",
+				"bg-red-500/50%",
+				"text-fluid-sm/3xl/7",
+				"w-(--sidebarWidth)",
+			];
 			const input = { path, content: classList(`p-1 ${values.join(" ")} m-1`) };
 			const candidates = candidatesOf(input);
 			for (const value of values) {
 				const candidate = byValue(candidates, value);
-				expect(candidate.start, `${name}: ${value}`).toBe(input.content.indexOf(value));
-				expect(candidate.origin, `${name}: ${value}`).toBe(origin);
+				expect(candidate.start, value).toBe(input.content.indexOf(value));
+				expect(candidate.origin, value).toBe(origin);
 			}
-		}
-	});
+		},
+	);
 
 	test("candidates are sorted by position", () => {
 		const content = `<div class="z-10 flex px-2">x</div>`;
@@ -184,7 +159,7 @@ describe("candidate positions", () => {
 });
 
 describe("candidate call ids", () => {
-	/** `values` in `content` at `path`, each as `value: origin helper #call` (./readings.ts). */
+	/** `values` in `content` at `path`, each as `value: origin helper #call` (`assignments`, helpers/candidates.ts). */
 	const callsOf = (path: string, content: string, values: readonly string[]): string[] =>
 		assignments(candidatesOf({ path, content }), values);
 
@@ -263,6 +238,11 @@ describe("candidate call ids", () => {
 describe("variant prefixes are not candidates", () => {
 	test.each([
 		["a.tsx", `<div className="hover:bg-red-500 flex" />`, ["hover:bg-red-500", "flex"]],
+		[
+			"a.tsx",
+			`const a = <div className="sm:hover:focus:flex group-hover/item:underline p-4" />;`,
+			["sm:hover:focus:flex", "group-hover/item:underline", "p-4"],
+		],
 		[
 			"a.tsx",
 			`const o = { className: "sm:hover:focus:flex p-4" };`,
@@ -346,43 +326,5 @@ describe("candidate lists", () => {
 		const candidates = candidatesOf({ path: "a.ts", content: 'const mode = "flex";' });
 		expect(byValue(candidates, "flex").list).toBeUndefined();
 		expect(byValue(candidates, "flex").origin).toBe("plain");
-	});
-});
-
-describe("a brace group in a class list", () => {
-	/**
-	 * The classes `classes` holds in a class attribute, one per place — what a
-	 * host gates an edit on (`authoredCandidates`) — each as `value@written`.
-	 * Whatever the group holds, the build's reading and the editor's agree.
-	 */
-	const authored = (classes: string): string[] => {
-		const input = { path: "a.html", content: `<div class="${classes}">` };
-		readFile(input);
-		return authoredCandidates(input).map(
-			({ value, start, end }) => `${value}@${input.content.slice(start, end)}`,
-		);
-	};
-
-	// A class beside a group keeps its own span, and no word of the group is a
-	// candidate, whatever marks it. The classes `@apply` writes in a group are
-	// __tests__/editor/apply-statements.test.ts's.
-	test.each([
-		["a group", "hover:{p-4 p-2}", []],
-		["a group and what follows", "hover:{p-4 p-2} m-1", ["m-1@m-1"]],
-		["what comes before a group", "m-1 hover:{p-4 p-2}", ["m-1@m-1"]],
-		["a nested group", "sm:{hover:{p-1 p-2} m-1} gap-1", ["gap-1@gap-1"]],
-		["its `!`, which it takes with it", "hover:{p-4 p-2}! m-1", ["m-1@m-1"]],
-		["a second `!`, which is no class", "hover:{p-4 p-2}!! m-1", ["m-1@m-1"]],
-		["a `!` before it, which is no syntax", "!hover:{p-4 p-2} m-1", ["m-1@m-1"]],
-		["a bracket in its prefix", "data-[state=open]:{p-2 m-2} p-1", ["p-1@p-1"]],
-		["a named group in its prefix", "group-hover/item:{p-2 m-2} p-1", ["p-1@p-1"]],
-		["a child variant in its prefix", "*:{p-2 m-2} p-1", ["p-1@p-1"]],
-		// Not one: a `{` no colon runs into, and the parenthesised form, `@apply`'s.
-		["a `!` before the brace", "hover:!{p-4 p-2}", ["hover@hover", "p-4@p-4", "p-2@p-2"]],
-		["the parenthesised form", "hover:(p-4 p-2)!", ["hover@hover", "p-4@p-4", "p-2@p-2"]],
-		// A value's bracket is the value's, so nothing in it opens a group.
-		["a `:{` in a value", "content-[':{a_b}']", ["content-[':{a_b}']@content-[':{a_b}']"]],
-	])("%s: %s", (_name, classes, expected) => {
-		expect(authored(classes)).toEqual(expected);
 	});
 });

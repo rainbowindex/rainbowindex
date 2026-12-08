@@ -1,12 +1,11 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { analyzeProjectCSS } from "../../src/compile/analyze.js";
 import { renderStylesheet } from "../../src/compile/render.js";
-import { diagnostic } from "../../src/diagnostics.js";
 import { stripRIDirectives } from "../../src/directives/strip.js";
 import { runPostcss } from "../helpers/postcss.js";
 import { scannedBuild } from "../helpers/stylesheet.js";
-import { ACTIVATE, testProject } from "../helpers/test-project.js";
+import { entry, testProject } from "../helpers/test-project.js";
+import { themeOf } from "../helpers/theme.js";
 
 /*
  * `--alpha()`, `--spacing()` and `--theme()` are compiled at build time, so no
@@ -31,12 +30,9 @@ function withoutBlankLines(css: string): string {
 
 async function surfaces(css: string): Promise<{ plugin: string; text: string; codes: string[] }> {
 	const cwd = testProject();
-	const source = `${ACTIVATE}@preflight off;\n${css}`;
+	const source = entry(`@preflight off;\n${css}`);
 	const processed = await runPostcss(source, { cwd, from: "app.css" });
-	const built = await scannedBuild(source, cwd, {
-		cssPath: join(cwd, "app.css"),
-		onInvalidPattern: (error) => diagnostic("RI-1015", error),
-	});
+	const built = await scannedBuild(source, cwd, { cssPath: join(cwd, "app.css") });
 	return {
 		plugin: withoutBlankLines(processed.css),
 		text: withoutBlankLines(built.css),
@@ -97,7 +93,7 @@ describe("CSS functions — every surface resolves them the same way", () => {
 	it("renders the same stylesheet through renderStylesheet", async () => {
 		const css = `@duration { slow: 900ms; }\n@utility fade { transition-duration: --theme(--duration-slow); }\n@source inline("fade");`;
 		const { text } = await surfaces(css);
-		const { theme } = analyzeProjectCSS(`${ACTIVATE}@preflight off;\n${css}`);
+		const theme = themeOf(entry(`@preflight off;\n${css}`));
 		const rendered = renderStylesheet(theme, ["fade"], {
 			userCSS: stripRIDirectives(css),
 		});

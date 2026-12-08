@@ -8,7 +8,6 @@
  * the state the hooks share (state.ts).
  */
 
-import { resolve } from "node:path";
 import type {
 	HmrContext,
 	IndexHtmlTransformContext,
@@ -17,17 +16,17 @@ import type {
 	UserConfig,
 	ViteDevServer,
 } from "vite";
-import { compareCodeUnits } from "../text.js";
 import { type ClientTheme, clientTheme } from "../compile/client-theme.js";
-import { diagnostic, stop } from "../diagnostics.js";
+import { stop } from "../diagnostics.js";
 import { expandGroupsInStylesheet } from "../directives/apply-statement.js";
 import { parseFileDisables } from "../directives/suppress.js";
 import { getFontPreloadLinks } from "../fonts/preload.js";
-import { CSS_FILE_RE } from "../project/css-entry.js";
+import { CSS_FILE_RE } from "../project/folders.js";
 import { DEV_CONSOLE, DISCARD } from "../report.js";
 import { DiagnosticSink } from "../sink.js";
 import { attachWatcher, scanCacheFor } from "../scanner/scan-cache.js";
 import { isSourceFile } from "../scanner/source-files.js";
+import { projectRoot } from "./options.js";
 import { postcssPlugin } from "./postcss/plugin.js";
 import { moduleFile, SNAPSHOT_IDS, snapshotModule } from "./snapshot-module.js";
 import { sourceFileUpdate, themeFileUpdate, watchedByVite } from "./vite/hot-update.js";
@@ -35,7 +34,7 @@ import { configuresPostCSS } from "./vite/postcss-config.js";
 import { fontPreloadTags } from "./vite/preload.js";
 import { viteImportResolver } from "./vite/resolver.js";
 import { type Configured, type PluginState, pluginState } from "./vite/state.js";
-import { activatingStylesheets, rootRelative } from "./vite/stylesheets.js";
+import { activatingStylesheets, sayStylesheets } from "./vite/stylesheets.js";
 
 const SNAPSHOT = SNAPSHOT_IDS.vite;
 
@@ -84,7 +83,7 @@ export default function rainbowindexVite(): Plugin[] {
 
 			async config(config: UserConfig) {
 				// Vite's `root`, absolute: `config.root` may be relative to the cwd.
-				const root = resolve(process.cwd(), config.root ?? process.cwd());
+				const root = projectRoot(config.root);
 				const patch: UserConfig = {};
 
 				// The one walk of the tree: the stylesheets a source edit recompiles.
@@ -134,30 +133,16 @@ export default function rainbowindexVite(): Plugin[] {
 				}
 				logger.info(
 					injected
-						? "[rainbowindex] Injected PostCSS plugin (no local PostCSS config found)."
-						: "[rainbowindex] Using the local PostCSS config, so auto-injection was skipped. A plugin registered there reads `@import` the Node way, not through Vite's aliases.",
+						? "Injected PostCSS plugin (no local PostCSS config found)."
+						: "Using the local PostCSS config, so auto-injection was skipped. A plugin registered there reads `@import` the Node way, not through Vite's aliases.",
 				);
-				server.httpServer?.once("listening", () => {
-					if (stylesheets.size === 0) {
-						// About no stylesheet, so no `ri-disable` can be asked.
-						report.report(
-							diagnostic(
-								"RI-1602",
-								`The Vite plugin is registered, but no CSS entry with \`@import "rainbowindex"\` was found under ${root}. Create one, such as src/index.css, import it from your app entry and restart the dev server. Or run \`rainbowindex init\`.`,
-							),
-						);
-					} else {
-						const list = [...stylesheets]
-							.sort(compareCodeUnits)
-							.map((file) => rootRelative(root, file))
-							.join(", ");
-						logger.info(`[rainbowindex] CSS entries: ${list}`);
-					}
-				});
+				server.httpServer?.once("listening", () =>
+					sayStylesheets(root, stylesheets, logger.info, report),
+				);
 			},
 
 			resolveId(id: string) {
-				return id === SNAPSHOT.id ? SNAPSHOT.resolvedId : null;
+				return snapshot.resolveId(id);
 			},
 
 			load(id: string) {
@@ -202,13 +187,11 @@ export default function rainbowindexVite(): Plugin[] {
 				if (!CSS_FILE_RE.test(file)) return null;
 				const { stylesheets, report } = stateOf();
 				if (!stylesheets.track(file, code)) return null;
-				// Read the variant groups inside @apply / @a bodies: the canonical
-				// `@apply hover:(px-2 leading-none)` expands to `hover:px-2
-				// hover:leading-none`. It is also what lets PostCSS parse the file at
-				// all: the removed brace form, `hover:{…}`, is blanked out of the body
-				// here, because a raw `{` would break the parse of the whole file
-				// (docs/vite-plugin.md, "Directive rewrites"). That is why this pass
-				// runs ahead of PostCSS, though `processApply` reads the groups too.
+				// Expand the variant groups inside @apply / @a bodies: the canonical
+				// `@apply hover:(px-2 leading-none)` becomes `hover:px-2
+				// hover:leading-none`, so what runs after this pass, Vite's CSS
+				// pipeline among it, reads plain class lists. `processApply` reads the
+				// groups too, for a build that runs the PostCSS plugin on its own.
 				//
 				// This pass runs before the compile, so no analysis holds the
 				// stylesheet's `ri-disable` codes yet: its sink reads them straight

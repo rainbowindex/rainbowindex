@@ -3,9 +3,9 @@
  * vocabulary/whole-names.ts reads it.
  *
  * GENERATED FILE — `pnpm gen roots` writes it, and
- * `__tests__/generated.test.ts` fails when it is not what the script produces.
- * Do not edit: a static is stated in its family's table and a whole name on its
- * registration row, and this follows.
+ * `__tests__/core/generated.test.ts` fails when it is not what the script
+ * produces. Do not edit: a static is stated in its family's table and a whole
+ * name on its registration row, and this follows.
  */
 
 /** The statics, then each row's `whole` and `wholeByRoot` names, each once. */

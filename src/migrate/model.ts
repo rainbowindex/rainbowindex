@@ -8,7 +8,7 @@
  */
 
 import type { AtRule } from "../css/at-rules.js";
-import type { Declaration as CSSDeclaration } from "../css/rule-body.js";
+import type { Declaration } from "../css/rule-body.js";
 import type { DarkVariantStrategy } from "../theme/dark-mode.js";
 import type { ManualStep } from "./steps.js";
 
@@ -91,23 +91,23 @@ export function handBack({ before, after }: Comments, block: number): HandedBack
 // ---------------------------------------------------------------------------
 
 /** One declaration of a `@theme` body, read as every declaration is (css/rule-body.ts), with its comments. */
-export interface Declaration extends Readonly<CSSDeclaration> {
+export interface ThemeDeclaration extends Readonly<Declaration> {
 	readonly comments: Comments;
 }
 
 /** Whether a declaration clears what its key names: `initial`, the removal spelling in both grammars. */
-export function isClear({ value }: Declaration): boolean {
+export function isClear({ value }: ThemeDeclaration): boolean {
 	return value === "initial";
 }
 
 /** A declaration's value as it was written, `!important` included. */
-export function writtenValue({ value, important }: Declaration): string {
+export function valueAsWritten({ value, important }: ThemeDeclaration): string {
 	return important === true ? `${value} !important` : value;
 }
 
 /** What a manual step about a declaration names it by. */
-export function foundOf(declaration: Declaration): string {
-	return `${declaration.property}: ${writtenValue(declaration)}`;
+export function foundOf(declaration: ThemeDeclaration): string {
+	return `${declaration.property}: ${valueAsWritten(declaration)}`;
 }
 
 /** What a token carries, whichever kind of entry it is. */
@@ -168,7 +168,7 @@ export type ShadowFamily = (typeof SHADOW_FAMILIES)[number];
 export interface ShadowUtility {
 	readonly family: ShadowFamily;
 	/** Its body: what the engine emits for the value as the family's arbitrary twin. */
-	readonly declarations: readonly CSSDeclaration[];
+	readonly declarations: readonly Declaration[];
 	/** The value and the comments it came with; `value` is the one last declared. */
 	readonly entry: Entry;
 }
@@ -183,7 +183,7 @@ export interface Modifier {
 	readonly modifier: string;
 	/** The key of the token it modifies, as written: `--text-lg`. */
 	readonly modifies: string;
-	readonly declaration: Declaration;
+	readonly declaration: ThemeDeclaration;
 	/** The `@theme` block it was declared in (see {@link EntryOrigin.block}). */
 	readonly block: number;
 }
@@ -322,7 +322,7 @@ type Open<V> =
 /** `T` as the read fills it: each field open for writing, and each list, map and set of it. */
 type Draft<T> = { -readonly [K in keyof T]: Open<T[K]> };
 
-/** What the read knows before it visits a statement, and only the read asks. */
+/** What only the read asks: what it knows before it visits a statement, and what it has placed so far. */
 export interface ReadContext {
 	/** The first import that leads the file, the one the header is placed by. */
 	readonly firstImport: AtRule | undefined;
@@ -333,6 +333,12 @@ export interface ReadContext {
 	readonly migrated: boolean;
 	/** The entry's folder from the project root, for rebasing `@source`, or null. */
 	readonly base: string | null;
+	/**
+	 * Whether the default scan has been written out, in front of the first
+	 * `@source` that names files (sources.ts): that pattern is what switches it
+	 * off.
+	 */
+	defaultSourcesPlaced: boolean;
 }
 
 /**

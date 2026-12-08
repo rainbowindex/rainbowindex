@@ -1,4 +1,4 @@
-import { DiagnosticError, diagnostic } from "../diagnostics.js";
+import { type DiagnosticError, stop } from "../diagnostics.js";
 import { errorMessage } from "../io.js";
 
 /**
@@ -7,8 +7,5 @@ import { errorMessage } from "../io.js";
  * does not always do (a folder in the way is `EISDIR` with no path).
  */
 export function fileStop(path: string, err: unknown, doing = "written"): DiagnosticError {
-	return new DiagnosticError(
-		diagnostic("RI-1627", `"${path}" couldn't be ${doing}: ${errorMessage(err)}`),
-		{ cause: err },
-	);
+	return stop("RI-1627", `"${path}" couldn't be ${doing}: ${errorMessage(err)}`, { cause: err });
 }

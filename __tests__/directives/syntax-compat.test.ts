@@ -3,8 +3,8 @@
  *
  * A directive file has to be CSS a formatter can read. A matrix in a document
  * goes stale the first time a parser ships a release; this one is re-measured on
- * every run, over the canonical spellings and the stylesheets the removal tests
- * compile (helpers/removed-spellings.ts).
+ * every run, over each dropped spelling and its canonical one — the stylesheets
+ * the removal tests compile.
  *
  * Two claims are pinned:
  *
@@ -26,13 +26,13 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { REMOVED_ROWS, REMOVED_SAMPLES, SPIN_KEYFRAMES } from "../helpers/removed-spellings.js";
 import { repoPath } from "../helpers/repo.js";
-import { testProject } from "../helpers/test-project.js";
+import { testProject, write } from "../helpers/test-project.js";
+import { DROPPED, REMOVED_ROWS, REMOVED_SAMPLES } from "./removed-spellings.js";
 
 /**
  * `canonical` is the spelling to write. `replaced` is one it replaces: a form
@@ -42,7 +42,7 @@ type Status = "replaced" | "canonical";
 
 interface Sample {
 	id: string;
-	/** The removed-spelling row, or the group a sample of the matrix's own belongs to. */
+	/** The removed or dropped spelling, or the group a sample of the matrix's own belongs to. */
 	form: string;
 	status: Status;
 	css: string;
@@ -59,48 +59,13 @@ const REMOVED_FORMS: readonly Sample[] = REMOVED_ROWS.flatMap((row) =>
 	}),
 );
 
-/** The spelling to write in place of each form the compiler no longer reads. */
-const CANONICAL_FORMS: ReadonlyArray<readonly [id: string, css: string]> = [
-	["removal-color", "@color { brand: 0.18 330; ocean: 0.12 220; }\n@color { brand: initial; }\n"],
-	["removal-rounded", "@rounded { card: 0.75rem; }\n@rounded { card: initial; }\n"],
-	[
-		"removal-animate",
-		"@animate { spin { animation: spin 1s linear; @keyframes spin { to { opacity: 0; } } } }\n@animate { spin: initial; }\n",
-	],
-	["removal-shadow", "@shadow { card: 0 1px 2px red; }\n@shadow { card: initial; }\n"],
-	["removal-text", "@text { huge: 5rem, 1; }\n@text { huge: initial; }\n"],
-	["fluid-keyword", "@fluid { min: 20rem; max: 80rem; }\n"],
-	["color-flag-data-theme", "@color { punchy { ramp: 0.18 330; data-theme: true; } }\n"],
-	["color-flag-parabolic", "@color { punchy { ramp: 0.18 330; parabolic: true; } }\n"],
-	["color-flag-no-parabolic", "@color { punchy { ramp: 0.18 330; parabolic: false; } }\n"],
-	["entry-block-color", "@color { punchy { ramp: 0.18 330; dark: fixed; } }\n"],
-	[
-		"entry-block-animate",
-		`@animate {\n\tspin {\n\t\tanimation: spin 1s linear infinite;\n\t\t${SPIN_KEYFRAMES}\n\t}\n}\n`,
-	],
-	[
-		"entry-block-font",
-		'@font {\n\tsans {\n\t\tfamily: "Inter", ui-sans-serif;\n\t\tfrom: google;\n\t\tweight: 400 700;\n\t}\n}\n',
-	],
-	[
-		"face-value",
-		'@font {\n\tdisplay {\n\t\tfamily: "Satoshi";\n\t\tface: url("/fonts/Satoshi.woff2");\n\t}\n}\n',
-	],
-	[
-		"face-block",
-		'@font {\n\tdisplay {\n\t\tfamily: "Satoshi";\n\t\tface { src: url("/fonts/S-Italic.woff2"); style: italic; }\n\t}\n}\n',
-	],
-	[
-		"star-block-rounded",
-		"@rounded {\n\troof: 24px;\n\troof-minus-\\* { border-radius: calc(var(--rounded-roof) - var(--value) * var(--spacing)); }\n}\n",
-	],
-	["star-block-utility", "@utility {\n\ttab-\\* { tab-size: var(--value); }\n}\n"],
-	["apply-group", ".btn { @apply px-2 hover:(py-1 underline); }\n"],
-	[
-		"font-slot-at-rule",
-		'@font { mono { family: "JetBrains Mono"; from: google; weight: 400 700; } }\n',
-	],
-];
+/** Each spelling the compiler no longer reads, and the canonical one beside it where it has its own. */
+const DROPPED_FORMS: readonly Sample[] = DROPPED.flatMap(({ id, legacy, canonical }): Sample[] => [
+	{ id: `${id}-removed`, form: id, status: "replaced", css: legacy },
+	...(canonical === null
+		? []
+		: [{ id: `${id}-canonical`, form: id, status: "canonical" as const, css: canonical }]),
+]);
 
 const SAMPLES: readonly Sample[] = [
 	// --- control -----------------------------------------------------------
@@ -118,14 +83,7 @@ const SAMPLES: readonly Sample[] = [
 	},
 
 	...REMOVED_FORMS,
-	...CANONICAL_FORMS.map(
-		([id, css]): Sample => ({
-			id: `${id}-canonical`,
-			form: id,
-			status: "canonical",
-			css,
-		}),
-	),
+	...DROPPED_FORMS,
 
 	// --- The dark variant's selector, a VALUE rather than a key -------------
 	// Not a removed form: the bare spelling still compiles and warns about
@@ -277,10 +235,8 @@ const dir = testProject();
 
 /** A copy of every sample, one file each, in a directory of its own under {@link dir}. */
 function samplesIn(name: string): string {
-	const into = join(dir, name);
-	mkdirSync(into, { recursive: true });
-	for (const { id, css } of SAMPLES) writeFileSync(join(into, `${id}.css`), css);
-	return into;
+	for (const { id, css } of SAMPLES) write(dir, `${name}/${id}.css`, css);
+	return join(dir, name);
 }
 
 /** The slice of biome's (experimental) JSON report this reads. */
@@ -322,8 +278,9 @@ function biomeRejects(): string[] {
 	// `tailwindDirectives` is required for `@apply` / `@utility` / `@source`
 	// in ANY spelling — Tailwind's own included — so it is part of the
 	// baseline rather than something a spelling could avoid. See the RFC.
-	writeFileSync(
-		join(into, "biome.json"),
+	write(
+		into,
+		"biome.json",
 		JSON.stringify({
 			linter: { enabled: false },
 			formatter: { enabled: true },
@@ -406,6 +363,41 @@ describe("every canonical spelling parses in every parser", () => {
  * changed parser shows up here first and the document can be corrected.
  */
 const EXPECTED_REJECTIONS: Record<string, Parser[]> = {
+	// No declaration, rule or at-rule: a word alone where a statement goes, or a
+	// brace inside an at-rule's prelude. PostCSS stops on it, and so does each
+	// tool that reads a stylesheet through it or as strictly.
+	...Object.fromEntries(
+		[
+			"removal-color",
+			"removal-color-bare",
+			"removal-rounded",
+			"removal-animate",
+			"removal-shadow",
+			"removal-text",
+			"removal-utility",
+			"fluid-keyword",
+			"color-flag-data-theme",
+			"color-flag-parabolic",
+			"color-flag-no-parabolic",
+			"apply-group",
+		].map((form) => [`${form}-removed`, ["postcss", "prettier", "stylelint", "oxfmt", "biome"]]),
+	),
+	// A block after a value, a bare path and a bare star in a name read as a
+	// value or a selector to every parser but Biome, which reads them itself.
+	...Object.fromEntries(
+		[
+			"entry-block-color",
+			"entry-block-animate",
+			"entry-block-font",
+			"face-value",
+			"face-block",
+			"star-block-rounded",
+			"star-block-utility",
+		].map((form) => [`${form}-removed`, ["biome"]]),
+	),
+	// Valid CSS: a custom property, and a standard at-rule.
+	"color-flag-inline-option-removed": [],
+	"font-slot-at-rule-removed": [],
 	// `@layer` is the standard at-rule, so its block is rules to every parser
 	// that reads one, and `order: …` at its top is not a rule.
 	"layerBlock-layer-removed": ["lightningcss", "vscode", "biome"],

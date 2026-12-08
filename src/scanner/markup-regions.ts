@@ -4,8 +4,8 @@
 // Markup's text, comments and tags — each tag read by its dialect's grammar
 // (script-regions.ts' `lexTag`), each attribute value a literal by the markup
 // rule; the script a `<script>` block and an Astro frontmatter hold; and the
-// expressions each dialect writes in its text and its attributes — Vue's
-// `{{ … }}`, Svelte's and Astro's `{ … }`.
+// expressions each dialect writes in its text and its attributes, as its row
+// of {@link MARKUPS} says.
 
 import {
 	CC_BANG,
@@ -18,6 +18,7 @@ import {
 	isLetterCode,
 	isWhitespaceCode,
 } from "../chars.js";
+import { type Markup, scriptElementReadsJSX } from "./dialects.js";
 import {
 	CODE,
 	indexOfBefore,
@@ -31,9 +32,6 @@ import {
 } from "./region-reader.js";
 import { lexExpression, lexScript, lexTag, type TagGrammar } from "./script-regions.js";
 
-/** One of the four markup dialects. */
-export type Markup = "html" | "vue" | "svelte" | "astro";
-
 /**
  * Index of the first end tag of the element `name` — `</script`, in any case —
  * at or after `from` in `s`, or -1: what closes a raw-text element, whose
@@ -45,15 +43,6 @@ function indexOfEndTag(s: string, name: string, from: number): number {
 		if (asciiLowercase(s.slice(i, i + needle.length)) === needle) return i;
 	}
 	return -1;
-}
-
-/** A markup tag's name, as one sticky match from the character after its `<`. */
-const MARKUP_TAG_NAME_RE = /[A-Za-z][\w-]*/y;
-
-/** The name of the start tag whose `<` is at `lt`, ASCII-lowered as HTML compares one, or "" when none starts there. */
-function markupTagName(s: string, lt: number): string {
-	MARKUP_TAG_NAME_RE.lastIndex = lt + 1;
-	return asciiLowercase(MARKUP_TAG_NAME_RE.exec(s)?.[0] ?? "");
 }
 
 /** A name in a markup tag — the tag's or an attribute's — as the tag is read: anything but space, `=`, `>` and `/`. */
@@ -70,26 +59,59 @@ export const HTML_TAG: TagGrammar = {
 	strict: false,
 };
 
+/** How a markup dialect writes its tags and the expressions in its text. */
+export interface MarkupSpec {
+	readonly tag: TagGrammar;
+	/**
+	 * The expression its text writes, when it writes one: its opening
+	 * delimiter's length — Vue's `{{ … }}` or Svelte's and Astro's `{ … }` —
+	 * and whether JSX elements stand in it.
+	 */
+	readonly text: { readonly opener: 1 | 2; readonly jsx: boolean } | null;
+	/** Whether `{/` in its text ends a block — Svelte's `{/if}` — whose `/` opens no regular expression. */
+	readonly blockEnds: boolean;
+}
+
 /**
- * How each markup dialect writes a tag. Vue writes HTML's: its bindings are
+ * How each markup dialect is read. Vue writes HTML's tags: its bindings are
  * quoted values. Svelte's `{…}` is an expression as an attribute, as a value
  * and inside a quoted value; Astro's as an attribute and as a value, with JSX
  * elements in it.
  */
-const MARKUP_TAGS: Readonly<Record<Markup, TagGrammar>> = {
-	html: HTML_TAG,
-	vue: HTML_TAG,
-	svelte: { ...HTML_TAG, name: BRACED_MARKUP_NAME_RE, braces: "quoted" },
-	astro: { ...HTML_TAG, name: BRACED_MARKUP_NAME_RE, braces: "values", jsx: true },
+export const MARKUPS: Readonly<Record<Markup, MarkupSpec>> = {
+	html: { tag: HTML_TAG, text: null, blockEnds: false },
+	vue: { tag: HTML_TAG, text: { opener: 2, jsx: false }, blockEnds: false },
+	svelte: {
+		tag: { ...HTML_TAG, name: BRACED_MARKUP_NAME_RE, braces: "quoted" },
+		text: { opener: 1, jsx: false },
+		blockEnds: true,
+	},
+	astro: {
+		tag: { ...HTML_TAG, name: BRACED_MARKUP_NAME_RE, braces: "values", jsx: true },
+		text: { opener: 1, jsx: true },
+		blockEnds: false,
+	},
 };
+
+/** A start tag's `lang` or `type` attribute, and its value past any `/`. */
+const SCRIPT_LANGUAGE_RE = /[\s"'](?:lang|type)\s*=\s*["']?(?:[^"'\s>]*\/)?([^"'\s>/]*)/i;
+
+/**
+ * The language the `<script>` start tag `s[lt, end)` names — its `lang`, or
+ * its `type`'s subtype, `text/babel`'s `babel` — lower case, or "" for none.
+ */
+function scriptLanguage(s: string, lt: number, end: number): string {
+	return asciiLowercase(SCRIPT_LANGUAGE_RE.exec(s.slice(lt, end))?.[1] ?? "");
+}
 
 /**
  * Read `source[from, to)` as markup: text, with comments, tags, the script
- * blocks a `<script>` holds, and the expressions each dialect writes in its
- * text — Vue's `{{ … }}`, Svelte's and Astro's `{ … }`.
+ * blocks a `<script>` holds, and the expressions its dialect writes in its
+ * text.
  */
-export function lexMarkup(out: RegionReader, from: number, to: number, markup: Markup): void {
+export function lexMarkup(out: RegionReader, from: number, to: number, markup: MarkupSpec): void {
 	const s = out.source;
+	const { text } = markup;
 	out.mark(from, TEXT);
 	let i = from;
 	while (i < to) {
@@ -115,7 +137,7 @@ export function lexMarkup(out: RegionReader, from: number, to: number, markup: M
 				i++;
 				continue;
 			}
-			const tag = lexTag(out, i, to, MARKUP_TAGS[markup]);
+			const tag = lexTag(out, i, to, markup.tag);
 			if (isFailed(tag)) {
 				// A tag that never closes runs to the end, what it marked kept.
 				out.mark(to, TEXT);
@@ -123,13 +145,12 @@ export function lexMarkup(out: RegionReader, from: number, to: number, markup: M
 			}
 			const { end } = tag;
 			out.mark(end, TEXT);
-			const name = closing ? "" : markupTagName(s, i);
+			const name = asciiLowercase(tag.name);
 			if ((name === "script" || name === "style") && !tag.selfClosing) {
 				const close = indexOfEndTag(s, name, end);
 				const contentEnd = close === -1 || close > to ? to : close;
 				if (name === "script") {
-					const opening = s.slice(i, end);
-					lexScript(out, end, contentEnd, /\b(?:jsx|tsx|babel)\b/i.test(opening));
+					lexScript(out, end, contentEnd, scriptElementReadsJSX(scriptLanguage(s, i, end)));
 					out.mark(contentEnd, TEXT);
 				}
 				i = contentEnd;
@@ -138,25 +159,24 @@ export function lexMarkup(out: RegionReader, from: number, to: number, markup: M
 			i = end;
 			continue;
 		}
-		if (code === CC_BRACE_OPEN) {
-			if (markup === "vue" && s.charCodeAt(i + 1) === CC_BRACE_OPEN) {
-				const closed = lexExpression(out, i, to, { jsx: false, next: CODE, opener: 2 });
-				const end = s.charCodeAt(closed) === CC_BRACE_CLOSE ? closed + 1 : closed;
-				out.mark(end, TEXT);
-				i = end;
-				continue;
-			}
-			if (markup === "svelte" && s.charCodeAt(i + 1) === CC_SLASH) {
-				// A block's end — `{/if}`, `{/each}` — whose `/` opens no regular expression.
+		if (code === CC_BRACE_OPEN && text !== null) {
+			if (text.opener === 2) {
+				if (s.charCodeAt(i + 1) === CC_BRACE_OPEN) {
+					const closed = lexExpression(out, i, to, { jsx: text.jsx, next: CODE, opener: 2 });
+					const end = s.charCodeAt(closed) === CC_BRACE_CLOSE ? closed + 1 : closed;
+					out.mark(end, TEXT);
+					i = end;
+					continue;
+				}
+			} else if (markup.blockEnds && s.charCodeAt(i + 1) === CC_SLASH) {
 				const close = indexOfBefore(s, "}", i, to);
 				const end = close === -1 ? to : close + 1;
 				out.mark(i, CODE);
 				out.mark(end, TEXT);
 				i = end;
 				continue;
-			}
-			if (markup === "svelte" || markup === "astro") {
-				i = lexExpression(out, i, to, { jsx: markup === "astro", next: TEXT });
+			} else {
+				i = lexExpression(out, i, to, { jsx: text.jsx, next: TEXT });
 				continue;
 			}
 		}
@@ -170,9 +190,11 @@ export function lexMarkup(out: RegionReader, from: number, to: number, markup: M
  * The fences are `---` on their own lines at the very top of the file. Anything
  * else — a `---` inside markup, an `<hr>`-ish separator in prose — is body, so
  * the opening fence has to be the first thing in the file and the closing one
- * has to start its own line.
+ * has to start its own line. A line ends at `\n`, a `\r\n`'s `\r` being space
+ * on it: a lone `\r` or U+2028, which no editor ends an Astro line with, ends
+ * none here.
  */
-export function astroFrontmatterEnd(content: string): number {
+function astroFrontmatterEnd(content: string): number {
 	if (!content.startsWith("---")) return 0;
 	const afterOpen = content.indexOf("\n");
 	if (afterOpen === -1) return 0;
@@ -185,4 +207,17 @@ export function astroFrontmatterEnd(content: string): number {
 		if (rest.trim() === "") return i + 4;
 	}
 	return 0;
+}
+
+/** Read an `.astro` file: the component's script its frontmatter holds, then its markup. */
+export function lexAstro(out: RegionReader): void {
+	const s = out.source;
+	const end = astroFrontmatterEnd(s);
+	if (end > 0) {
+		// The fences are prose; what is between them is the component's script.
+		out.mark(0, TEXT);
+		lexScript(out, 3, end - 3, false);
+		out.mark(end - 3, TEXT);
+	}
+	lexMarkup(out, end, s.length, MARKUPS.astro);
 }

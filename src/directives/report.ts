@@ -4,8 +4,7 @@
  */
 
 import { CSS_NAME_RE } from "../css/names.js";
-import type { Span } from "../css/top-level.js";
-import { type Diagnostic, diagnostic, placedAt, type RiCode } from "../diagnostics.js";
+import { type Diagnostic, diagnostic, placedAt, type RiCode, type Span } from "../diagnostics.js";
 import type { Report } from "../report.js";
 import { BARE_SCALE_KEY } from "../theme/scales.js";
 
@@ -62,18 +61,22 @@ export interface NameRule {
 	readonly subject: string;
 	/** Whether the name lands in a class base, so the case half applies. */
 	readonly classBase: boolean;
-	/** What was skipped when the grammar refuses the name, for RI-1035's sentence. */
+	/** What was skipped when the grammar refuses the name, for the refusal's sentence. */
 	readonly dropped: string;
-	/** A clause only the site's grammar adds to RI-1035 (the functional `-*` suffix). */
+	/**
+	 * A clause only the site's grammar adds to the refusal: a functional
+	 * utility's `-*` suffix, `@fluid`'s two built-in ranges.
+	 */
 	readonly also?: string;
-	/** The site's own refusal, where the docs pin a code of its own (`@fluid`'s RI-1027). */
-	readonly refused?: (name: string) => Diagnostic;
+	/** The refusal's code: RI-1035, unless the docs give the site its own (`@fluid`'s RI-1027). */
+	readonly code?: RiCode;
 }
 
 /**
  * Accept or refuse a name a directive gives a class, reporting what it finds:
- * the grammar (RI-1035, and the name is refused) and, for a name that lands in
- * a class base, the case (RI-1038, and the name is kept).
+ * the grammar (RI-1035 or the site's own code, and the name is refused) and,
+ * for a name that lands in a class base, the case (RI-1038, and the name is
+ * kept).
  *
  * One function, because the two are one question — can a reader of markup find
  * the class this name makes? — asked of the character set and of the case.
@@ -94,7 +97,7 @@ export interface NameRule {
  */
 export function checkName(report: Report, name: string, rule: NameRule): boolean {
 	if (!CSS_NAME_RE.test(name)) {
-		report.report(rule.refused?.(name) ?? invalidName(rule, name));
+		report.report(invalidName(rule, name));
 		return false;
 	}
 	if (rule.classBase && isUnscannableName(name)) {
@@ -108,10 +111,10 @@ export function checkName(report: Report, name: string, rule: NameRule): boolean
 	return true;
 }
 
-/** RI-1035's one sentence: the name `rule` refuses. */
+/** The one sentence a refused name is told, under RI-1035 or the site's own code. */
 function invalidName(rule: NameRule, name: string): Diagnostic {
 	return diagnostic(
-		"RI-1035",
+		rule.code ?? "RI-1035",
 		`Invalid ${rule.subject} "${name}". Use letters, marks, digits, hyphens and underscores, the characters the source scanner reads in a class name.${rule.also ?? ""} The ${rule.dropped} was skipped.`,
 	);
 }

@@ -5,8 +5,8 @@
  * not compile.
  *
  * GENERATED FILE — `pnpm gen diagnostic-codes` writes it, and
- * `__tests__/generated.test.ts` fails when it is not what the script produces.
- * Do not edit: a code is added to the table, and this follows.
+ * `__tests__/core/generated.test.ts` fails when it is not what the script
+ * produces. Do not edit: a code is added to the table, and this follows.
  */
 export type RiCode =
 	| "RI-0001"
@@ -160,5 +160,38 @@ export type RiCode =
  */
 export type DevOnlyCode = "RI-1301" | "RI-1302" | "RI-1601" | "RI-2013" | "RI-2014" | "RI-2015";
 
-/** The {@link DevOnlyCode}s, as a list. */
-export const DEV_ONLY_CODES: readonly DevOnlyCode[] = ["RI-1301", "RI-1302", "RI-1601", "RI-2013", "RI-2014", "RI-2015"];
+/**
+ * The codes no `ri-disable` comment reaches, as the reference's "Comments
+ * don't reach these either" list names them: the ones that throw, the
+ * console's, what the entry lookup finds and what a command or a plugin says
+ * outside the compile. None enters the warning stream a comment filters, so
+ * an editor offers no comment for one. A code the list names for one case
+ * only is not here.
+ */
+export const UNSILENCEABLE_CODES: readonly RiCode[] = [
+	"RI-0001",
+	"RI-0002",
+	"RI-1605",
+	"RI-1606",
+	"RI-1611",
+	"RI-1613",
+	"RI-1621",
+	"RI-1622",
+	"RI-1623",
+	"RI-1624",
+	"RI-1625",
+	"RI-1626",
+	"RI-1627",
+	"RI-2003",
+	"RI-2007",
+	"RI-2008",
+	"RI-1301",
+	"RI-1302",
+	"RI-1601",
+	"RI-1619",
+	"RI-1620",
+	"RI-1009",
+	"RI-1602",
+	"RI-1603",
+	"RI-1604",
+];

@@ -18,9 +18,8 @@
  * utility classes). The library wraps its declarations in `safelist(...)`,
  * the consumer's setup points the scanner at the library's `dist/`, and the
  * classes flow through unchanged. The project scan discovers libraries that
- * opt in via a `rainbowindex.safelistSources` field in their `package.json`
- * (scanner/package-discovery.ts), so consumers typically don't have to add
- * `@source` lines by hand.
+ * opt in via a `rainbowindex.safelistSources` field in their `package.json`,
+ * so consumers typically don't have to add `@source` lines by hand.
  *
  *   const ICON_BASE = safelist("stroke-cap-round", "stroke-join-round");
  *   const SidebarLeft = defineIcon({
@@ -28,7 +27,7 @@
  *     className: safelist(ICON_BASE, "-scale-x-100"),
  *   });
  *
- * Scanner contract (`SAFELIST_SITE`, scanner/helper-collectors.ts):
+ * Scanner contract:
  * - Only STATIC string literals at the call site are extracted. Values
  *   passed through variables (`safelist(ICON_BASE, ...)`) won't be re-read
  *   at the outer call site, but the original `safelist("stroke-cap-round",

@@ -5,19 +5,20 @@
  * analysis's `diagnostics`, a `DiagnosticSink`'s), as PostCSS `Warning`s whose
  * `text` is the `[RI-NNNN] …` string, and as plain strings. Reading a code
  * back out of one by substring is how a test ends up matching RI-1040's message
- * when it meant the code that message quotes; `warningCode` (src/diagnostics.ts)
- * is the anchored reader the compiler itself uses, so it is the one used here.
+ * when it meant the code that message quotes; `warningCode` (src/editor/compat.ts)
+ * is the anchored reader the editor entry publishes, so it is the one used here.
  *
- * A test that hands a function a Report hands it `collect()`'s
- * (src/sink.ts), and reads back the `Diagnostic`s it kept: the code and
- * the file are fields, and the text is read only where the text is the point.
+ * A function that takes a Report is run through {@link hearing}, which hands
+ * it a collector and reads back the `Diagnostic`s it kept: the code and the
+ * file are fields, and the text is read only where the text is the point.
  * Strings are read only where text is all a surface gives — PostCSS warnings,
  * and what a command printed.
  *
  * A kit helper that runs a stage hands back what it reported as one spread,
- * {@link heard}: `warnings` and `codes`, read the one way. A test reads a kit
+ * {@link heard}: `warnings` and `codes`, read the one way, and `found`, the
+ * diagnostics themselves, where it has them ({@link Said}). A test reads a kit
  * result by those fields, and `codesOf` and `messagesOf` are for the sources
- * the kit does not wrap — a sink, a `collect()`, a compile's own result.
+ * the kit does not wrap — a sink, a compile's own result.
  *
  * A stop is asserted the same way, by its code: {@link throwsDiagnostic}, for
  * `toThrow` and `rejects.toThrow`, matches the `DiagnosticError` a deliberate
@@ -25,7 +26,8 @@
  */
 
 import { expect } from "vitest";
-import { type Diagnostic, type RiCode, warningCode } from "../../src/diagnostics.js";
+import type { Diagnostic, RiCode } from "../../src/diagnostics.js";
+import { warningCode } from "../../src/editor/compat.js";
 import { collect, type Report } from "../../src/report.js";
 
 /** One reported problem: a warning string, a `Diagnostic`, or a PostCSS `Warning`. */
@@ -136,20 +138,35 @@ export function heard(source: ReportSource): Heard {
 	return { warnings: messagesOf(source), codes: codesOf(source) };
 }
 
+/** What one run reported: the diagnostics themselves, spans and all, and their {@link Heard} reading. */
+export interface Said extends Heard {
+	readonly found: readonly Diagnostic[];
+}
+
+/** What a reader returned, beside what it reported: {@link hearing}'s answer. */
+export interface Hearing<T> extends Said {
+	readonly value: T;
+}
+
 /**
  * What `read` returned, beside what it reported to the Report it was handed —
- * the diagnostics themselves (`found`, spans and all) and their {@link heard}
- * reading: the `collect()`-and-`heard` pair a suite writes around a reader
- * that takes a Report, written once.
+ * the diagnostics themselves (`found`) and their {@link heard} reading. The
+ * one place a test makes a collector: a reader that takes a Report is run
+ * through this, so what it said cannot go unread. A reader that answers a
+ * promise is heard once it settles, everything it said by then included.
  *
  *     const { value, codes } = hearing((report) => parseSource(prelude, report));
+ *     const { value: fonts } = await hearing((report) => resolve(slots, report));
  */
+export function hearing<T>(read: (report: Report) => Promise<T>): Promise<Hearing<T>>;
+export function hearing<T>(read: (report: Report) => T): Hearing<T>;
 export function hearing<T>(
-	read: (report: Report) => T,
-): { readonly value: T; readonly found: readonly Diagnostic[] } & Heard {
+	read: (report: Report) => T | Promise<T>,
+): Hearing<T> | Promise<Hearing<T>> {
 	const said = collect();
+	const answer = (value: T): Hearing<T> => ({ value, found: said.found, ...heard(said.found) });
 	const value = read(said);
-	return { value, found: said.found, ...heard(said.found) };
+	return value instanceof Promise ? value.then(answer) : answer(value as T);
 }
 
 /**

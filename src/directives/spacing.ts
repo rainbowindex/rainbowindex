@@ -2,18 +2,13 @@
 
 import { readDimension } from "../css/numbers.js";
 import { diagnostic } from "../diagnostics.js";
-import type { ResolveContext } from "./foundation.js";
-import { anyValue, listed, type OptionSchema, option, readBodyOptions } from "./options.js";
+import { anyValue, type OptionSchema, option, unknownOption } from "./options.js";
+import type { BodyReport } from "./report.js";
 
-const SPACING_KEYS = { base: option(anyValue) };
-
-const SPACING_OPTIONS: OptionSchema<{ base?: string }> = {
-	options: SPACING_KEYS,
-	unknown: (key) =>
-		diagnostic(
-			"RI-1054",
-			`Unknown @spacing option "${key}". @spacing takes ${listed(SPACING_KEYS)}. The entry was ignored.`,
-		),
+/** `@spacing { base: 0.25rem; }`, read over the theme's spacing (the registry row's `configures`). */
+export const SPACING_OPTIONS: OptionSchema<{ base?: string }> = {
+	options: { base: option(anyValue) },
+	unknown: unknownOption,
 };
 
 /**
@@ -30,17 +25,13 @@ function isSpacingBase(base: string): boolean {
 	return length !== null && length.value >= 0;
 }
 
-/** Read `@spacing { base: 0.25rem; }` onto the theme. */
-export function readSpacing({ theme, entries, report }: ResolveContext): void {
-	const { base } = readBodyOptions(SPACING_OPTIONS, entries, report);
-	if (base === undefined) return;
-	if (!isSpacingBase(base)) {
-		report.report(
-			diagnostic(
-				"RI-1020",
-				`Invalid @spacing base value "${base}". Use a CSS length such as "0.25rem" or "4px". The value is still used.`,
-			),
-		);
-	}
-	theme.spacing = { ...theme.spacing, base };
+/** RI-1020 for a base the body states that is no length a spacing base takes; it is still used. */
+export function checkSpacingBase({ base }: { base?: string }, report: BodyReport): undefined {
+	if (base === undefined || isSpacingBase(base)) return;
+	report.report(
+		diagnostic(
+			"RI-1020",
+			`Invalid @spacing base value "${base}". Use a CSS length such as "0.25rem" or "4px". The value is still used.`,
+		),
+	);
 }

@@ -1,11 +1,11 @@
 /**
  * `@import` inlining for the directive analyzer, which reads one CSS string:
  * until an import is inlined, a `@color` block in `./tokens.css` or a package
- * preset is invisible to it. IO-free — the caller supplies the resolver
- * (resolver.ts) — so the CLI, the PostCSS plugin and an editor host share it
- * without `node:fs` in a browser bundle. What is inlined and what is left alone
- * is docs/cli.md#import; a statement's bounds are the lexer's (css/lexer.ts),
- * a prelude is `readImportPrelude`'s, a specifier's kind is specifiers.ts's.
+ * preset is invisible to it. IO-free — the caller supplies the resolver — so
+ * every surface shares it without `node:fs` in a browser bundle. What is
+ * inlined and what is left alone is docs/cli.md#import, decided per statement
+ * by {@link decide} in that order and written by {@link apply} alone; a
+ * statement's bounds, its prelude and its condition are read as CSS.
  *
  * Inlining is for reading: whether the text is also emitted is the caller's
  * business — the PostCSS plugin builds from its AST, while the CLI and
@@ -19,11 +19,13 @@
  */
 
 import { atRules, isCSSAtRuleNamed } from "../css/at-rules.js";
-import { callAt } from "../css/calls.js";
+import {
+	type ConditionWrapper,
+	conditionWrappers,
+	openingOf,
+	wrapIn,
+} from "../css/import-conditions.js";
 import { mayHoldImport, readImportPrelude } from "../css/imports.js";
-import { keyword } from "../css/keywords.js";
-import { nameEnd } from "../css/names.js";
-import { wrapBlock } from "../css/print.js";
 import { preludeEnd, STYLESHEET } from "../css/lexer.js";
 import { stripCSSComments } from "./strip-comments.js";
 import { type Diagnostic, diagnostic } from "../diagnostics.js";
@@ -31,9 +33,13 @@ import { classifySpecifier } from "../directives/package-imports.js";
 import { REFERENCE_DIRECTIVE } from "../directives/names.js";
 import { MAX_DIRECTIVE_INPUT_SIZE } from "../directives/extract.js";
 import { megabytes } from "../text.js";
-import { trimCSSWhitespaceStart } from "../chars.js";
 import type { AliasMatch } from "./path-aliases.js";
-import { type ImportResolver, isImportMiss, lookUpImport } from "./resolver.js";
+import {
+	type ImportResolution,
+	type ImportResolver,
+	isImportMiss,
+	lookUpImport,
+} from "./resolver.js";
 import {
 	isPackageImport,
 	isRemoteTarget,
@@ -112,23 +118,46 @@ function statementAt(css: string, from: number): { preludeEnd: number; end: numb
 	return { preludeEnd: stop, end: css[stop] === ";" ? stop + 1 : stop };
 }
 
-/** What one inlining is asked with, and what it has found so far. */
-interface InlineContext {
-	resolve: ImportResolver;
-	maxDepth: number;
-	maxBytes: number;
-	diagnostics: Diagnostic[];
+/** What one inlining is asked with. */
+interface Limits {
+	readonly resolve: ImportResolver;
+	readonly maxDepth: number;
+	readonly maxBytes: number;
+}
+
+/** What one inlining has found so far: the result's own lists, each in the order met. */
+interface Found {
+	readonly diagnostics: Diagnostic[];
 	/** Each file read, in first-visit order, with what it held. */
-	resolved: InlinedImport[];
+	readonly resolved: InlinedImport[];
 	/** Each `@import` left in place unread, with the aliases that matched it: none for most. */
-	unread: UnreadImport[];
+	readonly unread: UnreadImport[];
+}
+
+/** Where the walk of the import graph is. */
+interface Walk {
 	/** Files on the current import chain — a repeat here is a true cycle. */
-	stack: Set<string>;
+	readonly stack: Set<string>;
 	/** Files inlined, by the scopes they landed in ({@link scopeKey}): a diamond is read once. */
-	visited: Map<string, Set<string>>;
+	readonly visited: Map<string, Set<string>>;
 	bytes: number;
 	/** Set once the byte budget is spent; stops further resolution attempts. */
 	exhausted: boolean;
+}
+
+/** The walk as {@link decide} reads it: nothing of it written. */
+interface WalkView {
+	readonly stack: ReadonlySet<string>;
+	readonly visited: ReadonlyMap<string, ReadonlySet<string>>;
+	readonly bytes: number;
+	readonly exhausted: boolean;
+}
+
+/** One inlining: what it is asked with, what it found, and where its walk is. */
+interface Inlining {
+	readonly limits: Limits;
+	readonly found: Found;
+	readonly walk: Walk;
 }
 
 /** One stylesheet of the graph, where it was reached. */
@@ -159,116 +188,163 @@ function scopeKey(outer: string, wrappers: readonly ConditionWrapper[]): string 
 	return wrappers.length === 0 ? outer : `${outer}|${wrappers.map(openingOf).join(" ")}`;
 }
 
-/**
- * Leave `@import "target"` unread, with its warning (none past the byte budget:
- * RI-1044 named each later import). `null`: the statement stays where it is.
- */
-function leaveUnread(
-	ctx: InlineContext,
-	target: string,
+/** What one `@import` statement becomes. */
+type Outcome =
+	/** Left where it is, and nothing said. */
+	| { readonly kind: "keep" }
+	/** Spliced out, with why when it is worth saying. */
+	| { readonly kind: "drop"; readonly problem: Diagnostic | null }
+	/**
+	 * Left where it is unread, with its warning — none past the byte budget,
+	 * where RI-1044 named the import that spent it — and the aliases that
+	 * matched it; `exhausts` when it spent the budget.
+	 */
+	| {
+			readonly kind: "unread";
+			readonly warning: Diagnostic | null;
+			readonly aliases: readonly AliasMatch[];
+			readonly exhausts: boolean;
+	  }
+	/** Replaced by the file it names, read in the scope it lands in. */
+	| {
+			readonly kind: "inline";
+			readonly file: ImportResolution;
+			readonly wrappers: readonly ConditionWrapper[];
+			readonly landsIn: string;
+			readonly entersPackage: boolean;
+	  };
+
+const KEEP: Outcome = { kind: "keep" };
+const DROP: Outcome = { kind: "drop", problem: null };
+
+/** An `@import` left unread, with its warning: what most of the policy answers. */
+function unread(
 	warning: Diagnostic | null,
 	aliases: readonly AliasMatch[] = [],
-): null {
-	ctx.unread.push({ specifier: target, aliases });
-	if (warning !== null) ctx.diagnostics.push(warning);
-	return null;
+	exhausts = false,
+): Outcome {
+	return { kind: "unread", warning, aliases, exhausts };
 }
 
 /**
- * What one `@import` becomes: the text that replaces the statement, empty for one
- * dropped, or `null` for one left in place. The policy, in order, is
- * docs/cli.md#import.
+ * What one `@import` becomes — the policy, in the order docs/cli.md#import
+ * states it. Nothing of the walk is written here; {@link apply} writes it.
  */
-function replacementFor(
-	{ target, condition }: { target: string; condition: string },
+function decide(
+	{ target, condition }: { readonly target: string; readonly condition: string },
 	{ from, depth, inPackage, scope }: Frame,
-	ctx: InlineContext,
-): string | null {
+	walk: WalkView,
+	limits: Limits,
+): Outcome {
 	// The entry's own marker stays; a nested one would activate twice. An
 	// activation that is a stylesheet (`rainbowindex/tailwind.css`) is not a
 	// marker, and is resolved, or its directives never reach the analyzer.
-	if (classifySpecifier(target) === "marker") return depth > 0 ? "" : null;
-	if (isRemoteTarget(target)) return null;
-	if (ctx.exhausted) return leaveUnread(ctx, target, null);
-	if (depth >= ctx.maxDepth) {
-		return leaveUnread(
-			ctx,
-			target,
+	if (classifySpecifier(target) === "marker") return depth > 0 ? DROP : KEEP;
+	if (isRemoteTarget(target)) return KEEP;
+	if (walk.exhausted) return unread(null);
+	if (depth >= limits.maxDepth) {
+		return unread(
 			diagnostic(
 				"RI-1043",
-				`@import "${target}" nests deeper than ${ctx.maxDepth} levels and was left in place. Flatten the import chain.`,
+				`@import "${target}" nests deeper than ${limits.maxDepth} levels and was left in place. Flatten the import chain.`,
 			),
 		);
 	}
 
-	const resolved = lookUpImport(ctx.resolve, specifierFile(target), from);
+	const resolved = lookUpImport(limits.resolve, specifierFile(target), from);
 	if (isImportMiss(resolved)) {
 		// A path from the site's root that names no file of the project is the
 		// URL it is written as, for the browser to fetch.
-		if (
+		const isURL =
 			(resolved.reason === "missing" || resolved.reason === "alias") &&
-			isRootRelativeSpecifier(target)
-		) {
-			return null;
-		}
-		return leaveUnread(
-			ctx,
-			target,
-			unreadImportWarning(target, from, resolved),
-			aliasesOf(resolved),
-		);
+			isRootRelativeSpecifier(target);
+		return isURL ? KEEP : unread(unreadImportWarning(target, from, resolved), aliasesOf(resolved));
 	}
-	if (ctx.stack.has(resolved.path)) {
-		ctx.diagnostics.push(
-			diagnostic(
+	if (walk.stack.has(resolved.path)) {
+		return {
+			kind: "drop",
+			problem: diagnostic(
 				"RI-1042",
 				`Circular @import "${target}": "${resolved.path}" already imports the file importing it. Break the cycle. The repeat was dropped.`,
 			),
-		);
-		return "";
+		};
 	}
 	// Read once, or the CLI's emitted user CSS repeats it; under two conditions it
 	// is two imports, and each is read.
 	const wrappers = conditionWrappers(condition);
 	const landsIn = scopeKey(scope, wrappers);
-	const scopes = ctx.visited.get(resolved.path);
-	if (scopes?.has(landsIn)) return "";
-	if (ctx.bytes + resolved.content.length > ctx.maxBytes) {
-		ctx.exhausted = true;
-		return leaveUnread(
-			ctx,
-			target,
+	if (walk.visited.get(resolved.path)?.has(landsIn)) return DROP;
+	if (walk.bytes + resolved.content.length > limits.maxBytes) {
+		return unread(
 			diagnostic(
 				"RI-1044",
-				`Inlined @import files exceed the ${megabytes(ctx.maxBytes)} MB limit at "${target}". It and any later import were left in place. Split the stylesheet.`,
+				`Inlined @import files exceed the ${megabytes(limits.maxBytes)} MB limit at "${target}". It and any later import were left in place. Split the stylesheet.`,
 			),
+			[],
+			true,
 		);
 	}
-
 	const entersPackage = !inPackage && isPackageImport(target, resolved);
+	return { kind: "inline", file: resolved, wrappers, landsIn, entersPackage };
+}
+
+/**
+ * What `outcome` writes for the `@import "target"` it was decided for: the text
+ * that replaces the statement, empty for one dropped, or `null` for one left in
+ * place. The one writer of what the inlining found and where its walk is.
+ */
+function apply(outcome: Outcome, target: string, frame: Frame, inlining: Inlining): string | null {
+	const { found, walk } = inlining;
+	switch (outcome.kind) {
+		case "keep":
+			return null;
+		case "drop":
+			if (outcome.problem !== null) found.diagnostics.push(outcome.problem);
+			return "";
+		case "unread":
+			found.unread.push({ specifier: target, aliases: outcome.aliases });
+			if (outcome.warning !== null) found.diagnostics.push(outcome.warning);
+			if (outcome.exhausts) walk.exhausted = true;
+			return null;
+		case "inline":
+			return inline(outcome, frame, inlining);
+	}
+}
+
+/** The file an `@import` names, read in place of the statement: its own imports inlined, then wrapped in its condition. */
+function inline(
+	{ file, wrappers, landsIn, entersPackage }: Extract<Outcome, { kind: "inline" }>,
+	{ depth, inPackage }: Frame,
+	inlining: Inlining,
+): string {
+	const { found, walk } = inlining;
 	const belowInPackage = inPackage || entersPackage;
+	const scopes = walk.visited.get(file.path);
 	if (scopes === undefined) {
-		ctx.visited.set(resolved.path, new Set([landsIn]));
-		ctx.resolved.push({
-			path: resolved.path,
-			content: resolved.content,
-			inPackage: belowInPackage,
-		});
+		walk.visited.set(file.path, new Set([landsIn]));
+		found.resolved.push({ path: file.path, content: file.content, inPackage: belowInPackage });
 	} else {
 		scopes.add(landsIn);
 	}
-	ctx.bytes += resolved.content.length;
-	ctx.stack.add(resolved.path);
+	walk.bytes += file.content.length;
+	walk.stack.add(file.path);
 	const text = inlineInto(
-		resolved.content,
-		{ from: resolved.path, depth: depth + 1, inPackage: belowInPackage, scope: landsIn },
-		ctx,
+		file.content,
+		{ from: file.path, depth: depth + 1, inPackage: belowInPackage, scope: landsIn },
+		inlining,
 	);
-	ctx.stack.delete(resolved.path);
+	walk.stack.delete(file.path);
 	// A package's subtree is stripped once, at the outermost boundary: its
 	// relative imports are its files too, and stripping per hop only repeats. The
 	// condition wraps what it inlined, as a bundler wraps it.
 	return wrapIn(entersPackage ? stripCSSComments(text) : text, wrappers);
+}
+
+/** What the `@import` whose prelude is `prelude` becomes ({@link decide}, {@link apply}). */
+function importReplacement(prelude: string, frame: Frame, inlining: Inlining): string | null {
+	const read = readImportPrelude(prelude);
+	if (read === null) return null;
+	return apply(decide(read, frame, inlining.walk, inlining.limits), read.target, frame, inlining);
 }
 
 /** One replacement to splice into the text: [start, end) becomes `text`. */
@@ -278,7 +354,7 @@ interface Edit {
 	text: string;
 }
 
-function inlineInto(css: string, frame: Frame, ctx: InlineContext): string {
+function inlineInto(css: string, frame: Frame, inlining: Inlining): string {
 	const edits: Edit[] = [];
 	atRules(
 		css,
@@ -291,15 +367,11 @@ function inlineInto(css: string, frame: Frame, ctx: InlineContext): string {
 			if (!isCSSAtRuleNamed(name, "import") && !nestedReference) return undefined;
 			const statement = statementAt(css, nameEnd);
 			if (statement === null) return undefined;
-			const { end } = statement;
-			if (nestedReference) {
-				edits.push({ start, end, text: "" });
-				return end;
-			}
-			const prelude = readImportPrelude(css.slice(nameEnd, statement.preludeEnd));
-			const text = prelude === null ? null : replacementFor(prelude, frame, ctx);
-			if (text !== null) edits.push({ start, end, text });
-			return end;
+			const text = nestedReference
+				? ""
+				: importReplacement(css.slice(nameEnd, statement.preludeEnd), frame, inlining);
+			if (text !== null) edits.push({ start, end: statement.end, text });
+			return statement.end;
 		},
 		STYLESHEET,
 	);
@@ -315,11 +387,8 @@ function inlineInto(css: string, frame: Frame, ctx: InlineContext): string {
 	return out + css.slice(cursor);
 }
 
-/** What was found, as the result says it. */
-function resultOf(
-	css: string,
-	{ diagnostics, resolved, unread }: Pick<InlineContext, "diagnostics" | "resolved" | "unread">,
-): InlineImportsResult {
+/** What was found, as the result says it: `files` is `resolved`'s paths. */
+function resultOf(css: string, { diagnostics, resolved, unread }: Found): InlineImportsResult {
 	return {
 		css,
 		diagnostics,
@@ -346,81 +415,20 @@ export function inlineDirectiveImports(
 	{ resolve, from, maxDepth, maxBytes }: InlineImportsOptions,
 ): InlineImportsResult {
 	if (!mayHoldImport(css)) return nothingInlined(css);
-	const ctx: InlineContext = {
-		resolve,
-		maxDepth: maxDepth ?? DEFAULT_MAX_DEPTH,
-		maxBytes: maxBytes ?? MAX_DIRECTIVE_INPUT_SIZE,
-		diagnostics: [],
-		resolved: [],
-		unread: [],
-		stack: new Set(from === undefined ? [] : [from]),
-		visited: new Map(from === undefined ? [] : [[from, new Set([TOP_SCOPE])]]),
-		bytes: 0,
-		exhausted: false,
+	const inlining: Inlining = {
+		limits: {
+			resolve,
+			maxDepth: maxDepth ?? DEFAULT_MAX_DEPTH,
+			maxBytes: maxBytes ?? MAX_DIRECTIVE_INPUT_SIZE,
+		},
+		found: { diagnostics: [], resolved: [], unread: [] },
+		walk: {
+			stack: new Set(from === undefined ? [] : [from]),
+			visited: new Map(from === undefined ? [] : [[from, new Set([TOP_SCOPE])]]),
+			bytes: 0,
+			exhausted: false,
+		},
 	};
-	const out = inlineInto(css, { from, depth: 0, inPackage: false, scope: TOP_SCOPE }, ctx);
-	return resultOf(out, ctx);
-}
-
-// ---------------------------------------------------------------------------
-// The at-rules a conditioned import is inlined inside
-// ---------------------------------------------------------------------------
-
-/** One at-rule a conditioned import is inlined inside: `@layer base`, `@media screen`. */
-interface ConditionWrapper {
-	readonly name: "media" | "supports" | "layer";
-	readonly params: string;
-}
-
-/** The call named `name` at the start of `text`: what it holds, and what follows it. */
-function leadingCall(text: string, name: string): { inside: string; rest: string } | null {
-	const call = callAt(text, 0);
-	if (call === null || call.name !== name) return null;
-	return {
-		inside: call.inner,
-		rest: trimCSSWhitespaceStart(text.slice(call.end)),
-	};
-}
-
-/**
- * The at-rules an `@import`'s condition spells, outermost first — what
- * postcss-import, and so Vite, wrap an inlined file in. The grammar is CSS
- * Cascade 5's: `layer` or `layer(<name>)`, then `supports(<condition>)`, then a
- * media query list, each optional and in that order. `supports(display: grid)`
- * becomes `@supports (display: grid)`, parens added the way postcss-import adds
- * them, and a bare `layer` an anonymous `@layer`. The media query list is
- * outermost and the layer innermost, which is postcss-import's nesting.
- */
-function conditionWrappers(condition: string): ConditionWrapper[] {
-	let rest = condition;
-	let layer: string | null = null;
-	const layerCall = leadingCall(rest, "layer");
-	if (layerCall !== null) {
-		layer = layerCall.inside;
-		rest = layerCall.rest;
-	} else if (keyword(rest.slice(0, nameEnd(rest, 0))) === "layer") {
-		layer = "";
-		rest = trimCSSWhitespaceStart(rest.slice("layer".length));
-	}
-	let supports: string | null = null;
-	const supportsCall = leadingCall(rest, "supports");
-	if (supportsCall !== null) {
-		supports = supportsCall.inside;
-		rest = supportsCall.rest;
-	}
-	const wrappers: ConditionWrapper[] = [];
-	if (rest !== "") wrappers.push({ name: "media", params: rest });
-	if (supports !== null) wrappers.push({ name: "supports", params: `(${supports})` });
-	if (layer !== null) wrappers.push({ name: "layer", params: layer });
-	return wrappers;
-}
-
-/** A wrapper as the at-rule it opens: `@layer base`, `@media screen`. */
-function openingOf({ name, params }: ConditionWrapper): string {
-	return `@${name}${params === "" ? "" : ` ${params}`}`;
-}
-
-/** `text` inside the at-rules a condition spells, outermost first. */
-function wrapIn(text: string, wrappers: readonly ConditionWrapper[]): string {
-	return wrappers.reduceRight((inner, wrapper) => wrapBlock(openingOf(wrapper), inner), text);
+	const out = inlineInto(css, { from, depth: 0, inPackage: false, scope: TOP_SCOPE }, inlining);
+	return resultOf(out, inlining.found);
 }

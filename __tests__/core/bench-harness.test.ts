@@ -4,46 +4,46 @@
  * tree back when it closes, a run reads the tree the generator defines rather
  * than whatever a killed run left behind, and an option that would measure
  * nothing is refused. Its entry points are modules like any other: importing
- * one runs nothing, and what it computes can be called.
+ * one runs nothing. What the bench makes of what it measured is
+ * bench-results.test.ts'.
  */
 
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-import type { Profiler } from "node:inspector";
 import { join, relative } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { commands } from "../../bench/src/cli-bench.mjs";
-import {
-	enginesOption,
-	listOption,
-	positiveOption,
-	readOptions,
-	sizesOption,
-} from "../../bench/src/cli.mjs";
+import { choice, engines, positive, readArgs, sizes } from "../../bench/src/cli.mjs";
+import { EDIT_TARGET } from "../../bench/src/edit-target.mjs";
 import { ENGINE_IDS, ENGINES } from "../../bench/src/engines/index.mjs";
 import { createWatchedEngine } from "../../bench/src/engines/unocss.mjs";
 import { prepareTree } from "../../bench/src/fixtures.mjs";
 import { loadEngine, openSession } from "../../bench/src/harness.mjs";
-import { editStream } from "../../bench/src/mutate.mjs";
-import { selfTimes } from "../../bench/src/profile.mjs";
-import type { ColdResult } from "../../bench/src/protocol.mjs";
-import { fastestCold } from "../../bench/src/run.mjs";
-import { SCENARIO_COLUMNS } from "../../bench/src/table.mjs";
-import { consoleFromHere } from "../helpers/console.js";
-import { freshImport } from "../helpers/modules.js";
 import { collectTasks, timedBench } from "../../bench/src/tasks.mjs";
 import {
 	DEFAULT_SIZES,
-	EDIT_TARGET,
 	fixtureClasses,
 	loadSources,
 	SIZE_IDS,
 	SOURCE_GLOB,
 } from "../../bench/src/tree.mjs";
 import { hasRuleFor } from "../../scripts/lib/class-rule.mjs";
+import { consoleFromHere } from "../helpers/console.js";
+import { callsOf } from "../helpers/module-source.js";
+import { freshImport } from "../helpers/modules.js";
+import { holdKnown } from "../helpers/policy.js";
+import { readRepoFile, repoFiles, repoPath } from "../helpers/repo.js";
 import { testProject } from "../helpers/test-project.js";
 
 /** A tree small enough for a unit test. */
 const COUNT = 8;
+
+/** A fixture tree of {@link COUNT} files, prepared in a project of its own: its folder. */
+async function preparedTree(): Promise<string> {
+	const dir = join(testProject(), "tree");
+	await prepareTree(dir, COUNT);
+	return dir;
+}
 
 describe("a timed scenario", () => {
 	it("that throws fails the run, rather than leaving a gap in the results", async () => {
@@ -68,14 +68,6 @@ describe("a timed scenario", () => {
 		expect(latency?.samples).toBeGreaterThan(0);
 		expect(latency?.medianMs).toBeGreaterThanOrEqual(0);
 	});
-
-	it("names every engine in how the watched column is measured", () => {
-		for (const { label, watchedPath } of Object.values(ENGINES)) {
-			expect(SCENARIO_COLUMNS["rebuild-watched"].method).toContain(
-				`${label} through ${watchedPath}`,
-			);
-		}
-	});
 });
 
 describe("a fixture tree", () => {
@@ -90,8 +82,7 @@ describe("a fixture tree", () => {
 	});
 
 	it("records exactly the classes it holds, the edit target's included", async () => {
-		const dir = join(testProject(), "tree");
-		await prepareTree(dir, COUNT);
+		const dir = await preparedTree();
 		const classes = await fixtureClasses(dir);
 		const text = (await loadSources(dir)).map(({ content }) => content).join("\n");
 		expect(classes).toEqual(expect.arrayContaining([...EDIT_TARGET.classes]));
@@ -99,17 +90,15 @@ describe("a fixture tree", () => {
 	});
 
 	it("drops an edit a killed run left behind, without regenerating", async () => {
-		const dir = join(testProject(), "tree");
-		await prepareTree(dir, COUNT);
+		const dir = await preparedTree();
 		const target = join(dir, EDIT_TARGET.path);
-		writeFileSync(target, editStream().next().content);
+		writeFileSync(target, EDIT_TARGET.edits().next().content);
 		expect(await prepareTree(dir, COUNT)).toBe(false);
 		expect(readFileSync(target, "utf8")).toBe(EDIT_TARGET.baseline);
 	});
 
 	it("rewrites an engine's entry, so a changed entry cannot be measured stale", async () => {
-		const dir = join(testProject(), "tree");
-		await prepareTree(dir, COUNT);
+		const dir = await preparedTree();
 		const { name, content } = ENGINES.tailwind.config;
 		writeFileSync(join(dir, name), "/* stale */\n");
 		expect(await prepareTree(dir, COUNT)).toBe(false);
@@ -117,8 +106,7 @@ describe("a fixture tree", () => {
 	});
 
 	it("is regenerated when its manifest does not match, or when forced", async () => {
-		const dir = join(testProject(), "tree");
-		await prepareTree(dir, COUNT);
+		const dir = await preparedTree();
 		const manifest = join(dir, "manifest.json");
 		const whole = JSON.parse(readFileSync(manifest, "utf8"));
 		writeFileSync(manifest, JSON.stringify({ ...whole, generator: "an older generator" }));
@@ -145,7 +133,7 @@ describe("a fixture tree", () => {
 
 describe("the edits a rebuild scenario makes", () => {
 	it("each carry a class no edit before them did, in place of the last one's", () => {
-		const edits = editStream();
+		const edits = EDIT_TARGET.edits();
 		const made = Array.from({ length: 32 }, () => edits.next());
 		expect(new Set(made.map(({ added }) => added)).size).toBe(made.length);
 		for (const [at, { content, added }] of made.entries()) {
@@ -158,8 +146,7 @@ describe("the edits a rebuild scenario makes", () => {
 
 describe("a session", () => {
 	it("on the library tier proves its first edit fresh, or refuses to open", async () => {
-		const dir = join(testProject(), "tree");
-		await prepareTree(dir, COUNT);
+		const dir = await preparedTree();
 		const engine = await loadEngine("unocss");
 		const session = await openSession(engine, dir, "library");
 		await session.edit();
@@ -185,8 +172,7 @@ describe("a session", () => {
 	});
 
 	it("on the watched tier puts the edit target's baseline back when it closes", async () => {
-		const dir = join(testProject(), "tree");
-		await prepareTree(dir, COUNT);
+		const dir = await preparedTree();
 		const target = join(dir, EDIT_TARGET.path);
 		const session = await openSession(await loadEngine("unocss"), dir, "watched");
 		await session.edit();
@@ -209,105 +195,67 @@ describe("a watched engine", () => {
 describe("the bench's options", () => {
 	it("refuse a count that would measure nothing", () => {
 		for (const value of ["0", "-1", "1.5", "many", ""]) {
-			expect(() => positiveOption(value, "runs"), value).toThrow("--runs");
+			expect(() => positive(1).parse(value, "runs"), value).toThrow("--runs");
 		}
-		expect(positiveOption("3", "runs")).toBe(3);
+		expect(positive(1).parse("3", "runs")).toBe(3);
+		expect(positive(1).parse(undefined, "runs")).toBe(1);
 	});
 
 	it("refuse a size no tree has, and a list with nothing in it", () => {
-		expect(listOption("1k, 10k", "size", SIZE_IDS)).toEqual(["1k", "10k"]);
-		expect(() => listOption("2k", "size", SIZE_IDS)).toThrow('unknown size "2k"');
-		expect(() => listOption(",", "size", SIZE_IDS)).toThrow("no size given");
+		expect(sizes().parse("1k, 10k", "sizes")).toEqual(["1k", "10k"]);
+		expect(() => sizes().parse("2k", "sizes")).toThrow('unknown size "2k"');
+		expect(() => sizes().parse(",", "sizes")).toThrow("no size given");
 	});
 
 	it("take the default sizes and every engine when none are given", () => {
-		expect(sizesOption(undefined)).toEqual([...DEFAULT_SIZES]);
-		expect(sizesOption("50k")).toEqual(["50k"]);
-		expect(enginesOption(undefined)).toEqual(ENGINE_IDS);
-		expect(enginesOption("tailwind,unocss")).toEqual(["tailwind", "unocss"]);
-		expect(() => enginesOption("lightningcss")).toThrow('unknown engine "lightningcss"');
+		expect(sizes().parse(undefined, "sizes")).toEqual([...DEFAULT_SIZES]);
+		expect(sizes().parse("50k", "sizes")).toEqual(["50k"]);
+		expect(engines().parse(undefined, "engines")).toEqual(ENGINE_IDS);
+		expect(engines().parse("tailwind,unocss", "engines")).toEqual(["tailwind", "unocss"]);
+		expect(() => engines().parse("lightningcss", "engines")).toThrow(
+			'unknown engine "lightningcss"',
+		);
 	});
 
-	it("refuse a command line that leaves out a required one", () => {
-		const options = {
-			size: { type: "string", required: true },
-			phase: { type: "string", default: "cold" },
-		} as const;
-		expect(() => readOptions(options, { args: [] })).toThrow("--size must be given");
-		expect(readOptions(options, { args: ["--", "--size=1k"] }).values).toEqual({
-			size: "1k",
-			phase: "cold",
-		});
+	it("refuse a command line that leaves out a required one, or gives one undeclared", () => {
+		const options = { size: choice(SIZE_IDS), phase: choice(["cold", "library"], "cold") };
+		expect(() => readArgs(options, [])).toThrow("--size must be given");
+		expect(readArgs(options, ["--", "--size=1k"])).toEqual({ size: "1k", phase: "cold" });
+		expect(() => readArgs(options, ["--size=1k", "--sise=10k"])).toThrow("--sise");
 	});
 });
 
-describe("an entry point", () => {
-	const ENTRIES = {
-		"cli-bench.mjs": () => import("../../bench/src/cli-bench.mjs"),
-		"fixtures.mjs": () => import("../../bench/src/fixtures.mjs"),
-		"measure.mjs": () => import("../../bench/src/measure.mjs"),
-		"profile.mjs": () => import("../../bench/src/profile.mjs"),
-		"record.mjs": () => import("../../bench/src/record.mjs"),
-		"run.mjs": () => import("../../bench/src/run.mjs"),
-	};
-
-	it.each(Object.entries(ENTRIES))("%s runs nothing when it is imported", async (_, load) => {
-		// A script that ran on import would read this process's argv, print, or
-		// exit; a fresh module registry makes the import a first one.
-		const write = vi.spyOn(process.stdout, "write");
-		const out = consoleFromHere();
-		await freshImport<unknown>(load);
-		expect(write).not.toHaveBeenCalled();
-		expect(out.logs).toEqual([]);
-		expect(out.errors).toEqual([]);
-	});
-
-	it("run.mjs keeps the fastest cold sample, without its phase", () => {
-		const sample = (coldMs: number, maxRssKb: number): ColdResult => ({
-			engine: "unocss",
-			label: "UnoCSS",
-			version: "1.0.0",
-			size: "1k",
-			phase: "cold",
-			coldMs,
-			files: 1,
-			sourceBytes: 1,
-			cssBytes: 1,
-			minifiedBytes: 1,
-			covered: 1,
-			coverageOf: 1,
-			maxRssKb,
-		});
-		const { phase: _phase, ...fastest } = sample(80, 3);
-		expect(fastestCold([sample(90, 1), sample(80, 3), sample(85, 2)])).toEqual(fastest);
-	});
-
-	it("cli-bench.mjs times only the engines it is given", () => {
+describe("the CLI bench", () => {
+	it("times only the engines it is given", () => {
 		const timed = commands("/tree", ["unocss"]);
 		expect(timed.map(({ id }) => id)).toEqual(["unocss"]);
 		expect(timed[0]?.out).toBe(join("/tree", ".bench-out/unocss.css"));
 		expect(timed[0]?.args).toContain(SOURCE_GLOB);
 	});
+});
 
-	it("profile.mjs counts self time per function, per rebuild, slowest first", () => {
-		const frame = (id: number, functionName: string, url: string): Profiler.ProfileNode => ({
-			id,
-			callFrame: { functionName, url, scriptId: String(id), lineNumber: id, columnNumber: 0 },
-		});
-		const profile: Profiler.Profile = {
-			nodes: [
-				frame(1, "parse", "file:///repo/node_modules/postcss/parse.js"),
-				frame(2, "", "file:///repo/dist/index.mjs"),
-				frame(3, "stop", "node:inspector"),
-			],
-			startTime: 0,
-			endTime: 1000,
-			samples: [1, 2, 1, 3],
-			timeDeltas: [100, 300, 500, 900],
-		};
-		expect(selfTimes([profile, profile], 2)).toEqual([
-			{ name: "parse  node_modules/postcss/parse.js:2", ms: 0.6, samples: 4 },
-			{ name: "(anonymous)  dist/index.mjs:3", ms: 0.3, samples: 2 },
-		]);
+describe("an entry point", () => {
+	/**
+	 * Every module of the bench that runs itself when it is the process's main
+	 * module: each one that asks `isMain`. Read from the tree, so a new script
+	 * is held here from the day it lands.
+	 */
+	const ENTRIES = repoFiles("bench/src/**/*.mjs").filter((file) =>
+		callsOf(readRepoFile(file), file).some(({ callee }) => callee === "isMain"),
+	);
+
+	it("is found by the `isMain` it asks", () => {
+		holdKnown(ENTRIES, ["bench/src/run.mjs", "bench/src/parity.mjs"]);
+	});
+
+	it.each(ENTRIES)("%s runs nothing when it is imported", async (file) => {
+		// A script that ran on import would read this process's argv, print, or
+		// exit; a fresh module registry makes the import a first one.
+		const write = vi.spyOn(process.stdout, "write");
+		const out = consoleFromHere();
+		await freshImport<unknown>(() => import(pathToFileURL(repoPath(file)).href));
+		expect(write).not.toHaveBeenCalled();
+		expect(out.logs).toEqual([]);
+		expect(out.errors).toEqual([]);
 	});
 });

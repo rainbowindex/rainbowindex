@@ -5,7 +5,9 @@
  * out of Tailwind's own theme.css. Do not edit by hand; re-run the script
  * instead. Tailwind CSS is MIT-licensed — see NOTICE.md.
  *
- * Rainbow Index ships no scales of its own, on purpose: a token you did not
+ * Without this file, Rainbow Index ships tokens in 3 scales only: `@color`
+ * (theme), `@spacing` (base) and `@shadow` (1, 2, 3, 4, 5, 6, 7, px, 1-inset,
+ * 2-inset). Every other scale starts empty, on purpose: a token you did not
  * define is a token nobody has to reason about. This file is the opt-in
  * opposite, for a project migrating from Tailwind or one that just wants a
  * familiar starting scale:
@@ -21,9 +23,9 @@
  *   - Directional utilities emit logical properties. `pl-4` is
  *     `padding-inline-start`, not `padding-left`; `rounded-t` is
  *     `border-start-*-radius`. Identical in LTR, correct in RTL.
- *   - Dark mode is a choice, not a default. Tailwind toggles a `.dark`
- *     class; here `dark:` follows `prefers-color-scheme` until you say
- *     otherwise. For Tailwind's behaviour add, next to this import:
+ *   - Dark mode is a choice, not a default. Tailwind toggles a `.dark` class;
+ *     here `dark:` follows `prefers-color-scheme` until you say otherwise. For
+ *     Tailwind's behaviour add, next to this import:
  *       @color dark { variant: selector(".dark"); }
  *     `variant: appearance` instead ties `dark:` to the `data-appearance`
  *     attribute the color tokens already follow. See docs/theming.md.
@@ -32,10 +34,9 @@
  *     supplied below as `@utility` definitions: those families read no theme
  *     namespace, so a token block cannot reach them.
  *   - `container` and `leading-none` are utilities upstream, not tokens, so
- *     they are written into this file by hand rather than read from
- *     theme.css. `container` nests its breakpoint caps inside the class
- *     instead of emitting one flat rule per breakpoint; same computed
- *     result.
+ *     they are written into this file by hand rather than read from theme.css.
+ *     `container` nests its breakpoint caps inside the class instead of
+ *     emitting one flat rule per breakpoint; same computed result.
  *   - `ring-inset` and `ring-offset-*` are engine utilities here, not theme
  *     tokens: the offset width is a length and the flag is a keyword, so
  *     neither reads a namespace this file could supply. They need no entry

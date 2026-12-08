@@ -102,14 +102,14 @@ rules: {
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `css` | `string` | none | The CSS entry, absolute or relative to `cwd`. Set it to point the rule at an entry the search doesn't find, or to decide which file is the entry. It comes before `css` in `rainbowindex.json`, which names the entry for every command and needs no option here. |
-| `cwd` | `string` | The linter's working directory | Where the search starts, and what a relative `css` resolves against. |
+| `cwd` | `string` | The linter's working directory | Where the search starts, and what a relative `css` resolves against. Absolute, or relative to the process's working directory. An empty string counts as unset. |
 | `ignore` | `string[]` | none | Class names these rules leave alone. A name, or a pattern with `*` for any run of characters. |
 
 `ignore` is for the names Rainbow Index doesn't answer for: a class from a framework or a component library, a legacy stylesheet the entry doesn't import, a name a preprocessor builds. Patterns match whole, so `legacy-*` covers `legacy-grid` and not `is-legacy-grid`.
 
 An ignored name is also a name `no-conflicting-classes` doesn't reason about, so `ignore` means one thing in both rules. `no-unknown-class` matches it against the class as written and against the fragment it would have reported, which is what makes `card` cover `hover:card`.
 
-An option the table doesn't admit stops the rule: an unknown key, an `ignore` that isn't an array of strings, a `css` or `cwd` that isn't a string. ESLint's schema check rejects it before the rule runs. Oxlint has no schema check, so there the rule throws `[RI-0002]`, naming the key. The bundler plugins and the PostCSS plugin refuse an option they can't use with the same code.
+An option the table doesn't admit stops the rule: an unknown key, an `ignore` that isn't an array of strings, a `css` or `cwd` that isn't a string, a `cwd` that holds a null byte. ESLint's schema check rejects most of these before the rule runs. Oxlint has no schema check, and no schema sees a null byte, so there the rule throws `[RI-0002]`, naming the key. The bundler plugins and the PostCSS plugin refuse an option they can't use with the same code.
 
 ## Finding your theme
 

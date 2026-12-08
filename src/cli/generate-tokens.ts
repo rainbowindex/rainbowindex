@@ -24,7 +24,7 @@
 
 import { dirname, join } from "node:path";
 import { stop } from "../diagnostics.js";
-import { designTokenTree, mapTree, type Tree } from "../theme/design-tokens.js";
+import { designTokenTree, mapTree, type Tree } from "../theme/tokens/design-tokens.js";
 import { docComment, jsonDescription } from "./generated.js";
 import { themeFilePlan } from "./theme-read.js";
 

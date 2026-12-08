@@ -1,10 +1,9 @@
 /**
  * The grammar of one `@apply` statement in CSS text, and the classes it applies.
  *
- * Its imports stop at the lexer, the `@apply` group grammar and the
- * class-grammar modules that reads through, so the browser-safe
- * engine/utilities/merge code can pull these helpers without dragging in the
- * directive parsers or fonts/ (which use node:crypto).
+ * Its imports stop at the lexer, the `@apply` group grammar and the class
+ * grammar, so it reads no directive parser and nothing in fonts/ (which uses
+ * node:crypto): it is safe in a browser.
  */
 
 import {
@@ -16,12 +15,12 @@ import {
 	CC_PAREN_CLOSE,
 	CC_PAREN_OPEN,
 	CC_SEMICOLON,
-	classTokens,
 	isCSSWhitespace,
 } from "../chars.js";
+import { cssWords } from "../css/whitespace.js";
 import { type LexOptions, walk } from "../css/lexer.js";
 import type { Report } from "../report.js";
-import { OutputMap } from "./output-map.js";
+import { OutputMap } from "../vocabulary/output-map.js";
 import { expandApplyBodyGroups } from "./apply-groups.js";
 import { walkStylesheet } from "./at-rules.js";
 import { isApplyLikeAt } from "./names.js";
@@ -148,8 +147,8 @@ function readPrelude(
 			else add(isCSSWhitespace(src.charCodeAt(i)) ? "space" : "text", i, i + 1);
 			return undefined;
 		},
+		lex,
 		{
-			...lex,
 			statementStart: false,
 			comment: (start, end) => add("comment", start, end),
 			string: (start, end) => add("text", start, end),
@@ -201,7 +200,7 @@ function preludeValue(
  * that reports it elsewhere passes `DISCARD`.
  */
 export function applyBodyClasses(body: string, report: Report, path?: string): string[] {
-	return classTokens(expandApplyBodyGroups(body, report, path));
+	return cssWords(expandApplyBodyGroups(body, report, path));
 }
 
 /**

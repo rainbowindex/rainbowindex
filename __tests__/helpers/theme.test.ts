@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { resolveDirectives } from "../../src/directives/resolver.js";
+import { messagesOf } from "./diagnostics.js";
 import { FIXTURE_COLORS } from "./fixture-colors.js";
 import { FIXTURE_LAYERS } from "./fixture-layers.js";
-import { defaultTheme, readTheme, themeOf, withFixtures } from "./theme.js";
-import { messagesOf } from "./diagnostics.js";
+import { asTheme, readTheme, shippedDefaults, themeOf, withFixtures } from "./theme.js";
 
 describe("themeOf", () => {
 	it("reads the theme a stylesheet declares", () => {
@@ -34,10 +34,24 @@ describe("readTheme", () => {
 	});
 });
 
-describe("defaultTheme", () => {
+describe("shippedDefaults", () => {
 	it("is the theme of a stylesheet with no directives, one object however often asked", () => {
-		expect(defaultTheme()).toBe(defaultTheme());
-		expect(defaultTheme()).toEqual(resolveDirectives([]));
+		expect(shippedDefaults()).toBe(shippedDefaults());
+		expect(shippedDefaults()).toEqual(resolveDirectives([]));
+	});
+});
+
+describe("asTheme", () => {
+	it("is the default theme for no CSS, the theme CSS declares, or the theme given", () => {
+		expect(asTheme("")).toBe(shippedDefaults());
+		expect(asTheme()).toBe(shippedDefaults());
+		expect(asTheme("@breakpoint { tablet: 50rem; }").breakpoints).toEqual({ tablet: "50rem" });
+		const theme = themeOf("@ease { in: linear; }");
+		expect(asTheme(theme)).toBe(theme);
+	});
+
+	it("throws on CSS that warns, as themeOf does", () => {
+		expect(() => asTheme("@color { brand: nope; }")).toThrow(/readTheme\(\)/);
 	});
 });
 
@@ -62,8 +76,8 @@ describe("withFixtures", () => {
 
 	it("layers under the default theme when given no base", () => {
 		expect(withFixtures(["colors"])).toEqual({
-			...defaultTheme(),
-			colors: { ...FIXTURE_COLORS, ...defaultTheme().colors },
+			...shippedDefaults(),
+			colors: { ...FIXTURE_COLORS, ...shippedDefaults().colors },
 		});
 	});
 

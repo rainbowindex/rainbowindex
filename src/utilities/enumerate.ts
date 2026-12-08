@@ -7,12 +7,11 @@
  * The resolver is the single authority — an enumerated class is one that
  * actually compiles, so the table can over-approximate freely and can never
  * emit something `validate()` would reject. Coverage is structural: the table
- * derives from ROOT_GROUPS (utilities/roots/), where every row states a ladder
- * or its kinds — adding a root forces deciding its value space in the same row
- * (`kinds: STATICS_ONLY` marks a statics-only root); the CI check in
- * enumerate.test.ts stays on as a regression tripwire.
+ * derives from the registration rows ({@link ROOT_GROUPS}), where every row
+ * states a ladder or its kinds — adding a root forces deciding its value space
+ * in the same row (`kinds: STATICS_ONLY` marks a statics-only root).
  *
- * Statics come from each generator's own static-map keys — probed too, for the
+ * Statics come from each family's own static table — probed too, for the
  * same guarantee — and from the value spaces of the families that answer a whole
  * name dynamically. Nothing here reads the merge's claim tables: what `ri()`
  * claims for a class must not decide whether the class is in the universe, since
@@ -22,13 +21,13 @@
 
 import { compareCodeUnits } from "../text.js";
 import { fontSlotNames } from "../fonts/model.js";
-import { BARE_SCALE_KEY, FLAT_SCALES } from "../theme/scales.js";
-import { REFERENCE_STOPS } from "../theme/ramp.js";
+import { BARE_SCALE_KEY, scaleRecord } from "../theme/scales.js";
+import { REFERENCE_STOPS } from "../theme/color/ramp.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
 import { INTEGER_RE } from "../vocabulary/value-types.js";
-import { SPECIAL_COLORS } from "../vocabulary/colors.js";
+import { SPECIAL_COLOR_NAMES } from "../vocabulary/colors.js";
 import { DISCARD } from "../report.js";
-import { BARE_VALUE } from "./result.js";
+import { BARE_VALUE, joinRoot } from "./build.js";
 import { resolveUtility } from "./index.js";
 import { parseUtility } from "./parser.js";
 import { ROOT_GROUPS } from "./roots/index.js";
@@ -62,11 +61,6 @@ function scaleValues(scale: Readonly<Record<string, unknown>>): string[] {
 	return Object.keys(scale).map((key) => (key === BARE_SCALE_KEY ? BARE_VALUE : key));
 }
 
-/** A root and a value part joined into a class; an empty value is the bare root. */
-function joinClassName(root: string, value: string): string {
-	return value === BARE_VALUE ? root : `${root}-${value}`;
-}
-
 /** Numbers within every bounded space (a weight is 1 to 1000, an opacity 0 to
  *  100) that no sample list holds, so a hit is the space's and not a sample's. */
 const UNSAMPLED_NUMBERS = ["1", "7", "37", "99"];
@@ -76,9 +70,8 @@ const UNSAMPLED_NUMBERS = ["1", "7", "37", "99"];
 const openSpaceOf = ({ kinds }: ValueSpaceSpec): OpenSpace =>
 	kinds.includes("spacing") || kinds.includes("rounded") ? "spacing" : "number";
 
-/** Root → value spaces to try, one row per root (utilities/roots/). Every
- *  PREFIX_DISPATCH root is present by construction — both maps are built
- *  from the same rows. */
+/** Root → value spaces to try, one row per root. Every root the dispatch reads
+ *  is present by construction — both maps are built from the same rows. */
 export const UTILITY_VALUE_SPACES: ReadonlyMap<string, ValueSpaceSpec> = new Map(
 	ROOT_GROUPS.flatMap(({ roots, spec }) =>
 		roots.map((root): [string, ValueSpaceSpec] => [root, spec]),
@@ -99,7 +92,7 @@ function candidateValues(kind: ValueSpaceKind, theme: ResolvedTheme): string[] {
 				out.push(name);
 				for (const stop of COLOR_STOPS) out.push(`${name}-${stop}`);
 			}
-			out.push(...Object.keys(SPECIAL_COLORS));
+			out.push(...SPECIAL_COLOR_NAMES);
 			return out;
 		}
 		case "spacing":
@@ -116,11 +109,6 @@ function candidateValues(kind: ValueSpaceKind, theme: ResolvedTheme): string[] {
 			// Named @weight tokens plus the nine standard numeric steps, so
 			// completions offer font-100..font-900 with no theme at all.
 			return [...scaleValues(theme.weights), ...WEIGHT_STEPS];
-		// Named @rounded radii plus the spacing multiples, the way @weight pairs
-		// its tokens with the numeric steps. Without the names, `rounded-roof`
-		// compiles but is offered by neither completions nor generated types.
-		case "rounded":
-			return [...scaleValues(theme.radii), ...RADIUS_SAMPLES];
 		case "animation":
 			return scaleValues(theme.animations);
 		case "duration":
@@ -129,10 +117,16 @@ function candidateValues(kind: ValueSpaceKind, theme: ResolvedTheme): string[] {
 			return [...INT_SAMPLES];
 		case "percent":
 			return [...PERCENT_SAMPLES];
-		default:
-			// Every other kind is a flat scale, named after its directive, and
-			// offers the names the theme declares.
-			return scaleValues(theme[FLAT_SCALES[kind].field]);
+		default: {
+			// Every other kind is a theme scale named after its directive, and
+			// offers the names the theme declares: a flat scale, or `@rounded`'s
+			// radii with the spacing multiples a radius also reads, the way @weight
+			// pairs its tokens with the numeric steps. Without the names,
+			// `rounded-roof` compiles but is offered by neither completions nor
+			// generated types.
+			const names = scaleValues(scaleRecord(theme, kind));
+			return kind === "rounded" ? [...names, ...RADIUS_SAMPLES] : names;
+		}
 	}
 }
 
@@ -203,8 +197,8 @@ export function enumerateClassNames(theme: ResolvedTheme): ClassEnumeration {
 		}
 	}
 
-	// Statics come from the families' own tables and nothing else
-	// (utilities/statics.ts), never from the generated `ri()` claim table: the
+	// Statics come from the families' own tables and nothing else, never from
+	// the generated `ri()` claim table: the
 	// merge parity walk reads this enumeration, so a class listed only for its
 	// claim row would drop out of the walk when that row is deleted, rather than
 	// fail it.
@@ -218,12 +212,12 @@ export function enumerateClassNames(theme: ResolvedTheme): ClassEnumeration {
 			// named `@weight` token alone does not make the weights a number.
 			let opened = false;
 			const offer = (value: string, kind: EnumeratedClass["kind"]) => {
-				if (emit(joinClassName(root, value), kind, root) && INTEGER_RE.test(value)) opened = true;
+				if (emit(joinRoot(root, value), kind, root) && INTEGER_RE.test(value)) opened = true;
 			};
 			for (const kind of spec.kinds) {
 				for (const value of candidateValues(kind, theme)) offer(value, kind);
 			}
-			// Joined, not concatenated: the empty keyword (result.ts `BARE_VALUE`) is the
+			// Joined, not concatenated: the empty keyword ({@link BARE_VALUE}) is the
 			// bare root, which is how a family whose resolver answers a name with no
 			// value at all — `ring`, `grayscale` — lists that form.
 			for (const keyword of spec.keywords ?? []) offer(keyword, "keywords");

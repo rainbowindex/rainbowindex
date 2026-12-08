@@ -5,18 +5,17 @@
  * and the configs the frameworks' own templates write.
  */
 
-import { mkdirSync, readFileSync, utimesSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { stylesheetKind } from "../helpers/entry-kind.js";
 import { inlineDirectiveImports } from "../../src/project/imports.js";
 import { createNodeImportResolver } from "../../src/project/resolve-import.js";
 import { type ImportResolver, isImportMiss } from "../../src/project/resolver.js";
+import { stylesheetKind } from "../helpers/entry.js";
 import { posixRelative } from "../helpers/paths.js";
 import { BRAND_THEME, BRAND_COLOR } from "../helpers/fixture-css.js";
-import { testProject, write } from "../helpers/test-project.js";
-
-const json = (value: unknown): string => JSON.stringify(value, null, 2);
+import { rewrite, testProject, write } from "../helpers/test-project.js";
+import { json, TSCONFIG_SRC_PATHS, tsconfigPaths } from "../helpers/fixture-configs.js";
 
 let dir: string;
 beforeEach(() => {
@@ -47,7 +46,7 @@ describe("createNodeImportResolver — a throw", () => {
 	it("is a miss, when it comes from the caller's `onAliasConfigs`", () => {
 		const entry = write(dir, "src/index.css", "");
 		write(dir, "src/a.css", ".a{}");
-		write(dir, "tsconfig.json", json({ compilerOptions: { paths: { "@/*": ["./src/*"] } } }));
+		write(dir, "tsconfig.json", TSCONFIG_SRC_PATHS);
 		const resolve = createNodeImportResolver({
 			cwd: dir,
 			onAliasConfigs: () => {
@@ -77,7 +76,7 @@ describe("createNodeImportResolver — paths and packages", () => {
 		write(
 			dir,
 			"node_modules/preset-pkg/package.json",
-			JSON.stringify({ name: "preset-pkg", exports: { "./theme.css": "./dist/theme.css" } }),
+			json({ name: "preset-pkg", exports: { "./theme.css": "./dist/theme.css" } }),
 		);
 		write(dir, "node_modules/preset-pkg/dist/theme.css", BRAND_COLOR);
 		const resolve = createNodeImportResolver({ cwd: dir });
@@ -144,11 +143,7 @@ describe("createNodeImportResolver — paths and packages", () => {
 describe("createNodeImportResolver — aliases", () => {
 	it("opens the first target that is there, and marks it the project's own", () => {
 		const entry = write(dir, "src/index.css", "");
-		write(
-			dir,
-			"tsconfig.json",
-			json({ compilerOptions: { paths: { "@/*": ["./generated/*", "./src/*"] } } }),
-		);
+		write(dir, "tsconfig.json", tsconfigPaths({ "@/*": ["./generated/*", "./src/*"] }));
 		const tokens = write(dir, "src/styles/tokens.css", BRAND_COLOR);
 		const read = createNodeImportResolver({ cwd: dir })("@/styles/tokens.css", entry);
 		expect(read).toEqual({
@@ -160,11 +155,7 @@ describe("createNodeImportResolver — aliases", () => {
 
 	it("lets an alias shadow a package, and falls through to the package when the alias opens nothing", () => {
 		const entry = write(dir, "src/index.css", "");
-		write(
-			dir,
-			"tsconfig.json",
-			json({ compilerOptions: { paths: { "theme/*": ["./src/theme/*"] } } }),
-		);
+		write(dir, "tsconfig.json", tsconfigPaths({ "theme/*": ["./src/theme/*"] }));
 		write(dir, "node_modules/theme/package.json", json({ name: "theme" }));
 		write(dir, "node_modules/theme/tokens.css", "/* the package's */");
 		write(dir, "node_modules/theme/base.css", "/* the package's base */");
@@ -179,7 +170,7 @@ describe("createNodeImportResolver — aliases", () => {
 
 	it("never maps a relative path or a path from the root, whatever `paths` says", () => {
 		const entry = write(dir, "src/index.css", "");
-		write(dir, "tsconfig.json", json({ compilerOptions: { paths: { "*": ["./elsewhere/*"] } } }));
+		write(dir, "tsconfig.json", tsconfigPaths({ "*": ["./elsewhere/*"] }));
 		write(dir, "elsewhere/tokens.css", "/* mapped */");
 		const own = write(dir, "src/tokens.css", "/* own */");
 		const resolve = createNodeImportResolver({ cwd: dir });
@@ -223,11 +214,7 @@ describe("createNodeImportResolver — aliases", () => {
 
 	it("stops at an alias target over the size limit rather than opening a package instead", () => {
 		const entry = write(dir, "src/index.css", "");
-		write(
-			dir,
-			"tsconfig.json",
-			json({ compilerOptions: { paths: { "theme/*": ["./src/theme/*"] } } }),
-		);
+		write(dir, "tsconfig.json", tsconfigPaths({ "theme/*": ["./src/theme/*"] }));
 		write(dir, "src/theme/tokens.css", `/*${"x".repeat(5 * 1024 * 1024)}*/`);
 		write(dir, "node_modules/theme/package.json", json({ name: "theme" }));
 		write(dir, "node_modules/theme/tokens.css", "/* the package's */");
@@ -245,7 +232,7 @@ describe("createNodeImportResolver — aliases", () => {
 			"src/components/card.css",
 			'@import "@/styles/app.css";\n.card { color: red; }\n',
 		);
-		write(dir, "tsconfig.json", json({ compilerOptions: { paths: { "@/*": ["./src/*"] } } }));
+		write(dir, "tsconfig.json", TSCONFIG_SRC_PATHS);
 		write(dir, "src/styles/app.css", BRAND_THEME);
 		const kind = stylesheetKind({
 			css: readFileSync(card, "utf8"),
@@ -258,7 +245,7 @@ describe("createNodeImportResolver — aliases", () => {
 
 	it("keeps an aliased file's comments, as it keeps any of the project's own — a `ri-disable` among them", () => {
 		const entry = write(dir, "src/index.css", "");
-		write(dir, "tsconfig.json", json({ compilerOptions: { paths: { "@/*": ["./src/*"] } } }));
+		write(dir, "tsconfig.json", TSCONFIG_SRC_PATHS);
 		write(dir, "src/tokens.css", `/* ri-disable RI-1106 */\n${BRAND_COLOR}`);
 		write(dir, "node_modules/pkg/package.json", json({ name: "pkg" }));
 		write(
@@ -276,19 +263,11 @@ describe("createNodeImportResolver — aliases", () => {
 
 	it("reads an edited tsconfig on the next import", () => {
 		const entry = write(dir, "src/index.css", "");
-		write(dir, "tsconfig.json", json({ compilerOptions: { paths: { "@/*": ["./src/*"] } } }));
+		write(dir, "tsconfig.json", TSCONFIG_SRC_PATHS);
 		const first = write(dir, "src/tokens.css", "");
 		const second = write(dir, "lib/tokens.css", "");
 		expect(fileOf(createNodeImportResolver({ cwd: dir })("@/tokens.css", entry))?.path).toBe(first);
-		// A different size, and so a different file for any mtime resolution.
-		write(
-			dir,
-			"tsconfig.json",
-			json({ compilerOptions: { paths: { "@/*": ["./lib/*"] } }, extra: 1 }),
-		);
-		const stamp = new Date(Date.now() + 5_000);
-		// Moved forward explicitly: two writes inside one mtime tick look like none.
-		utimesSync(join(dir, "tsconfig.json"), stamp, stamp);
+		rewrite(dir, "tsconfig.json", tsconfigPaths({ "@/*": ["./lib/*"] }));
 		expect(fileOf(createNodeImportResolver({ cwd: dir })("@/tokens.css", entry))?.path).toBe(
 			second,
 		);

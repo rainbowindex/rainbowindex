@@ -1,42 +1,44 @@
 /**
- * A directive's body, read once by its row's grammar before the row sees it:
- * the one place a body is scanned, its utility blocks lifted out, its removals
- * taken out and its keys normalized, so every row reads entries in the one
- * shape. The resolver reads every entries body through it (resolver.ts).
+ * A directive's body, read as entries by its grammar: scanned, its utility
+ * blocks lifted out, its removals taken out and its keys normalized, so every
+ * row reads entries in the one shape.
+ *
+ * Invariants: a body reader never meets a removal or a lifted block, and a key
+ * reaches it in the one spelling the theme holds (`--DEFAULT` is `DEFAULT`).
  */
 
 import type { Place } from "../css/comments.js";
-import type { CustomUtility } from "../theme/resolved-theme.js";
 import { scaleKeyOf } from "../theme/scales.js";
 import { removalRefused } from "./entries/policy.js";
 import { type BodyEntry, scanEntries } from "./entries/scan.js";
 import type { BodySpec, Removal } from "./foundation.js";
 import type { BodyReport } from "./report.js";
-import { extractUtilityBlocks } from "./utility.js";
+import { extractUtilityBlocks, type LiftedUtility } from "./utility.js";
 
-/** A directive's body as its row reads it. */
-export interface DirectiveBody {
+/** A body read as entries: what a {@link BodySpec} takes of it. */
+export interface DirectiveEntries {
 	/** The entries the row reads, in source order: no utility block, no removal. */
-	readonly entries: BodyEntry[];
+	readonly entries: readonly BodyEntry[];
 	/** The names the body removes (`name: initial`), in order, where the row takes removals. */
-	readonly removals: Removal[];
+	readonly removals: readonly Removal[];
 	/** The utilities its colon-less blocks define, where the row's names feed one class family. */
-	readonly utilities: CustomUtility[];
+	readonly utilities: readonly LiftedUtility[];
 }
 
+/** A body that states nothing. */
+const NO_ENTRIES: DirectiveEntries = { entries: [], removals: [], utilities: [] };
+
 /**
- * Read a directive's body by `spec`'s grammar: its comments stripped (`read`,
- * the body's text and where each offset of it stands), its entries scanned,
- * its utility blocks lifted out, and its removals taken out, each one reported
- * where the body takes none — then held to the body's `cap`. A body that is
- * not entries is handed to its row as text, read by nothing here.
+ * Read a body by `spec`'s grammar: its entries scanned, its utility blocks
+ * lifted out, and its removals taken out, each one reported where the body
+ * takes none — then held to the body's `cap`.
  */
 export function readDirectiveBody(
 	spec: BodySpec,
 	{ text, place }: { readonly text: string; readonly place: Place },
 	report: BodyReport,
-): DirectiveBody {
-	if (text === "") return { entries: [], removals: [], utilities: [] };
+): DirectiveEntries {
+	if (text === "") return NO_ENTRIES;
 	const scanned = scanEntries(text, spec.grammar, place);
 	// Utility blocks come out before the directive's own reader runs, so each
 	// grammar still sees only the entries it understands.
@@ -44,8 +46,7 @@ export function readDirectiveBody(
 		spec.utilityBlocks === null
 			? { kept: [...scanned], utilities: [] }
 			: extractUtilityBlocks(scanned, spec.utilityBlocks, report);
-	// A removal is the resolver's to take out: a row that takes them merges them,
-	// and one that takes none never sees one.
+	// A row that takes removals merges them, and one that takes none never sees one.
 	const removals: Removal[] = [];
 	const kept: BodyEntry[] = [];
 	for (const entry of entries) {
@@ -63,10 +64,9 @@ export function readDirectiveBody(
 
 /**
  * `entry` with its key as the theme holds it: `--DEFAULT`, the spelling every
- * formatter keeps, is the bare key `DEFAULT` (theme/scales.ts). The one place a
- * body's keys are normalized, before any row reads them, so the key rules
- * (RI-1038), `@rounded`'s `--` options, the merge and its removals all meet
- * the bare key in one spelling.
+ * formatter keeps, is the bare key `DEFAULT` (theme/scales.ts). Normalized
+ * before any row reads it, so the key rules (RI-1038), `@rounded`'s `--`
+ * options, the merge and its removals all meet the bare key in one spelling.
  */
 function withThemeKey(entry: BodyEntry): BodyEntry {
 	switch (entry.kind) {

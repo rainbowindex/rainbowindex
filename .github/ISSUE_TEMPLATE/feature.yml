@@ -10,8 +10,9 @@ body:
         familiarity. A proposal that trades one of those away needs to say what
         it buys.
 
-        It is not a component library and ships no default scales — "Tailwind
-        has it" is not on its own a reason for it to exist here.
+        It is not a component library, and it ships as few tokens as it can:
+        a scale is what your directives put in it. "Tailwind has it" is not on
+        its own a reason for it to exist here.
 
   - type: textarea
     id: problem

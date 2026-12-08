@@ -27,7 +27,8 @@ function parensAtCommas(text: string): number[] {
 			depths.push(parens);
 			return false;
 		},
-		{ ...VALUE_TEXT, stops: stopsAt(",") },
+		VALUE_TEXT,
+		{ stops: stopsAt(",") },
 	);
 	return depths;
 }

@@ -12,11 +12,14 @@
  * which holds the two readings' diagnostics to the same parity as their
  * values: the editor and the build must report the same problems, the editor
  * alone saying where. Read a diagnostic's place with `spanText` (spans.ts).
+ *
+ * A complexity guard, which times one reading against another, reads through
+ * {@link buildClasses}: the build's reading alone, with none of the parity
+ * the rest of the kit proves on every input.
  */
 
 import { expect } from "vitest";
-import type { Diagnostic } from "../../src/diagnostics.js";
-import { collect } from "../../src/report.js";
+import { authoredCandidates } from "../../src/scanner/candidates.js";
 import {
 	extractClassCandidates,
 	extractClassesFromSource,
@@ -29,12 +32,12 @@ import {
 } from "../../src/scanner/helper-names.js";
 import type { CandidateOrigin, ClassCandidate } from "../../src/scanner/sinks.js";
 import { MAX_LINE_LENGTH } from "../../src/scanner/token-grammar.js";
-import { type Heard, heard } from "./diagnostics.js";
+import { hearing, type Said } from "./diagnostics.js";
 
 /**
  * The span contract every candidate keeps, which is what the editor acts on:
- * the source slice is the value, and a candidate's `list` holds it. A group
- * member's span is `@apply`'s alone (__tests__/editor/apply-statements.test.ts).
+ * the source slice is the value, and a candidate's `list` holds it. (A group
+ * member's span is `@apply`'s alone, and is not read here.)
  */
 function expectSpanInvariants(input: SourceExtractionInput, candidates: ClassCandidate[]): void {
 	for (const candidate of candidates) {
@@ -44,14 +47,15 @@ function expectSpanInvariants(input: SourceExtractionInput, candidates: ClassCan
 	}
 }
 
-/** One file as both readings read it, and what they reported. */
-export interface FileReading extends Heard {
+/**
+ * One file as both readings read it, and what they reported: the editor's
+ * diagnostics, each with the span it points at (or null).
+ */
+export interface FileReading extends Said {
 	/** The editor's candidates, as {@link candidatesOf} answers them. */
 	readonly candidates: ClassCandidate[];
 	/** The build's class set. */
 	readonly classes: ReadonlySet<string>;
-	/** The editor's diagnostics, each with the span it points at (or null). */
-	readonly found: readonly Diagnostic[];
 }
 
 /**
@@ -64,11 +68,11 @@ export interface FileReading extends Heard {
  *     expect(spanText(content, found[0])).toBe(group);
  */
 export function readFile(input: SourceExtractionInput): FileReading {
-	const build = collect();
-	const classes = extractClassesFromSource(input, build);
-	const editor = collect();
-	const candidates = extractClassCandidates(input, editor);
-	expect(new Set(candidates.map((c) => c.value))).toEqual(classes);
+	const build = hearing((report) => extractClassesFromSource(input, report));
+	const { value: candidates, ...editor } = hearing((report) =>
+		extractClassCandidates(input, report),
+	);
+	expect(new Set(candidates.map((c) => c.value))).toEqual(build.value);
 	expectSpanInvariants(input, candidates);
 	expect(editor.found, "the build and the editor report the same problems").toEqual(build.found);
 	for (const { message, span } of editor.found) {
@@ -76,7 +80,7 @@ export function readFile(input: SourceExtractionInput): FileReading {
 		const [start, end] = span;
 		expect(0 <= start && start <= end && end <= input.content.length, message).toBe(true);
 	}
-	return { candidates, classes, found: editor.found, ...heard(editor) };
+	return { candidates, classes: build.value, ...editor };
 }
 
 /**
@@ -88,9 +92,21 @@ export function candidatesOf(input: SourceExtractionInput): ClassCandidate[] {
 	return readFile(input).candidates;
 }
 
-/** The build's class set for one file, as a list. */
-export function classesOf(path: string, content: string): string[] {
-	return [...extractClassesFromSource({ path, content })];
+/**
+ * The build's class set for one file, as a list, read through {@link readFile}:
+ * so it holds the editor's reading to the same values, spans and problems.
+ */
+export function classesOf(input: SourceExtractionInput): string[] {
+	return [...readFile(input).classes];
+}
+
+/**
+ * The build's class set for one file, and nothing else: no parity check, no
+ * span contract, what it reported thrown away. For complexity guards only,
+ * which time one reading; every other test reads through {@link readFile}.
+ */
+export function buildClasses(input: SourceExtractionInput): ReadonlySet<string> {
+	return extractClassesFromSource(input);
 }
 
 /** The first candidate whose value is `value`; failing, named, when there is none. */
@@ -140,7 +156,7 @@ export function pastLineLimit(unit = "x"): string {
  * it: in a class attribute where the dialect writes markup or JSX, and as a
  * helper call's argument where it is script alone.
  */
-export interface Dialect {
+export interface FileKind {
 	/** A path of the type, which is what the scanner reads the dialect from. */
 	readonly path: string;
 	/** A whole file holding `classes` as its one class list. */
@@ -149,17 +165,17 @@ export interface Dialect {
 	readonly origin: CandidateOrigin;
 }
 
-const markup = (path: string): Dialect => ({
+const markup = (path: string): FileKind => ({
 	path,
 	classList: (classes) => `<div class="${classes}"></div>\n`,
 	origin: "attribute",
 });
-const jsx = (path: string): Dialect => ({
+const jsx = (path: string): FileKind => ({
 	path,
 	classList: (classes) => `export const A = () => <div className="${classes}" />;\n`,
 	origin: "attribute",
 });
-const script = (path: string): Dialect => ({
+const script = (path: string): FileKind => ({
 	path,
 	classList: (classes) => `export const a = cn("${classes}");\n`,
 	origin: "helper",
@@ -185,7 +201,7 @@ export const DIALECTS = {
 	mdx: { ...jsx("/app/page.mdx"), classList: (classes) => `<div className="${classes}" />\n` },
 	ts: script("/app/ui.ts"),
 	js: script("/app/ui.js"),
-} as const satisfies Readonly<Record<string, Dialect>>;
+} as const satisfies Readonly<Record<string, FileKind>>;
 
 /**
  * A helper the scanner reads by its name (scanner/helper-names.ts), called the
@@ -255,9 +271,8 @@ export interface Binding {
 
 /**
  * The class bindings every suite about one asks, each property of its own over
- * the one list: the origins they give (origins.test.ts), and that their
- * bracketed expressions are no class with whitespace in it
- * (bracket-whitespace-warning.test.ts).
+ * the one list — the origins they give, that their bracketed expressions are
+ * no class with whitespace in it.
  */
 export const BINDINGS: readonly Binding[] = [
 	{
@@ -333,13 +348,25 @@ export const PATH_DATA = "M9.9,9.9c-.3-.1-.5-.2";
 /** What a row says of one value: its origin, `"absent"`, or `"read"` for present with any origin. */
 export type Reading = OriginAt | "read";
 
-/** A file, and what reading it gives each value it names. */
+/**
+ * A file, and what reading it gives each value it names; and, where the row is
+ * about them, what the editor's checks take of it (`authoredCandidates`,
+ * src/scanner/candidates.ts): the helper each named class is read as an
+ * argument of, and which of the named values are authored.
+ */
 export interface ReadingRow extends SourceExtractionInput {
 	readonly values: Readonly<Record<string, Reading>>;
+	/** Value → the helper an authored candidate of it was read as an argument of. */
+	readonly helpers?: Readonly<Record<string, string>>;
+	/** The named values the authored reading keeps, in the order `values` names them. */
+	readonly authored?: readonly string[];
 }
 
-/** Assert what `row` says of each value it names, read through {@link originsAt}. */
-export function expectReading({ values, ...input }: ReadingRow): void {
+/**
+ * Assert what `row` says of each value it names, read through {@link originsAt},
+ * and its `helpers` and `authored` where it gives them.
+ */
+export function expectReading({ values, helpers, authored, ...input }: ReadingRow): void {
 	const names = Object.keys(values);
 	const found = originsAt(input, names);
 	const read = Object.fromEntries(
@@ -349,6 +376,42 @@ export function expectReading({ values, ...input }: ReadingRow): void {
 		}),
 	);
 	expect(read).toEqual(values);
+	if (helpers === undefined && authored === undefined) return;
+	const candidates = authoredCandidates(input);
+	if (helpers !== undefined) {
+		const named = Object.fromEntries(
+			candidates.flatMap(({ value, helperName }) =>
+				helperName === undefined ? [] : [[value, helperName] as const],
+			),
+		);
+		expect(named, "the helper each class is read as an argument of").toMatchObject(helpers);
+	}
+	if (authored !== undefined) {
+		const kept = new Set(candidates.map(({ value }) => value));
+		expect(
+			names.filter((name) => kept.has(name)),
+			"the named values authored",
+		).toEqual(authored);
+	}
+}
+
+/** Each of `values` read with any origin: a row's values where the row is about the class set. */
+export function read(...values: readonly string[]): Record<string, Reading> {
+	return Object.fromEntries(values.map((value) => [value, "read"]));
+}
+
+/**
+ * A row per dialect ({@link DIALECTS}), named `in .<extension>`: the class
+ * list `list` written where the dialect writes one, holding `values`.
+ */
+export function everyDialect(
+	list: string,
+	values: Readonly<Record<string, Reading>>,
+): [string, ReadingRow][] {
+	return EACH_DIALECT.map(([name, { path, classList }]) => [
+		`in .${name}`,
+		{ path, content: classList(list), values },
+	]);
 }
 
 /** `kept` read with any origin and `dropped` absent: a kept/dropped row's values. */

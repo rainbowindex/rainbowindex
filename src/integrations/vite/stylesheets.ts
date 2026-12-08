@@ -5,11 +5,12 @@
  */
 
 import { readFile } from "node:fs/promises";
-import { relative } from "node:path";
+import { displayPath } from "../../cli/paths.js";
+import { diagnostic } from "../../diagnostics.js";
 import { hasRIActivation } from "../../directives/activation.js";
 import { stylesheetsOnDisk } from "../../project/css-files.js";
-import { slashes } from "../../paths.js";
-import type { ReportOf } from "../../report.js";
+import type { Report, ReportOf } from "../../report.js";
+import { compareCodeUnits } from "../../text.js";
 
 /**
  * Every activating CSS file under `root`: the plugin's one walk of the tree,
@@ -30,9 +31,28 @@ export async function activatingStylesheets(
 	return read.filter((file) => file !== null);
 }
 
-/** `file` as the plugin names it to the author: relative to `root`, with `/` on every platform. */
-export function rootRelative(root: string, file: string): string {
-	return slashes(relative(root, file));
+/**
+ * Say which stylesheets activate Rainbow Index, as the dev server does once it
+ * listens: each from `root`, sorted, through `info` — or RI-1602 when there is
+ * none, which is about no stylesheet, so no `ri-disable` can silence it.
+ */
+export function sayStylesheets(
+	root: string,
+	stylesheets: Iterable<string>,
+	info: (line: string) => void,
+	report: Report,
+): void {
+	const files = [...stylesheets].sort(compareCodeUnits);
+	if (files.length === 0) {
+		report.report(
+			diagnostic(
+				"RI-1602",
+				`The Vite plugin is registered, but no CSS entry with \`@import "rainbowindex"\` was found under ${root}. Create one, such as src/index.css, import it from your app entry and restart the dev server. Or run \`rainbowindex init\`.`,
+			),
+		);
+		return;
+	}
+	info(`CSS entries: ${files.map((file) => displayPath(root, file)).join(", ")}`);
 }
 
 /**

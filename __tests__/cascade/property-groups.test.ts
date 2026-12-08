@@ -8,18 +8,17 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { PROPERTY_GROUPS } from "../../src/cascade/property-groups.js";
+import { GROUPED_PROPERTIES, PROPERTY_GROUPS } from "../../src/cascade/property-groups.js";
 import { SLOT_READERS } from "../../src/cascade/slot-readers.generated.js";
 import { enumerateClassNames } from "../../src/utilities/enumerate.js";
 import type { CSSDeclaration, UtilityNestedBlock } from "../../src/utilities/result.js";
-import { PREFIX_DISPATCH } from "../../src/utilities/index.js";
 import { FAMILY_PROBE_VALUES } from "../../src/utilities/custom-probes.js";
 import { SHORTHANDS } from "../../src/vocabulary/properties.js";
-import { ACTIVATE } from "../helpers/test-project.js";
 import { cascadeKeyOf } from "../helpers/cascade.js";
-import { readRepoFile } from "../helpers/repo.js";
+import { expectAscending } from "../helpers/order.js";
 import { declsOf, resolveClass } from "../helpers/resolve.js";
-import { readTheme } from "../helpers/theme.js";
+import { rootClasses } from "../helpers/roots.js";
+import { presetTheme } from "../helpers/shipped-styles.js";
 
 /**
  * Every property a built-in class emits, with a class that emits it: the
@@ -29,21 +28,24 @@ import { readTheme } from "../helpers/theme.js";
  * the probes: the infix writes properties no logical class does.
  */
 function emittedProperties(): Map<string, string> {
-	const { theme } = readTheme(
-		`${ACTIVATE}${readRepoFile("src/styles/tailwind.css")}\n@fluid { min: 20rem; max: 80rem; }\n@fluid card { min: 20rem; max: 60rem; }`,
+	const theme = presetTheme(
+		"@fluid { min: 20rem; max: 80rem; }\n@fluid card { min: 20rem; max: 60rem; }",
 	);
-	const names = new Set(
-		enumerateClassNames(theme)
-			.classes.filter((c) => c.kind !== "custom")
-			.map((c) => c.name),
-	);
+	const enumerated = enumerateClassNames(theme)
+		.classes.filter((c) => c.kind !== "custom")
+		.map((c) => c.name);
 	const shapes = ["[3px]", "[50%]", "[1.5]", "[45deg]", "[red]", "(--x)", "[url(/a.png)]"];
-	for (const root of PREFIX_DISPATCH.keys()) {
-		for (const value of [...FAMILY_PROBE_VALUES, ...shapes, "[0_1px_2px_red]", "[to_bottom]"]) {
-			names.add(`${root}-${value}`);
-		}
-		for (const value of FAMILY_PROBE_VALUES) names.add(`${root}-physical-${value}`);
-	}
+	const values = [
+		...FAMILY_PROBE_VALUES,
+		...shapes,
+		"[0_1px_2px_red]",
+		"[to_bottom]",
+		...FAMILY_PROBE_VALUES.map((value) => `physical-${value}`),
+	];
+	const names = new Set([
+		...enumerated.flatMap((name) => [name, `-${name}`]),
+		...rootClasses(values, { signed: true }),
+	]);
 	const emitted = new Map<string, string>();
 	const visit = (
 		name: string,
@@ -55,10 +57,8 @@ function emittedProperties(): Map<string, string> {
 		for (const block of nested) visit(name, block.declarations, block.nested);
 	};
 	for (const name of names) {
-		for (const signed of [name, `-${name}`]) {
-			const { result } = resolveClass(signed, theme);
-			if (result !== null) visit(signed, result.declarations, result.nested);
-		}
+		const { result } = resolveClass(name, theme);
+		if (result !== null) visit(name, result.declarations, result.nested);
 	}
 	return emitted;
 }
@@ -73,6 +73,12 @@ describe("PROPERTY_GROUPS", () => {
 		expect(emitted.size).toBeGreaterThan(300);
 		const missing = [...emitted].filter(([property]) => !(property in PROPERTY_GROUPS));
 		expect(missing.map(([property, name]) => `${property} (${name})`)).toEqual([]);
+	});
+
+	it("writes each property in one group", () => {
+		// A property written twice would take the later group silently.
+		const written = GROUPED_PROPERTIES.flat();
+		expect(written.filter((property, i) => written.indexOf(property) !== i)).toEqual([]);
 	});
 
 	it("puts `all` before every other property", () => {
@@ -113,14 +119,24 @@ describe("PROPERTY_GROUPS", () => {
 		expect(cascadeKeyOf(physical)).toEqual(cascadeKeyOf(["scroll-margin-inline-start"]));
 	});
 
-	it.each([
-		["position", "display", "position comes before display"],
-		["display", "width", "sizing comes after layout"],
-		["background-color", "padding", "background comes before padding"],
-		["padding", "font-size", "typography comes after padding"],
-		["opacity", "transition", "transitions come after effects"],
-	])("orders %s before %s: %s", (earlier, later) => {
-		expect(PROPERTY_GROUPS[earlier]).toBeLessThan(PROPERTY_GROUPS[later]);
+	it("orders the families as Tailwind does", () => {
+		expectAscending(
+			[
+				"position",
+				"display", // layout after position
+				"width", // sizing after layout
+				"background-color",
+				"padding", // background before padding
+				"font-size", // typography after padding
+				"-webkit-font-smoothing",
+				"list-style-type", // a list's marker apart from the font
+				"opacity",
+				"transition", // transitions after effects
+				"border-spacing",
+				"isolation", // compositing apart from table layout
+			],
+			(a, b) => PROPERTY_GROUPS[a] - PROPERTY_GROUPS[b],
+		);
 	});
 
 	it("gives a slot the lowest group of what reads it, but where the table says why not", () => {
@@ -140,9 +156,7 @@ describe("PROPERTY_GROUPS", () => {
 			.map(([slot]) => slot);
 		expect(differs.filter((slot) => !apart(slot))).toEqual([]);
 		// And it writes no slot its readers already place.
-		const written = [
-			...readRepoFile("src/cascade/property-groups.ts").matchAll(/^\t"(--ri-[\w-]+)":/gm),
-		].map(([, slot]) => slot);
+		const written = GROUPED_PROPERTIES.flat().filter((property) => property.startsWith("--ri-"));
 		const read = new Set(placed.map(([slot]) => slot));
 		expect(written.filter((slot) => read.has(slot) && !differs.includes(slot))).toEqual([]);
 	});

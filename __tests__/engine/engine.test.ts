@@ -7,9 +7,10 @@
 
 import { describe, expect, it } from "vitest";
 import { createCompiler } from "../../src/engine/index.js";
+import { collapse } from "../helpers/compiled-css.js";
 import { lowered } from "../helpers/css-parse.js";
 import { codesOf, throwsDiagnostic, withCode } from "../helpers/diagnostics.js";
-import { compileClasses, rulesOf } from "../helpers/rules.js";
+import { compileClasses } from "../helpers/rules.js";
 import { withFixtures } from "../helpers/theme.js";
 
 /** The fixture palettes and scales: the colours and breakpoints the classes below read. */
@@ -97,19 +98,15 @@ describe("the order of the rules", () => {
 	it("is the cascade order, whatever order the classes came in", () => {
 		// Layout, then spacing, then colour.
 		const order = [".flex", ".p-4", ".text-error-500"];
-		expect(
-			compileClasses(["text-error-500", "flex", "p-4"], theme).rules.map((r) => r.selector),
-		).toEqual(order);
-		expect(
-			compileClasses(["p-4", "text-error-500", "flex"], theme).rules.map((r) => r.selector),
-		).toEqual(order);
+		expect(compileClasses(["text-error-500", "flex", "p-4"], theme).selectors).toEqual(order);
+		expect(compileClasses(["p-4", "text-error-500", "flex"], theme).selectors).toEqual(order);
 	});
 });
 
 describe("a bare string", () => {
 	it("is split at whitespace, not iterated per character", () => {
-		const { rules } = compileClasses("flex  p-4\n\thover:underline", theme);
-		expect(rules.map((r) => r.selector)).toEqual([".flex", ".p-4", ".hover\\:underline:hover"]);
+		const { selectors } = compileClasses("flex  p-4\n\thover:underline", theme);
+		expect(selectors).toEqual([".flex", ".p-4", ".hover\\:underline:hover"]);
 	});
 
 	it("compiles to nothing when it is empty or only whitespace", () => {
@@ -123,7 +120,7 @@ describe("CompilationResult", () => {
 	// `@property` blocks among the other sections itself, so each is carried
 	// apart from the others rather than pre-rendered into one string.
 	it("carries each class's rule", () => {
-		const css = rulesOf(compileClasses(["flex", "p-4"], theme));
+		const { css } = compileClasses(["flex", "p-4"], theme);
 		expect(css).toContain(".flex");
 		expect(css).toContain(".p-4");
 	});
@@ -162,6 +159,13 @@ describe("a compiler", () => {
 		);
 	});
 
+	it("reads every class as authored when the caller names none", () => {
+		const compiler = createCompiler();
+		expect(codesOf(compiler.compile(["p-[1px;2px]"], theme))).toEqual(["RI-1002"]);
+		const authored = new Set(["flex"]);
+		expect(codesOf(compiler.compile(["p-[1px;2px]"], theme, { authored }))).toEqual([]);
+	});
+
 	it("keeps what each call compiled and reported to that call's result", () => {
 		// Two compilers against one theme share its per-class memo by design
 		// (engine/class-entry.ts); a result holds its own classes and warnings only.
@@ -175,11 +179,11 @@ describe("a compiler", () => {
 });
 
 describe("a class's child rules", () => {
-	/** The emitted stylesheet with nesting flattened, as a browser resolves it. */
+	/** The emitted stylesheet with nesting flattened, as a browser resolves it, whitespace collapsed. */
 	function flattened(classNames: string[]): string {
 		const code = compileClasses(classNames, theme).css;
 		// Chrome 100 predates CSS nesting, so lightningcss has to resolve `&`.
-		return lowered(code, { chrome: 100 << 16 }).replace(/\s+/g, " ");
+		return collapse(lowered(code, { chrome: 100 << 16 }));
 	}
 
 	it("add no specificity, so a class on the child wins", () => {

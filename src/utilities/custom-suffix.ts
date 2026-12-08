@@ -2,12 +2,13 @@
  * What a custom utility's class adds to its expanded body: the suffix, written
  * wherever the body reads `var(--value)`, and the `/alpha`, written into every
  * colour slot the body reads. Both return a copy: the expanded body is the
- * cascade's (cascade/custom-body.ts), and a cache may hold it.
+ * cascade's, and a cache may hold it.
  */
 
 import { mapDeclarations } from "../cascade/tree.js";
 import { VALUE_PLACEHOLDER } from "../vocabulary/utility-value.js";
-import { withShadowSlotAlpha } from "./effects/shadow-slots.js";
+import { withSlotAlpha } from "./color-slots.js";
+import { MULTIPLIED_COLOR_SLOTS } from "./effects/shadow-slots.js";
 import type { DeclarationTree } from "./result.js";
 
 /**
@@ -22,11 +23,11 @@ import type { DeclarationTree } from "./result.js";
  * names. A body with no slot takes nothing and the class resolves to nothing,
  * rather than emitting a body with the modifier silently dropped.
  *
- * Which slot a body reads decides where the alpha lands, and `withShadowSlotAlpha`
- * owns that: one of the four the engine multiplies takes the alpha on its baked
- * fallback and reports an alpha slot, declared here beside it so a colour class
- * in that family multiplies by the same alpha; an author's own slot takes it on
- * the whole `var()` and reports none, because nothing would ever read one.
+ * Which slot a body reads decides where the alpha lands ({@link withSlotAlpha}):
+ * one the engine multiplies — the shadow families' — takes the alpha on its
+ * baked fallback and reports an alpha slot, declared here beside it so a colour
+ * class in that family multiplies by the same alpha; an author's own slot takes
+ * it on the whole `var()` and reports none, because nothing would ever read one.
  *
  * The alpha slot is declared in the same block as the colour slot that earned it,
  * ahead of the block's own declarations, not hoisted to the root: a body whose
@@ -38,7 +39,7 @@ export function withAlpha(level: DeclarationTree, alpha: string): DeclarationTre
 	const tint = (content: DeclarationTree): DeclarationTree => {
 		const alphaSlots: string[] = [];
 		const declarations = content.declarations.map((declaration) => {
-			const tinted = withShadowSlotAlpha(declaration.value, alpha);
+			const tinted = withSlotAlpha(declaration.value, alpha, MULTIPLIED_COLOR_SLOTS);
 			if (tinted === null) return declaration;
 			applied = true;
 			for (const slot of tinted.alphaSlots) {

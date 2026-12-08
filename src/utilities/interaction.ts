@@ -2,13 +2,14 @@
  * What an element does under a person and a page: cursor, pointer events,
  * selection, touch, resize, appearance, scroll and snap, scrollbars and their
  * colours, colour scheme, the placeholder's colour, page breaks, containment,
- * backface visibility and `will-change`.
+ * backface visibility and `will-change`. A root's keywords and its arbitrary
+ * value are both read here.
  */
 
-import type { ColorTarget } from "./color.js";
+import type { Ladder } from "./ladder.js";
 import { fallbackSlots, writeSlot } from "./slots.js";
 import { staticTable } from "./static-table.js";
-import { colorReading, type Family, type RootRow } from "./roots/types.js";
+import { colorReading, type Family, ladderRows, type RootRow } from "./roots/types.js";
 
 const BREAK_VALUES = ["auto", "avoid", "all", "avoid-page", "page", "left", "right", "column"];
 const BREAK_INSIDE_VALUES = ["auto", "avoid", "avoid-page", "avoid-column"];
@@ -154,23 +155,28 @@ const SCROLLBAR_COLOR = fallbackSlots("scrollbar-color", [
  * so a hint for another type is no colour, and `scrollbar-thumb-[length:var(--x)]`
  * sets nothing.
  */
-const scrollbarPart = (slot: string): ColorTarget => ({
-	property: (color) => writeSlot(SCROLLBAR_COLOR, slot, color),
-	own: "none",
+const scrollbarPart = (root: string, slot: string): RootRow => ({
+	roots: [root],
+	resolvers: [
+		colorReading({
+			property: (color) => writeSlot(SCROLLBAR_COLOR, slot, color),
+			own: "none",
+		}),
+	],
 });
 
-const SCROLLBAR_COLORS: Readonly<Record<string, ColorTarget>> = Object.freeze({
-	"scrollbar-thumb": scrollbarPart("--ri-scrollbar-thumb"),
-	"scrollbar-track": scrollbarPart("--ri-scrollbar-track"),
-});
+/** The arbitrary values of the roots whose keywords are statics above. */
+const INTERACTION_LADDERS = {
+	cursor: { property: "cursor" },
+	"will-change": { property: "will-change" },
+} as const satisfies Record<string, Ladder>;
 
 /** The interaction roots and statics. */
 export const INTERACTION: Family = {
 	rows: [
-		// A scrollbar part is a colour, written to its slot.
-		...Object.entries(SCROLLBAR_COLORS).map(
-			([root, color]): RootRow => ({ roots: [root], resolvers: [colorReading(color)] }),
-		),
+		...ladderRows(INTERACTION_LADDERS),
+		scrollbarPart("scrollbar-thumb", "--ri-scrollbar-thumb"),
+		scrollbarPart("scrollbar-track", "--ri-scrollbar-track"),
 		// The input's placeholder text, not the input's own (color.ts, `colorInto`).
 		{
 			roots: ["placeholder"],

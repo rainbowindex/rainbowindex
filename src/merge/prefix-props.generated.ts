@@ -3,11 +3,11 @@
  * one claim per reading of its value (merge/resolve.ts, `readingOf`).
  *
  * GENERATED FILE — `pnpm gen claims` writes it, and
- * `__tests__/generated.test.ts` fails when it is not what the script produces.
- * Do not edit: every claim below is the set of properties the resolvers emit
- * for the probes of that reading, so the engine and its claim cannot drift
- * apart. The deliberate exceptions, and the reason each one exists, live in
- * `scripts/claims/ledgers.mjs`.
+ * `__tests__/core/generated.test.ts` fails when it is not what the script
+ * produces. Do not edit: every claim below is the set of properties the
+ * resolvers emit for the probes of that reading, so the engine and its claim
+ * cannot drift apart. The deliberate exceptions, and the reason each one
+ * exists, live in `scripts/claims/ledgers.mjs`.
  */
 
 /**
@@ -195,12 +195,10 @@ export const PREFIX_CLAIM_GROUPS: readonly string[] = [
 	"grid-auto-rows|auto-rows",
 	"columns|columns",
 	"object-position|object",
-	"cursor|cursor",
 	"flex-basis|basis",
 	"flex|flex",
 	"flex-grow|grow:bare grow",
 	"flex-shrink|shrink:bare shrink",
-	"position-area|position-area",
 	"--ri-border-spacing-x --ri-border-spacing-y border-spacing|border-spacing",
 	"--ri-border-spacing-x border-spacing|border-spacing-x",
 	"--ri-border-spacing-y border-spacing|border-spacing-y",
@@ -209,6 +207,9 @@ export const PREFIX_CLAIM_GROUPS: readonly string[] = [
 	"container-type container-name|@container:slash",
 	"anchor-name|@anchor:slash",
 	"position-anchor|@anchor-to:slash",
+	"position-area|position-area",
+	"cursor|cursor",
+	"will-change|will-change",
 	"--ri-scrollbar-thumb scrollbar-color|scrollbar-thumb:color",
 	"--ri-scrollbar-track scrollbar-color|scrollbar-track:color",
 	// placeholder:color: the colour lands inside `&::placeholder`, so it never conflicts with `text-*`
@@ -238,7 +239,6 @@ export const PREFIX_CLAIM_GROUPS: readonly string[] = [
 	"perspective-origin|perspective-origin",
 	"transform|transform",
 	"transform-origin|origin",
-	"will-change|will-change",
 	"zoom|zoom",
 	"--ri-translate-x --ri-translate-y translate|translate",
 	"--ri-translate-x translate|translate-x",

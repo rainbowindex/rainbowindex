@@ -1,17 +1,12 @@
 /**
  * What a utility resolver is asked and answers — the parsed class, a custom
- * `@utility` body's tree, the declarations — and the tiny constructors of an
- * answer.
+ * `@utility` body's tree, the declarations — and the constructors of an answer:
+ * one declaration, several, or declarations under a nested selector.
  *
  * The contract between the utility layer and the cascade: the cascade is handed
  * what a resolver read and answered, so it names these types, and this module
- * stands below it in the layer order (`utilities/result`,
- * __tests__/core/layering.test.ts). It reads only the class grammar.
- *
- * Below the families and the dispatch index (which imports every family), so a
- * family never imports its own aggregator: a family ↔ index cycle would let
- * modules observe partially initialized exports. So are context.ts, between.ts and
- * slots.ts.
+ * stands below it in the layer order (`__tests__/core/layering.test.ts`). It
+ * reads only the class grammar, and holds nothing a family alone builds with.
  */
 
 import type { ArbitraryParts } from "../vocabulary/arbitrary.js";
@@ -73,21 +68,11 @@ export type UtilityResult =
 			readonly nestedSelector: string;
 	  };
 
-/**
- * The empty value part: the bare root itself (`ring`, `grayscale`).
- *
- * A ladder whose root answers a name with no value lists this among its
- * keywords, and a `staticTable` family writes the bare root as its `""` name;
- * enumerate.ts joins it onto the root and so offers the bare class — the one
- * spelling the enumeration has for "no value". A resolver asks `ctx.bare`.
- */
-export const BARE_VALUE = "";
-
 export function single(property: string, value: string): UtilityResult {
 	return { declarations: [{ property, value }], nested: [] };
 }
 
-export function multi(...pairs: Array<[string, string]>): UtilityResult {
+export function multi(...pairs: ReadonlyArray<readonly [string, string]>): UtilityResult {
 	return {
 		declarations: pairs.map(([property, value]) => ({ property, value })),
 		nested: [],
@@ -101,19 +86,6 @@ export function multi(...pairs: Array<[string, string]>): UtilityResult {
  */
 export function under(selector: string, { declarations }: UtilityResult): UtilityResult {
 	return { declarations, nested: [], nestedSelector: selector };
-}
-
-/**
- * Where a reading's value lands: one property, or a builder for a family that
- * writes several declarations around it — a slot and the chain that reads it, a
- * colour multiplied by an alpha slot. A ladder states one (`Ladder.property`),
- * and so does a row's colour (`ColorTarget.property`, roots/types.ts).
- */
-export type Lands = string | ((value: string) => UtilityResult);
-
-/** `value` written where `lands` says. */
-export function land(lands: Lands, value: string): UtilityResult {
-	return typeof lands === "string" ? single(lands, value) : lands(value);
 }
 
 /** The same value on every property of a family's side (`px` → both inline sides). */
@@ -173,6 +145,12 @@ export interface ParsedUtility {
 	 */
 	parts: ArbitraryParts | null;
 }
+
+/**
+ * What one resolution reads of a class: its name, value and sign as the parser
+ * cuts them, and the value's split. A {@link ParsedUtility} is one.
+ */
+export type UtilityRequest = Pick<ParsedUtility, "value" | "name" | "negative" | "parts">;
 
 /**
  * One statement at a body level, in source order: a declaration, or the class

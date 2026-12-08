@@ -1,10 +1,10 @@
 /**
- * The theme a referencing stylesheet expands against (compile/reference.ts): the
- * stylesheets its own `@reference` at-rules name, or, when it names none, the
- * project's CSS entry as the project model holds it (project/project.ts), found
- * by the lookup every command runs, so a project has one theme whichever surface
- * asks. The lookup answers from the candidate paths first and falls back to a
- * bounded walk, and what that walk misses is what `@reference` is for.
+ * The theme a referencing stylesheet expands against: the stylesheets its own
+ * `@reference` at-rules name, read through the resolver of the pass that asks,
+ * or, when it names none, the project's CSS entry as the project holds it,
+ * found by the lookup every command runs, so a project has one theme whichever
+ * surface asks. The lookup answers from the candidate paths first and falls
+ * back to a bounded walk, and what that walk misses is what `@reference` is for.
  *
  * Its diagnostics: RI-1615 (no theme to expand against) and RI-1616 (a
  * `@reference` that does not resolve).
@@ -16,7 +16,7 @@ import { type Diagnostic, diagnostic } from "../diagnostics.js";
 import { entrySheetOf } from "../project/entry-lookup.js";
 import { inlineDirectiveImports } from "../project/imports.js";
 import type { Project } from "../project/project.js";
-import { isImportMiss, lookUpImport } from "../project/resolver.js";
+import { type ImportResolver, isImportMiss, lookUpImport } from "../project/resolver.js";
 import { specifierFile } from "../project/specifiers.js";
 import type { Stylesheet } from "../project/stylesheet.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
@@ -70,7 +70,7 @@ type ThemeSource = ThemeRead &
 function namedSource(
 	targets: readonly string[],
 	from: string | undefined,
-	imports: Project["imports"],
+	imports: ImportResolver,
 ): ThemeSource {
 	const texts: string[] = [];
 	const files: string[] = [];
@@ -102,10 +102,10 @@ function namedSource(
 		: { kind: "named", lastNamed, texts, files, problems };
 }
 
-/** Where `sheet` reads its theme from: what it names, or the project's entry. */
-function themeSourceOf(sheet: Stylesheet, project: Project): ThemeSource {
+/** Where `sheet` reads its theme from: what it names, through `imports`, or the project's entry. */
+function themeSourceOf(sheet: Stylesheet, project: Project, imports: ImportResolver): ThemeSource {
 	const { text, path: from } = sheet;
-	const { imports, root } = project;
+	const { root } = project;
 	const entrySheet = entrySheetOf(project.lookup);
 	const named = readReferenceTargets(text).map(({ target }) => target);
 	if (named.length > 0) return namedSource(named, from, imports);
@@ -159,8 +159,12 @@ export interface ReferencedTheme {
  * Several `@reference` at-rules read as one theme, later ones winning, which is
  * how the entry's own `@import`s merge.
  */
-export function referencedTheme(sheet: Stylesheet, project: Project): ReferencedTheme {
-	const source = themeSourceOf(sheet, project);
+export function referencedTheme(
+	sheet: Stylesheet,
+	project: Project,
+	imports: ImportResolver,
+): ReferencedTheme {
+	const source = themeSourceOf(sheet, project, imports);
 	const texts = hasEntryActivation(sheet.text) ? [...source.texts, sheet.text] : source.texts;
 	return {
 		theme: referencedThemeOf(texts.join("\n")),

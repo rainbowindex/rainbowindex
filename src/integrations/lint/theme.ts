@@ -23,7 +23,12 @@
 import { createEditorSession, type EditorSession } from "../../editor/session.js";
 import { weakMemo } from "../../memo.js";
 import { findingsAbout } from "../../project/entry-findings.js";
-import { KEPT_FOR_LINTING, nodeReading, type Project } from "../../project/project.js";
+import {
+	KEPT_FOR_LINTING,
+	nodeReading,
+	type Project,
+	type ProjectReading,
+} from "../../project/project.js";
 
 export interface ThemeSourceOptions {
 	/**
@@ -34,52 +39,68 @@ export interface ThemeSourceOptions {
 	 * before `css` in `rainbowindex.json`.
 	 */
 	css?: string;
-	/** Where the search starts. Defaults to the linter's working directory. */
+	/**
+	 * Where the search starts: absolute, or relative to the directory the linter
+	 * runs in. Defaults to the linter's working directory.
+	 */
 	cwd?: string;
 }
 
 /**
- * The session a theme-aware rule reads a project through, or null when there is
- * nothing to validate against: no Rainbow Index entry was found, or the project
- * names one that cannot be used (RI-1613, RI-1605).
+ * The session a theme-aware rule reads the project at `cwd` through, or null
+ * when there is nothing to validate against: no Rainbow Index entry was found,
+ * or the project names one that cannot be used (RI-1613, RI-1605). `cwd` is the
+ * folder the rule settled on (`projectRoot`, integrations/options.ts).
  *
  * Returning rather than throwing is the point: a rule that cannot find a theme
  * has nothing to say, and a linter run over a repository that does not use
  * Rainbow Index must stay silent rather than fail.
  */
-export function getProjectTheme(options: ThemeSourceOptions = {}): EditorSession | null {
+export function getProjectTheme(
+	options: ThemeSourceOptions & { readonly cwd: string },
+): EditorSession | null {
 	// The Node reading every surface without a bundler's resolver reads
 	// through (project/project.ts), kept as a lint run wants it. `namedBy` is
 	// read only beside a name, so it is passed whether or not one was given.
-	const project = nodeReading(options.cwd ?? process.cwd(), {
+	const reading = nodeReading(options.cwd, {
 		named: options.css,
 		namedBy: "the `css` option",
 		...KEPT_FOR_LINTING,
-	}).project();
-	return project.lookup.kind === "answered" ? sessionOf(project) : null;
+	});
+	return sessionOf(reading.project())(reading);
 }
 
 /**
- * The session for each project read, or null when it has no entry. A project is
- * kept while nothing it read has changed and read again — a new object — when
- * something has, so the session it keys is rebuilt exactly then, and never
- * checked against a stamp of its own.
+ * The session for each project read, or null when it has no entry, made the
+ * first time a reading of the project asks. A project is kept while nothing it
+ * read has changed and read again — a new object — when something has, so the
+ * session it keys is rebuilt exactly then, and never checked against a stamp of
+ * its own.
  *
  * What the lookup found comes first among its diagnostics
  * (`findingsAbout`) — the candidate the walk passed over (RI-1620), a
  * candidate it could not read (RI-1404) and, in development, a second entry
- * (RI-1619), as `build` says them. The project's own resolver reads the entry's
+ * (RI-1619), as `build` says them. The reading's resolver reads the entry's
  * imports, so the session reads what the lookup read, and finds the project's own
  * selectors in the same files.
  */
-const sessionOf = weakMemo((project: Project): EditorSession | null => {
+const sessionOf = weakMemo((project: Project) => {
+	let session: EditorSession | null | undefined;
+	return ({ imports }: ProjectReading): EditorSession | null => {
+		if (session === undefined) session = sessionAt(project, imports);
+		return session;
+	};
+});
+
+/** The session over `project`'s entry, its `@import`s followed through `imports`; null with no entry. */
+function sessionAt(project: Project, imports: ProjectReading["imports"]): EditorSession | null {
 	const { lookup } = project;
 	if (lookup.kind === "stopped" || lookup.entry?.kind !== "read") return null;
 	const { sheet } = lookup.entry;
 	return createEditorSession({
 		css: sheet.text,
 		cssPath: sheet.path,
-		resolveImport: project.imports,
+		resolveImport: imports,
 		diagnostics: findingsAbout(lookup),
 	});
-});
+}

@@ -1,9 +1,7 @@
 /**
  * How CSS is written: a declaration, a block, a body indented under its
- * prelude. Every writer of CSS text prints through here — the engine's rules,
- * the token layer, the theme's and the fonts' blocks, the cascade layers, an
- * `@import`'s condition, and the migrator's stylesheet — so a stylesheet has
- * one layout, and a change to it is a change here.
+ * prelude. A writer of CSS text prints through here, so a stylesheet has one
+ * layout, and a change to it is a change here.
  *
  * Two indents, for two readers: what a build emits is indented two spaces a
  * level ({@link INDENT}), and a stylesheet written for a person to keep
@@ -11,7 +9,7 @@
  * directives' own documentation writes them.
  */
 
-import { trimCSSWhitespace } from "../chars.js";
+import { trimCSSWhitespace } from "./whitespace.js";
 
 /** One level of a built stylesheet's indentation. */
 const INDENT = "  ";
@@ -83,4 +81,34 @@ export function printTokenBlock(
 	declarations: readonly TokenDeclaration[],
 ): string {
 	return printBlock(selector, declarations.map(printTokenDeclaration));
+}
+
+/**
+ * A custom-property registration: the structured form of a CSS `@property` rule,
+ * from an `@register` directive or an engine slot (`SlotRegistration`). `syntax`
+ * is stored already quoted (e.g. `"<length>"`) so it can be emitted verbatim.
+ * `initial` is optional only when `syntax` is the universal `"*"`; the parser
+ * drops typed registrations that lack one (a typed `@property` without
+ * `initial-value` is invalid CSS and silently ignored by browsers).
+ */
+export interface PropertyRegistration {
+	readonly name: string;
+	readonly syntax: string;
+	/** Whether the property inherits; false where it is left out. */
+	readonly inherits?: boolean;
+	readonly initial?: string;
+}
+
+/** One `@property` rule. */
+export function propertyBlock({
+	name,
+	syntax,
+	initial,
+	inherits = false,
+}: PropertyRegistration): string {
+	return printBlock(`@property ${name}`, [
+		printDeclaration("syntax", syntax),
+		printDeclaration("inherits", String(inherits)),
+		...(initial === undefined ? [] : [printDeclaration("initial-value", initial)]),
+	]);
 }

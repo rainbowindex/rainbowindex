@@ -1,18 +1,26 @@
 /**
  * The classes an entry's own `@apply` names, as the compile reads them: each
  * statement checked as cascade/apply.ts checks one, and the classes it reads
- * compiled with the rest. Beside the PostCSS pass's `@apply` expansion
- * (integrations/postcss/apply.ts) and a custom utility's body
- * (cascade/custom-body.ts), the third reader of a stylesheet's `@apply`.
+ * compiled with the rest. A class is resolved once per theme; what resolving
+ * it raised is said again each time it is read.
  */
 
 import { resolveAppliedClasses } from "../cascade/apply.js";
 import { applyClassLists } from "../directives/apply-statement.js";
 import type { Report } from "../report.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
-import { appliedUtilities } from "../utilities/applied.js";
-import { resolveUtility } from "../utilities/index.js";
+import { appliedMemo } from "../utilities/applied-memo.js";
 import { parseUtility } from "../utilities/parser.js";
+
+/**
+ * How many applied classes the compile keeps resolved per theme: well above
+ * the classes a project's stylesheets apply, so only pathological input
+ * reaches it.
+ */
+const APPLIED_MEMO_CAP = 50_000;
+
+/** Each theme's `@apply` resolutions: each class resolved once per theme. */
+const appliedFor = appliedMemo(APPLIED_MEMO_CAP);
 
 /**
  * The classes a stylesheet's own `@apply` names that the compile reads.
@@ -39,7 +47,7 @@ export function appliedClassNames(
 	report: Report,
 	label: string | undefined,
 ): string[] {
-	const utilities = appliedUtilities((parsed) => resolveUtility(parsed, theme, report));
+	const utilities = appliedFor(theme, report);
 	const names: string[] = [];
 	for (const statement of applyClassLists(css, report, label)) {
 		const classes = statement.map((className) => parseUtility(className));

@@ -11,8 +11,7 @@
  * is part of a name (`var(--a-b)`, `linear-gradient(to-right)`). A sign is left
  * alone — after an operator, an opening paren or a comma — and so is the
  * exponent of a number (`1e-3`). Every arbitrary value that names a math
- * function is read through here as it is decoded (`decodeArbitraryValue`,
- * vocabulary/rule-text.ts), so the rules are this file's alone.
+ * function is spaced here as it is decoded, so the rules are this file's alone.
  *
  * Part of the vocabulary, browser-safe, because `ri()` decodes arbitrary values
  * as the compiler does.
@@ -33,8 +32,8 @@ import {
 	isDigitCode,
 	isLetterCode,
 	isLowerCode,
-	trimCSSWhitespaceEnd,
 } from "../chars.js";
+import { trimCSSWhitespaceEnd } from "../css/whitespace.js";
 import { MATH_FUNCTIONS } from "../css/keywords.js";
 import { hasMathFunction } from "../css/calls.js";
 
@@ -48,8 +47,10 @@ const DIV = CC_SLASH;
 // this per-arbitrary-value path. The names are the one math list's (css/keywords.ts).
 const MATH_FUNCTIONS_SET = new Set(MATH_FUNCTIONS);
 
-const isOperator = (code: number): boolean =>
-	code === ADD || code === SUB || code === MUL || code === DIV;
+/** Whether a code is one of the four arithmetic operators: `+`, `-`, `*`, `/`. */
+export function isMathOperator(code: number): boolean {
+	return code === ADD || code === SUB || code === MUL || code === DIV;
+}
 
 /** How an operator inside a math function is written: as it is, with a space after it, or with one on each side. */
 type OperatorSpacing = "none" | "after" | "around";
@@ -72,7 +73,7 @@ function operatorSpacing(
 	// The exponent of a number: `-3.4e-2`.
 	if ((prev === CC_LOWER_E || prev === CC_UPPER_E) && isDigitCode(prevPrev)) return "none";
 	// A sign: after another operator, or at the start of an argument.
-	if (isOperator(prev) || prev === CC_PAREN_OPEN || prev === CC_COMMA) return "none";
+	if (isMathOperator(prev) || prev === CC_PAREN_OPEN || prev === CC_COMMA) return "none";
 	// Already spaced before it: space it after as well.
 	if (input.charCodeAt(i - 1) === CC_SPACE) return "after";
 	if (
@@ -81,7 +82,7 @@ function operatorSpacing(
 		// The end of a call or of a parenthesised expression, or the start of one.
 		prev === CC_PAREN_CLOSE ||
 		next === CC_PAREN_OPEN ||
-		isOperator(next) ||
+		isMathOperator(next) ||
 		afterValue
 	) {
 		return "around";
@@ -141,7 +142,7 @@ export function addWhitespaceAroundMathOperators(input: string): string {
 			formattable.shift();
 		} else if (char === CC_COMMA && formattable[0]) {
 			result += ", ";
-		} else if (isOperator(char) && formattable[0]) {
+		} else if (isMathOperator(char) && formattable[0]) {
 			const spacing = operatorSpacing(result, input, i, lastValuePos === i - 1);
 			result +=
 				spacing === "around" ? ` ${input[i]} ` : spacing === "after" ? `${input[i]} ` : input[i];

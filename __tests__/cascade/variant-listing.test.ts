@@ -1,7 +1,7 @@
 /**
  * The variant listing says what resolution writes.
  *
- * `listVariants` (cascade/variants.ts) is what an editor shows for a variant:
+ * `listVariants` (cascade/variants/listing.ts) is what an editor shows for a variant:
  * a completion's detail, a hover. The theme decides what a variant writes, as the
  * dark strategy and a block-form `@custom` do, so this holds the listing to
  * resolution, theme by theme.
@@ -11,7 +11,9 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { listVariants, resolveVariant } from "../../src/cascade/variants.js";
+import { resolveVariant } from "../../src/cascade/variants.js";
+import { listVariants } from "../../src/cascade/variants/listing.js";
+import { resolveWidthVariant } from "../../src/cascade/width.js";
 import { atRuleOf, stateOf, wrapperSelector } from "../helpers/cascade.js";
 import { holdRule } from "../helpers/policy.js";
 import { themeOf } from "../helpers/theme.js";
@@ -52,6 +54,42 @@ describe("the variant listing", () => {
 				});
 		});
 		holdRule(parted, {}, "describe the variant by what resolution writes for it");
+	});
+
+	it("names each variant's kind, and what a concrete one wraps", () => {
+		const theme = themeOf("@custom hocus { &:hover, &:focus { @slot; } }");
+		const byName = new Map(listVariants(theme).map((v) => [v.name, v]));
+
+		expect(byName.get("hover")).toMatchObject({ kind: "pseudo-class", wraps: ":hover" });
+		expect(byName.get("before")).toMatchObject({ kind: "pseudo-element", wraps: "::before" });
+		expect(byName.get("details-content")).toMatchObject({
+			kind: "pseudo-element",
+			wraps: "::details-content",
+		});
+		expect(byName.get("dark")).toMatchObject({ kind: "media" });
+		expect(byName.get("hocus")).toMatchObject({ kind: "custom" });
+		expect(byName.get("rtl")).toMatchObject({ kind: "special" });
+		expect(byName.get("data-")).toMatchObject({ kind: "pattern" });
+	});
+
+	it("lists a breakpoint and its container query as they resolve", () => {
+		const theme = themeOf("@breakpoint { tablet: 50rem; wide: 100vw; }");
+		const listed = new Map(listVariants(theme).map((variant) => [variant.name, variant]));
+		for (const name of ["tablet", "@tablet", "wide", "@wide"]) {
+			expect(listed.get(name)?.wraps, name).toBe(
+				atRuleOf(resolveWidthVariant(name, theme)?.wrapper ?? null),
+			);
+		}
+		expect(listed.get("tablet")).toEqual({
+			name: "tablet",
+			kind: "breakpoint",
+			wraps: "@media (min-width: 50rem)",
+		});
+		expect(listed.get("@tablet")).toEqual({
+			name: "@tablet",
+			kind: "container",
+			wraps: "@container (min-width: 50rem)",
+		});
 	});
 
 	it("lists something from each theme, so a listing that stops answering cannot pass", () => {

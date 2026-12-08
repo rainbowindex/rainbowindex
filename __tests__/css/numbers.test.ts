@@ -14,9 +14,8 @@ import {
 	readNumber,
 	startsWithNumber,
 } from "../../src/css/numbers.js";
-import { analyzeProjectCSS } from "../../src/compile/analyze.js";
 import { readFaceWeight } from "../../src/fonts/face-grammar.js";
-import { codesOf } from "../helpers/diagnostics.js";
+import { readTheme } from "../helpers/theme.js";
 
 describe("readNumber", () => {
 	it.each([
@@ -115,7 +114,7 @@ describe("readFontWeight", () => {
 	});
 
 	it("is what a @weight value takes, and RI-1021 is everything else", () => {
-		const codes = (value: string) => codesOf(analyzeProjectCSS(`@weight { x: ${value}; }`));
+		const codes = (value: string) => readTheme(`@weight { x: ${value}; }`).codes;
 		expect(codes("bold")).toEqual([]);
 		expect(codes("450.5")).toEqual([]);
 		// `parseInt` read these as 400 and 2000.

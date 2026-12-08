@@ -13,9 +13,7 @@
  */
 
 import { describe, expect, it, vi } from "vitest";
-import { cliContext } from "../../src/cli/context.js";
-import { parsed } from "../helpers/cli.js";
-import { captureTerminal } from "../helpers/console.js";
+import { captureCommands } from "../helpers/cli.js";
 import { BRAND_THEME } from "../helpers/fixture-css.js";
 import { read, testProject } from "../helpers/test-project.js";
 
@@ -33,11 +31,7 @@ vi.mock("node:path", async (importOriginal) => {
 
 const THEME = `${BRAND_THEME}@text { lg: 1.125rem, 1.5; }\n`;
 
-const out = captureTerminal();
-
-/** Run what `argv` parses to in `root`, as the command line runs it, printing into `out`. */
-const run = (root: string, argv: string[]) =>
-	parsed(argv).runWith(cliContext(root, { stdio: out }));
+const cli = captureCommands();
 
 /** The doc comment the command writes above the module. */
 function header(module: string): string {
@@ -47,25 +41,25 @@ function header(module: string): string {
 describe("a generated header on a `\\`-separator platform", () => {
 	it("gives generate-snapshot's import hint a specifier a bundler resolves", async () => {
 		const root = testProject({ "src/app.css": THEME });
-		await run(root, ["generate-snapshot", "--css", "src/app.css", "-o", "src/theme.ts"]);
+		await cli.run(root, ["generate-snapshot", "--css", "src/app.css", "-o", "src/theme.ts"]);
 
 		const head = header(read(root, "src/theme.ts"));
 		expect(head).toContain('import "./src/theme";');
 		// The entry it read is named through the same helper.
 		expect(head).toContain("from src/app.css.");
 		expect(head).not.toContain("\\");
-		expect(out.said()).toContain("Wrote: src/theme.ts");
+		expect(cli.said()).toContain("Wrote: src/theme.ts");
 	});
 
 	it("gives generate-tokens' import hint a specifier a bundler resolves", async () => {
 		const root = testProject({ "src/app.css": THEME });
-		await run(root, ["generate-tokens", "--css", "src/app.css", "-o", "src/tokens.ts"]);
+		await cli.run(root, ["generate-tokens", "--css", "src/app.css", "-o", "src/tokens.ts"]);
 
 		const head = header(read(root, "src/tokens.ts"));
 		expect(head).toContain('import { tokens } from "./src/tokens";');
 		expect(head).toContain("from src/app.css.");
 		expect(head).not.toContain("\\");
-		expect(out.said()).toContain("Wrote: src/tokens.ts");
-		expect(out.said()).toContain("Wrote: src/tokens.json");
+		expect(cli.said()).toContain("Wrote: src/tokens.ts");
+		expect(cli.said()).toContain("Wrote: src/tokens.json");
 	});
 });

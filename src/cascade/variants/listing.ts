@@ -5,7 +5,8 @@
  */
 
 import type { ResolvedTheme } from "../../theme/resolved-theme.js";
-import type { ResolvedVariant, VariantWrapper } from "../wrappers.js";
+import { customVariantNames, resolveVariant } from "../variants.js";
+import type { VariantWrapper } from "../wrappers.js";
 import { PREFIX_FAMILIES } from "./families.js";
 import { FIXED_VARIANTS } from "./fixed.js";
 import { WIDTH_RANGES } from "../width.js";
@@ -57,19 +58,15 @@ function wrapsOf(wrapper: VariantWrapper): string {
 }
 
 /**
- * Every concrete variant `theme` resolves, plus the open-ended pattern families.
- * A breakpoint and its container form are listed only when they resolve: a
- * breakpoint whose value is not a CSS length does not. `resolve` is the theme's
- * resolution (cascade/variants.ts), and `customs` its `@custom` variants.
+ * Every variant `theme` resolves, for editor tooling: each concrete one, then
+ * the open-ended pattern families. A breakpoint and its container form are
+ * listed only when they resolve: a breakpoint whose value is not a CSS length
+ * does not.
  */
-export function listResolvedVariants(
-	theme: ResolvedTheme,
-	resolve: (variant: string) => VariantWrapper | null,
-	customs: ReadonlyMap<string, ResolvedVariant>,
-): VariantInfo[] {
+export function listVariants(theme: ResolvedTheme): VariantInfo[] {
 	const out: VariantInfo[] = [];
 	const list = (name: string, kind: VariantKind): void => {
-		const wrapper = resolve(name);
+		const wrapper = resolveVariant(name, theme);
 		if (wrapper !== null) out.push({ name, kind, wraps: wrapsOf(wrapper) });
 	};
 	for (const name of Object.keys(theme.breakpoints)) {
@@ -77,7 +74,7 @@ export function listResolvedVariants(
 		list(`@${name}`, "container");
 	}
 	for (const [name, { kind }] of Object.entries(FIXED_VARIANTS)) list(name, kind);
-	for (const name of customs.keys()) list(name, "custom");
+	for (const name of customVariantNames(theme)) list(name, "custom");
 	out.push(...VARIANT_PATTERNS);
 	return out;
 }

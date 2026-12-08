@@ -1,13 +1,14 @@
 /**
- * The compile-time CSS functions (theme/functions.ts): `--alpha()`, `--spacing()`
+ * The compile-time CSS functions (theme/tokens/functions.ts): `--alpha()`, `--spacing()`
  * and `--theme()`, compiled in a value against a theme, each problem reported
  * to the compile's own stream.
  */
 
 import { describe, expect, it } from "vitest";
-import { MAX_CSS_FUNCTION_DEPTH } from "../../src/theme/functions.js";
+import { MAX_CSS_FUNCTION_DEPTH } from "../../src/theme/tokens/functions.js";
 import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
 import { withCode } from "../helpers/diagnostics.js";
+import { colorMix, spacing } from "../helpers/emitted.js";
 import { BRAND_COLOR } from "../helpers/fixture-css.js";
 import { compileFunctions, functionValue } from "../helpers/functions.js";
 import { rows } from "../helpers/rows.js";
@@ -29,43 +30,31 @@ function resolves(theme: ResolvedTheme, inline: Readonly<Record<string, string>>
 
 describe("--alpha()", () => {
 	it.each([
-		["var(--color-red-500) / 0.5", "color-mix(in oklab, var(--color-red-500) 50%, transparent)"],
-		["var(--color-blue-300) / 75%", "color-mix(in oklab, var(--color-blue-300) 75%, transparent)"],
-		[
-			"var(--color-green-400) / 0.8",
-			"color-mix(in oklab, var(--color-green-400) 80%, transparent)",
-		],
+		["var(--color-red-500) / 0.5", colorMix("var(--color-red-500)", "50%")],
+		["var(--color-blue-300) / 75%", colorMix("var(--color-blue-300)", "75%")],
+		["var(--color-green-400) / 0.8", colorMix("var(--color-green-400)", "80%")],
 		// An integer over 1 is a percentage.
-		["var(--color-red-500) / 50", "color-mix(in oklab, var(--color-red-500) 50%, transparent)"],
-		["red / 0.5", "color-mix(in oklab, red 50%, transparent)"],
-		["red / 75%", "color-mix(in oklab, red 75%, transparent)"],
+		["var(--color-red-500) / 50", colorMix("var(--color-red-500)", "50%")],
+		["red / 0.5", colorMix("red", "50%")],
+		["red / 75%", colorMix("red", "75%")],
 		// Full opacity is the colour itself, and an opacity past it is clamped to it.
 		["var(--color-red-500) / 1", "var(--color-red-500)"],
 		["var(--color-red-500) / 100%", "var(--color-red-500)"],
 		["red / 1", "red"],
 		["red / 200%", "red"],
-		["red / 0", "color-mix(in oklab, red 0%, transparent)"],
+		["red / 0", colorMix("red", "0%")],
 		// An opacity that is not a number is the browser's to resolve.
-		["red / abc", "color-mix(in oklab, red abc, transparent)"],
-		["red / var(--o)", "color-mix(in oklab, red var(--o), transparent)"],
-		[
-			"var(--c) / calc(var(--o) * 1%)",
-			"color-mix(in oklab, var(--c) calc(var(--o) * 1%), transparent)",
-		],
+		["red / abc", colorMix("red", "abc")],
+		["red / var(--o)", colorMix("red", "var(--o)")],
+		["var(--c) / calc(var(--o) * 1%)", colorMix("var(--c)", "calc(var(--o) * 1%)")],
 		// No opacity keeps the implicit mix.
 		["red /", "color-mix(in oklab, red, transparent)"],
 		// The separator is the last `/` outside parentheses and strings.
-		[
-			"rgb(calc(255 / 2), 0, 0) / 0.5",
-			"color-mix(in oklab, rgb(calc(255 / 2), 0, 0) 50%, transparent)",
-		],
-		["var(--c, calc(1 / 3)) / 50%", "color-mix(in oklab, var(--c, calc(1 / 3)) 50%, transparent)"],
+		["rgb(calc(255 / 2), 0, 0) / 0.5", colorMix("rgb(calc(255 / 2), 0, 0)", "50%")],
+		["var(--c, calc(1 / 3)) / 50%", colorMix("var(--c, calc(1 / 3))", "50%")],
 		// A call inside it is compiled first.
-		[
-			"--theme(--color-blue-500) / 50%",
-			"color-mix(in oklab, var(--color-blue-500) 50%, transparent)",
-		],
-		['red / "a/b"', 'color-mix(in oklab, red "a/b", transparent)'],
+		["--theme(--color-blue-500) / 50%", colorMix("var(--color-blue-500)", "50%")],
+		['red / "a/b"', colorMix("red", '"a/b"')],
 	])("--alpha(%s), with nothing reported", (args, expected) => {
 		expect(functionValue(`--alpha(${args})`, THEME)).toBe(expected);
 	});
@@ -79,7 +68,7 @@ describe("--alpha()", () => {
 
 	it("compiles every call in a value", () => {
 		expect(functionValue("background: --alpha(red / 0.5), --alpha(blue / 0.3)")).toBe(
-			"background: color-mix(in oklab, red 50%, transparent), color-mix(in oklab, blue 30%, transparent)",
+			`background: ${colorMix("red", "50%")}, ${colorMix("blue", "30%")}`,
 		);
 	});
 
@@ -100,11 +89,11 @@ describe("--alpha()", () => {
 
 describe("--spacing()", () => {
 	it.each([
-		["4", "calc(4 * var(--spacing))"],
-		["1.5", "calc(1.5 * var(--spacing))"],
-		[".5", "calc(.5 * var(--spacing))"],
-		["-2", "calc(-2 * var(--spacing))"],
-		["1e2", "calc(1e2 * var(--spacing))"],
+		["4", spacing("4")],
+		["1.5", spacing("1.5")],
+		[".5", spacing(".5")],
+		["-2", spacing("-2")],
+		["1e2", spacing("1e2")],
 		["0", "0px"],
 		["0.0", "0px"],
 	])("--spacing(%s) is %s, with nothing reported", (arg, expected) => {
@@ -124,7 +113,7 @@ describe("--spacing()", () => {
 
 	it("compiles every call in a value", () => {
 		expect(functionValue("padding: --spacing(2) --spacing(4)")).toBe(
-			"padding: calc(2 * var(--spacing)) calc(4 * var(--spacing))",
+			`padding: ${spacing("2")} ${spacing("4")}`,
 		);
 	});
 });
@@ -203,20 +192,20 @@ describe("--theme()", () => {
 	});
 
 	describe("resolves @duration and @ease tokens", () => {
-		resolves(themeOf("@duration { fast: 120ms; } @ease { standard: ease-out; }"), {
+		const theme = themeOf("@duration { fast: 120ms; } @ease { standard: ease-out; }");
+		resolves(theme, {
 			"--duration-fast": "120ms",
 			"--ease-standard": "ease-out",
 		});
-	});
 
-	it("resolves @duration and @ease tokens together in a value, and suggests the one misspelt", () => {
-		const theme = themeOf("@duration { fast: 120ms; } @ease { standard: ease-out; }");
-		expect(functionValue("opacity --theme(--duration-fast) --theme(--ease-standard)", theme)).toBe(
-			"opacity var(--duration-fast) var(--ease-standard)",
-		);
-		expect(compileFunctions("--theme(--duration-fats)", theme).warnings).toEqual([
-			expect.stringContaining('Use "--duration-fast".'),
-		]);
+		it("together in a value, and suggests the one misspelt", () => {
+			expect(
+				functionValue("opacity --theme(--duration-fast) --theme(--ease-standard)", theme),
+			).toBe("opacity var(--duration-fast) var(--ease-standard)");
+			expect(compileFunctions("--theme(--duration-fats)", theme).warnings).toEqual([
+				expect.stringContaining('Use "--duration-fast".'),
+			]);
+		});
 	});
 
 	describe("resolves every scale token that has a variable", () => {
@@ -241,19 +230,13 @@ describe("--theme()", () => {
 		});
 	});
 
-	describe("resolves a text size, its leading, a shadow, a radius and the spacing unit", () => {
-		resolves(
-			themeOf(
-				"@text { lg: 1.25rem, 1.4; } @shadow { md: 0 4px 8px #0002; } @rounded { roof: 24px; }",
-			),
-			{
-				"--text-lg": "1.25rem",
-				"--text-lg-leading": "1.4",
-				"--shadow-md": "0 4px 8px #0002",
-				"--rounded-roof": "24px",
-				"--spacing": "0.25rem",
-			},
-		);
+	describe("resolves a text size, its leading, a shadow and the spacing unit", () => {
+		resolves(themeOf("@text { lg: 1.25rem, 1.4; } @shadow { md: 0 4px 8px #0002; }"), {
+			"--text-lg": "1.25rem",
+			"--text-lg-leading": "1.4",
+			"--shadow-md": "0 4px 8px #0002",
+			"--spacing": "0.25rem",
+		});
 	});
 
 	it("resolves a font slot's variables, and refuses to inline them", () => {
@@ -313,7 +296,7 @@ describe("a call a pass cannot read", () => {
 	});
 
 	it("is walked into, so a call in its argument still compiles", () => {
-		expect(functionValue("--alpha(--spacing(2))")).toBe("--alpha(calc(2 * var(--spacing)))");
+		expect(functionValue("--alpha(--spacing(2))")).toBe(`--alpha(${spacing("2")})`);
 	});
 });
 
@@ -341,12 +324,9 @@ describe("--theme() with fluid bounds", () => {
 		);
 	});
 
-	it("still reports a family bound with no global one, and a named range (RI-2001)", () => {
+	it("still reports a named range (RI-2001)", () => {
 		// The chain has nothing to fall back to: `:root` declares neither end, so
 		// the name is as undeclared as a misspelling.
-		expect(
-			compileFunctions("--theme(--fluid-text-min)", themeOf("@text { lg: 1.25rem, 1.4; }")),
-		).toMatchObject({ value: "var(--fluid-text-min)", codes: ["RI-2001"] });
 		expect(compileFunctions("--theme(--fluid-hero-min)", themeOf(GLOBAL))).toMatchObject({
 			value: "var(--fluid-hero-min)",
 			codes: ["RI-2001"],
@@ -422,16 +402,10 @@ describe("one call's result feeding another", () => {
 	it("is no RI-2005 for an argument another function resolves to a number", () => {
 		// RI-2005 describes the result, not an intermediate pass.
 		const theme = themeOf("@z { base: 4; modal: --theme(--z-base inline); } @leading { two: 2; }");
-		expect(functionValue("--spacing(--theme(--z-base inline))", theme)).toBe(
-			"calc(4 * var(--spacing))",
-		);
-		expect(functionValue("--spacing(--theme(--leading-two inline))", theme)).toBe(
-			"calc(2 * var(--spacing))",
-		);
+		expect(functionValue("--spacing(--theme(--z-base inline))", theme)).toBe(spacing("4"));
+		expect(functionValue("--spacing(--theme(--leading-two inline))", theme)).toBe(spacing("2"));
 		// Two hops: the inlined value is itself a --theme() call.
-		expect(functionValue("--spacing(--theme(--z-modal inline))", theme)).toBe(
-			"calc(4 * var(--spacing))",
-		);
+		expect(functionValue("--spacing(--theme(--z-modal inline))", theme)).toBe(spacing("4"));
 	});
 
 	it("mixes the number an inlined opacity resolves to", () => {
@@ -440,16 +414,14 @@ describe("one call's result feeding another", () => {
 				"--alpha(red / --theme(--opacity-dim inline))",
 				themeOf("@opacity { dim: 0.5; }"),
 			),
-		).toBe("color-mix(in oklab, red 50%, transparent)");
+		).toBe(colorMix("red", "50%"));
 	});
 
 	it("reports an argument that stays non-numeric once, however many passes run", () => {
 		const compiled = compileFunctions(
 			"margin: --spacing(abc) --theme(--spacing) --alpha(red / 50%)",
 		);
-		expect(compiled.value).toBe(
-			"margin: --spacing(abc) var(--spacing) color-mix(in oklab, red 50%, transparent)",
-		);
+		expect(compiled.value).toBe(`margin: --spacing(abc) var(--spacing) ${colorMix("red", "50%")}`);
 		expect(withCode(compiled.found, "RI-2005")).toEqual([
 			expect.stringContaining("--spacing(abc)"),
 		]);

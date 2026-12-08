@@ -1,11 +1,7 @@
 /**
  * The compile of a project's entry past its analysis: the classes it uses, its
- * fonts resolved (compile/fonts.ts), its stylesheet rendered.
- *
- * Both entry compiles run it — `compileProject` (compile/index.ts), over the
- * classes a caller hands in, and `compileScannedProject` (compile/scan.ts), over
- * a scan of the filesystem — through {@link compileEntry}, so they differ in how
- * they collect classes.
+ * fonts resolved, its stylesheet rendered. Every entry compile runs it through
+ * {@link compileEntry}, so they differ only in how they collect classes.
  */
 
 import type { Diagnostic } from "../diagnostics.js";
@@ -13,33 +9,11 @@ import { stripRIDirectives } from "../directives/strip.js";
 import type { Authored } from "../engine/index.js";
 import { resolveGoogleFonts } from "../fonts/google/index.js";
 import type { Stylesheet } from "../project/stylesheet.js";
-import type { Report } from "../report.js";
 import type { DiagnosticSink } from "../sink.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
-import { analyzeEntryMemo, type EntryAnalysis } from "./analyze.js";
-import { effectiveThemeOf, startFonts } from "./fonts.js";
-import { renderInto } from "./render.js";
-
-/**
- * Turns the theme's font slots into the ones the build emits. A diagnostic
- * reported to `report` joins the build's own, so `ri-disable` and every
- * surface's reporting reach it: the public `resolveFonts` callback, and the
- * Google resolver, which is one.
- */
-export type FontResolver = (
-	fonts: ResolvedTheme["fonts"],
-	report: Report,
-) => Promise<ResolvedTheme["fonts"]> | ResolvedTheme["fonts"];
-
-/**
- * A theme's fonts as the build emits them, and what resolving them reported —
- * heard while the compile collected its classes, and said by its finish, before
- * the render's.
- */
-export interface ResolvedFonts {
-	readonly fonts: ResolvedTheme["fonts"];
-	readonly diagnostics: readonly Diagnostic[];
-}
+import { analyzeEntry, type EntryAnalysis } from "./analyze.js";
+import { effectiveThemeOf, type FontResolver, type ResolvedFonts, startFonts } from "./fonts.js";
+import { type RenderInput, renderInto, settleRender } from "./render.js";
 
 /** A project's compiled stylesheet, and what compiling it read and said. */
 export interface CompileProjectResult {
@@ -71,13 +45,9 @@ export interface CollectedClasses {
 }
 
 /** What a caller decides about its entry's compile, each left out for its default. */
-export interface EntryChoices {
-	/** What the entry's diagnostics call it, where that is not its path. */
-	readonly label?: string;
+export interface EntryChoices extends Pick<Partial<RenderInput>, "label" | "processCssFunctions"> {
 	/** Turns the theme's font slots into the ones the build emits; the Google resolver unless given. */
 	readonly resolveFonts?: FontResolver;
-	/** Whether to compile the CSS functions in the user CSS; on unless `false`. */
-	readonly processCssFunctions?: boolean;
 }
 
 /**
@@ -88,7 +58,7 @@ export interface EntryChoices {
  * `RI_OFFLINE` / `RI_FETCH_FONTS`), so a headless caller is not left with the
  * "100 900" defaults.
  *
- * Analyzed through the single-entry memo (`analyzeEntryMemo`), its fonts started,
+ * Analyzed through the single-entry memo (`analyzeEntry`, kept), its fonts started,
  * its classes collected by `collectClasses` — which reports what it finds to the
  * analysis's sink — and the stylesheet finished, which says the fonts' and then
  * the render's: so the font warnings follow `collectClasses`'s, as they reach a
@@ -99,30 +69,29 @@ export async function compileEntry(
 	choices: EntryChoices,
 	collectClasses: (analysis: EntryAnalysis) => CollectedClasses | Promise<CollectedClasses>,
 ): Promise<CompileProjectResult> {
-	const analysis = analyzeEntryMemo(sheet);
+	const analysis = analyzeEntry(sheet, { kept: true });
 	// Its only input is the pre-scan theme, so it runs while the classes are
 	// collected.
 	const fonts = startFonts(analysis.theme, choices.resolveFonts ?? resolveGoogleFonts);
 	const collected = await collectClasses(analysis);
 	return finishCompilation(analysis, collected, await fonts, {
 		label: choices.label ?? sheet.path,
-		processCssFunctions: choices.processCssFunctions !== false,
+		processCssFunctions: choices.processCssFunctions,
 	});
 }
 
 /**
  * Finish an entry's compile from its analysis, its classes and its resolved
- * fonts: the stylesheet rendered, its own `@apply` classes with the rest
- * (compile/render.ts). Every warning goes to the analysis's sink, after the
- * analysis's own and whatever the caller collected the classes with: the
- * fonts', then the render's, in the order they run.
- * {@link compileEntry} is its caller.
+ * fonts: the stylesheet rendered, its own `@apply` classes with the rest. Every
+ * warning goes to the analysis's sink, after the analysis's own and whatever
+ * the caller collected the classes with: the fonts', then the render's, in the
+ * order they run.
  */
 function finishCompilation(
 	analysis: EntryAnalysis,
 	{ classes, authored }: CollectedClasses,
 	fonts: ResolvedFonts,
-	choices: { readonly label: string | undefined; readonly processCssFunctions: boolean },
+	choices: Pick<Partial<RenderInput>, "label" | "processCssFunctions">,
 ): CompileProjectResult {
 	const { sink } = analysis;
 	for (const found of fonts.diagnostics) sink.report(found);
@@ -136,7 +105,7 @@ function finishCompilation(
 	const rendered = renderInto(
 		theme,
 		classes,
-		{ authored, userCSS: stripRIDirectives(analysis.inlined.css), ...choices },
+		settleRender({ ...choices, authored, userCSS: stripRIDirectives(analysis.inlined.css) }),
 		sink,
 	);
 

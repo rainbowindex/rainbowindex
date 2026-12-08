@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { type ResolveRequest, resolveUtility } from "../../src/utilities/index.js";
+import type { ResolveRequest } from "../../src/utilities/index.js";
 import { arbitraryParts } from "../../src/vocabulary/arbitrary.js";
-import { DISCARD } from "../../src/report.js";
-import { resolveClass } from "../helpers/resolve.js";
+import { declsOf, resolveClass, resolveRequest } from "../helpers/resolve.js";
+import { emits } from "../helpers/rows.js";
 import { themeOf } from "../helpers/theme.js";
 import { sheetTheme } from "./custom-utility/sheets.js";
 
@@ -31,7 +31,7 @@ function split(utility: string, value: string | null): ResolveRequest {
 	return { value, name, negative: false, parts, arbitraryProperty: null, physical: false };
 }
 
-/** Every request that spells `name`: whole, and split at each dash. */
+/** Every request that spells `name`, each with the value it was split at: whole, and at each dash. */
 function requestsFor(name: string): ResolveRequest[] {
 	const requests = [split(name, null)];
 	for (let dash = name.indexOf("-"); dash !== -1; dash = name.indexOf("-", dash + 1)) {
@@ -95,30 +95,37 @@ const CLASSES = [
 
 describe("dispatch by the longest registered root", () => {
 	it.each(CLASSES)("%s resolves the same wherever the name is split", (name) => {
-		const parsed = resolveClass(name, theme).result;
-		expect(parsed, `${name} resolves`).not.toBeNull();
-		for (const request of requestsFor(name)) {
-			expect(resolveUtility(request, theme, DISCARD), request.name).toEqual(parsed);
-		}
+		const parsed = resolveClass(name, theme);
+		expect(parsed.result, `${name} resolves`).not.toBeNull();
+		const requests = requestsFor(name);
+		expect(requests.map((request) => [request.value, resolveRequest(request, theme)])).toEqual(
+			requests.map((request) => [request.value, parsed]),
+		);
 	});
 
 	it("resolves a custom static the same wherever its name is split", () => {
 		// Not a functional custom root: a request with no value is a name the
 		// parser kept whole, which no `name-*` root may swallow (custom-index.ts).
 		const custom = themeOf("@utility pg-mg { @apply px-8 py-7; }");
-		const parsed = resolveClass("pg-mg", custom).result;
-		expect(parsed).not.toBeNull();
-		for (const request of requestsFor("pg-mg")) {
-			expect(resolveUtility(request, custom, DISCARD), request.name).toEqual(parsed);
-		}
+		const parsed = resolveClass("pg-mg", custom);
+		expect(parsed.result).not.toBeNull();
+		const requests = requestsFor("pg-mg");
+		expect(requests.map((request) => [request.value, resolveRequest(request, custom)])).toEqual(
+			requests.map((request) => [request.value, parsed]),
+		);
 	});
 
-	it("reads a root only as a whole segment", () => {
+	describe("reads a root only as a whole segment", () => {
 		// `text-shadow` and `inset-shadow` are roots, not prefixes of a longer
 		// word: a name that runs on past one without a dash is no class.
-		for (const name of ["text-shadowxnone", "text-shadowxred-500", "inset-shadowxnone"]) {
-			expect(resolveClass(name, theme).result, name).toBeNull();
-		}
+		emits(
+			[
+				["text-shadowxnone", null],
+				["text-shadowxred-500", null],
+				["inset-shadowxnone", null],
+			],
+			theme,
+		);
 	});
 });
 
@@ -131,10 +138,10 @@ describe("the resolver's request", () => {
 	it("split by hand, reads as the class written whole does", () => {
 		// The type hint is the parser's to take off the value: a hand-split
 		// request carries none, so it reads as the unhinted class.
-		expect(resolveUtility(split("border", "[var(--x)]"), shadowed, DISCARD)).toEqual(
-			resolveClass("border-[var(--x)]", shadowed).result,
+		expect(resolveRequest(split("border", "[var(--x)]"), shadowed)).toEqual(
+			resolveClass("border-[var(--x)]", shadowed),
 		);
-		expect(resolveClass("border-[length:var(--x)]", shadowed).decls).toEqual({
+		expect(declsOf("border-[length:var(--x)]", shadowed)).toEqual({
 			"border-width": "var(--x)",
 		});
 	});

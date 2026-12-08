@@ -1,26 +1,21 @@
 /**
  * `@apply` in a stylesheet, expanded on the PostCSS tree: each statement's
- * classes resolved (`resolveAppliedClasses`) and sorted into the rules they emit
- * (`bucketAppliedClasses`, both cascade/apply.ts), then placed where the plan
- * says (`planApply`, cascade/apply-plan.ts) and printed as nodes
- * (apply-nodes.ts). What is decided here is only what the tree asks: which rule
- * an `@apply` sits in, its nesting, and where the next node of a rule goes.
+ * classes resolved (`resolveAppliedClasses`, cascade/apply.ts), then sorted
+ * into the rules they emit and placed by the plan (`planApply`,
+ * cascade/apply-plan.ts), and printed as nodes (apply-nodes.ts). What is
+ * decided here is only what the tree asks: which rule an `@apply` sits in, its
+ * nesting, and where the next node of a rule goes.
  */
 
 import postcss, { type AtRule, type ChildNode, type Root, type Rule } from "postcss";
 import { parseUtility } from "../../utilities/parser.js";
-import type { ParsedUtility } from "../../utilities/result.js";
-import { bucketAppliedClasses, resolveAppliedClasses } from "../../cascade/apply.js";
-import { resolveUtility } from "../../utilities/index.js";
-import { appliedUtilities } from "../../utilities/applied.js";
-import type { UtilityResult } from "../../utilities/result.js";
+import { resolveAppliedClasses } from "../../cascade/apply.js";
+import { appliedMemo } from "../../utilities/applied-memo.js";
 import { type Diagnostic, diagnostic } from "../../diagnostics.js";
 import { applyBodyClasses } from "../../directives/apply-statement.js";
 import { APPLY_LIKE } from "../../directives/names.js";
 import type { ResolvedTheme } from "../../theme/resolved-theme.js";
-import { BoundedMap, weakMemo } from "../../memo.js";
-import { CLASS_COMPILE_MEMO_CAP } from "../../engine/class-entry.js";
-import { collect, DISCARD, type Report } from "../../report.js";
+import { DISCARD, type Report } from "../../report.js";
 import { type Nesting, type PlacedBlock, planApply } from "../../cascade/apply-plan.js";
 import { applySource, contentNodes, declNode } from "./apply-nodes.js";
 import { isRule, nestingOf } from "./apply-nesting.js";
@@ -55,28 +50,14 @@ function applyDepthReached(remaining: number): Diagnostic {
 }
 
 /**
- * What one class's utility resolved to, and what the resolvers reported on the
- * way. Everything a resolution reads is constant per theme, so a class that
- * recurs across `@apply` rules (flex, px-4, …) resolves once; the diagnostics
- * are replayed on every hit so per-occurrence diagnostics survive, and the
- * sink dedupes them.
+ * How many applied classes the expansion keeps resolved per theme: well above
+ * the classes a project's stylesheets apply, so only pathological input
+ * reaches it.
  */
-interface ResolveCacheEntry {
-	readonly result: UtilityResult | null;
-	readonly diagnostics: readonly Diagnostic[];
-}
+const APPLIED_MEMO_CAP = 50_000;
 
-/**
- * Cross-rebuild @apply state, one map per theme object. The scan analysis and
- * pipeline theme memos keep the ResolvedTheme object stable across rebuilds,
- * so cached resolutions stay valid until the theme actually changes — and the
- * map dies with the old theme object. Bounded as the engine's per-class memo
- * is (engine/class-entry.ts), since an applied class is one class: its key
- * space is unbounded, its steady state the project's vocabulary.
- */
-const resolveCacheFor = weakMemo(
-	(_theme: ResolvedTheme) => new BoundedMap<string, ResolveCacheEntry>(CLASS_COMPILE_MEMO_CAP),
-);
+/** The utilities a stylesheet's `@apply` resolves its classes through: each class once per theme. */
+const memoizedUtilities = appliedMemo(APPLIED_MEMO_CAP);
 
 // ---------------------------------------------------------------------------
 // Main entry
@@ -113,7 +94,6 @@ export function processApply(
 		if (APPLY_LIKE.has(atRule.name)) atRule.name = "apply";
 	});
 
-	const resolveCache = resolveCacheFor(theme);
 	const cursors = new Map<Rule, Cursor>();
 
 	for (let depth = 0; depth < MAX_APPLY_DEPTH; depth++) {
@@ -134,7 +114,7 @@ export function processApply(
 
 		if (statements.length === 0) break;
 
-		const pass: ApplyPass = { theme, report, said, groupRoots, resolveCache, cursors };
+		const pass: ApplyPass = { theme, report, said, groupRoots, cursors };
 		for (const statement of statements) expandApply(pass, statement);
 	}
 
@@ -160,19 +140,16 @@ interface ApplyPass {
 	/** Where resolving the classes reports: {@link report}, or nowhere when the compile already did. */
 	readonly said: Report;
 	readonly groupRoots: ReadonlySet<Rule>;
-	readonly resolveCache: Map<string, ResolveCacheEntry>;
 	/** Where each rule's next `@apply` emits, across the rounds: expansion runs in document order. */
 	readonly cursors: Map<Rule, Cursor>;
 }
 
 /**
- * Expand one `@apply`: resolve its classes, sort them into the rules they
- * emit (`bucketAppliedClasses`, cascade/apply.ts, the sorting a custom
- * utility's body shares), print them where the plan places them, and take the
- * at-rule out.
+ * Expand one `@apply`: resolve its classes, print them where the plan sorts and
+ * places them (`planApply`), and take the at-rule out.
  */
 function expandApply(pass: ApplyPass, { atRule, classNames }: ApplyStatement): void {
-	const { theme, report, said, groupRoots, resolveCache, cursors } = pass;
+	const { theme, report, said, groupRoots, cursors } = pass;
 	const rule = atRule.parent;
 	if (!isRule(rule)) {
 		report.report(applyOutsideRule());
@@ -193,7 +170,7 @@ function expandApply(pass: ApplyPass, { atRule, classNames }: ApplyStatement): v
 	const { applied: resolved } = resolveAppliedClasses(
 		classNames.map((className) => parseUtility(className)),
 		theme,
-		appliedUtilities(cachedUtility(resolveCache, theme, said)),
+		memoizedUtilities(theme, said),
 		null,
 		said,
 	);
@@ -205,13 +182,12 @@ function expandApply(pass: ApplyPass, { atRule, classNames }: ApplyStatement): v
 	// The rule's nesting is read once, and only where a rule emitted at the
 	// document root needs it.
 	let nesting: Nesting | null = null;
-	const plan = planApply(bucketAppliedClasses(resolved), {
+	const plan = planApply(resolved, {
 		selector: rule.selector,
 		nesting: () => {
 			nesting ??= nestingOf(rule, groupRoots);
 			return nesting;
 		},
-		groupPass: groupRoots.size > 0,
 		atRoot: cursor.atRoot,
 	});
 	for (const node of contentNodes(plan.inPlace, atRule)) atRule.before(node);
@@ -220,34 +196,6 @@ function expandApply(pass: ApplyPass, { atRule, classNames }: ApplyStatement): v
 	}
 	cursor.atRoot = plan.atRoot;
 	atRule.remove();
-}
-
-// ---------------------------------------------------------------------------
-// Resolve
-// ---------------------------------------------------------------------------
-
-/**
- * The utility resolver a stylesheet `@apply` resolves its classes through:
- * {@link resolveUtility}, through the per-theme memo, with what it reported
- * replayed into `report` on every call. A custom utility's `@apply` body is
- * expanded — and its cycles reported — inside it.
- */
-function cachedUtility(
-	cache: Map<string, ResolveCacheEntry>,
-	theme: ResolvedTheme,
-	report: Report,
-): (parsed: ParsedUtility) => UtilityResult | null {
-	return (parsed) => {
-		let entry = cache.get(parsed.raw);
-		if (!entry) {
-			const heard = collect();
-			const result = resolveUtility(parsed, theme, heard);
-			entry = { result, diagnostics: heard.found };
-			cache.set(parsed.raw, entry);
-		}
-		for (const replayed of entry.diagnostics) report.report(replayed);
-		return entry.result;
-	};
 }
 
 // ---------------------------------------------------------------------------

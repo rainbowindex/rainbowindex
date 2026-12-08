@@ -5,7 +5,6 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { analyzeProjectCSS } from "../../src/compile/analyze.js";
 import {
 	hasEntryActivation,
 	hasRIActivation,
@@ -13,8 +12,9 @@ import {
 } from "../../src/directives/activation.js";
 import { BRAND_COLOR } from "../helpers/fixture-css.js";
 import { codesOf } from "../helpers/diagnostics.js";
-import { importsOf, readRepoFile } from "../helpers/repo.js";
-import { ACTIVATE } from "../helpers/test-project.js";
+import { spanned } from "../helpers/spans.js";
+import { entry } from "../helpers/test-project.js";
+import { readTheme } from "../helpers/theme.js";
 
 describe("hasRIActivation", () => {
 	it.each([
@@ -68,7 +68,7 @@ describe("hasEntryActivation", () => {
 	it("tells the project's entry from a stylesheet that only applies classes", () => {
 		expect(hasRIActivation(module)).toBe(true);
 		expect(hasEntryActivation(module)).toBe(false);
-		expect(hasEntryActivation(`${ACTIVATE}${module}`)).toBe(true);
+		expect(hasEntryActivation(entry(module))).toBe(true);
 		expect(hasEntryActivation(BRAND_COLOR)).toBe(true);
 		expect(hasEntryActivation(".plain { color: red; }")).toBe(false);
 	});
@@ -77,10 +77,11 @@ describe("hasEntryActivation", () => {
 		// `@reference` is how such a file names its entry, so it is not an entry
 		// activation either — and in one that is, it is inert and says so.
 		expect(hasEntryActivation(`@reference "./styles.css";\n${module}`)).toBe(false);
-		expect(analyzeProjectCSS(`@reference "./styles.css";\n${module}`).diagnostics).toEqual([]);
-		const inEntry = analyzeProjectCSS(`${ACTIVATE}@reference "./styles.css";\n`);
+		expect(readTheme(`@reference "./styles.css";\n${module}`).diagnostics).toEqual([]);
+		const css = entry('@reference "./styles.css";\n');
+		const inEntry = readTheme(css);
 		expect(codesOf(inEntry.diagnostics)).toEqual(["RI-1617"]);
-		expect(inEntry.diagnostics[0].span?.[0]).toBe(ACTIVATE.length);
+		expect(spanned(css, inEntry.diagnostics[0].span)).toBe('@reference "./styles.css"');
 	});
 });
 
@@ -88,27 +89,6 @@ describe("readReferenceTargets", () => {
 	it("reads every @reference target, quoted or as a url()", () => {
 		const css = '@reference "../app.css";\n@import "b.css";\n@reference url(c.css);';
 		expect(readReferenceTargets(css).map(({ target }) => target)).toEqual(["../app.css", "c.css"]);
-	});
-});
-
-describe("the module", () => {
-	it("imports the at-rule walks, the import reader, the memo, the names and the package's specifiers, and no parser", () => {
-		// Every runtime import, in every form the build scripts' reader knows — a
-		// default, a namespace, a re-export, a dynamic `import()` — and not the
-		// type-only ones, which load nothing.
-		const file = "src/directives/activation.ts";
-		const imports = importsOf(readRepoFile(file), file)
-			.filter(({ typeOnly }) => !typeOnly)
-			.map(({ specifier }) => specifier)
-			.sort();
-		expect(imports).toEqual([
-			"../css/at-rules.js",
-			"../css/imports.js",
-			"../memo.js",
-			"./at-rules.js",
-			"./names.js",
-			"./package-imports.js",
-		]);
 	});
 });
 

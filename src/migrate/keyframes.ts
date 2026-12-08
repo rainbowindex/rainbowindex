@@ -1,10 +1,11 @@
 /**
  * Where each `@keyframes` of the entry ends up: joined to the `@animate`
  * entries whose animations name them ({@link joinAnimations}), and then taken
- * out of the carried-through CSS or left in it ({@link settleKeyframes}).
+ * out of the carried-through CSS or left in it, top-level or where its `@theme`
+ * block was ({@link settleKeyframes}).
  */
 
-import { CSS_WHITESPACE_CLASS } from "../chars.js";
+import { CSS_WHITESPACE_CLASS } from "../css/whitespace.js";
 import { withoutComments } from "../css/comments.js";
 import { STYLESHEET } from "../css/lexer.js";
 import { topLevelCSSWordSpans } from "../css/top-level.js";
@@ -37,14 +38,12 @@ const ANIMATION_WORDS = { separators: "," };
 
 /** `value` with each of its words that is `from` written `to`, and all else as it was. */
 function renameWord(value: string, from: string, to: string): string {
-	let out = "";
-	let at = 0;
-	for (const [start, end] of topLevelCSSWordSpans(value, ANIMATION_WORDS)) {
-		if (value.slice(start, end) !== from) continue;
-		out += value.slice(at, start) + to;
-		at = end;
-	}
-	return out + value.slice(at);
+	return splice(
+		value,
+		topLevelCSSWordSpans(value, ANIMATION_WORDS)
+			.filter(([start, end]) => value.slice(start, end) === from)
+			.map(([start, end]) => ({ start, end, text: to })),
+	);
 }
 
 /** Read one top-level `@keyframes`, which stays where it is unless an entry takes it. */
@@ -112,24 +111,17 @@ export function joinAnimations(
 	return { theme: { ...theme, directives }, joined, steps, handedBack };
 }
 
-/** What {@link settleKeyframes} decided. */
-export interface SettledKeyframes extends StepOutput {
-	/** Whether the keyframes of a name stay in the carried-through CSS. */
-	readonly stays: (name: string) => boolean;
-}
-
 /**
  * Which keyframes stay in the carried-through CSS, the steps that calls for,
- * and the splices that take out each top-level keyframes an entry took: what
- * the read and the steps before this one wrote, `sofar`, settled with the
- * keyframes `joined` took.
+ * and the splices that settle them: each `@theme` block written back where it
+ * was with the keyframes of its that stay, and each top-level keyframes an
+ * entry took taken out. What the read and the steps before this one wrote,
+ * `sofar`, settled with the keyframes `joined` took.
  *
  * Keyframes an `@animate` entry took leave the carried-through CSS — unless
  * that CSS names them itself. `.ticker { animation: marquee 20s }` needs its
  * keyframes whatever becomes of `--animate-marquee`, and `@animate` emits its
- * copy only where the token is used. Keyframes that stay but sat inside a
- * `@theme` block are written out where the block was (theme-place.ts
- * `themeBlockSplices`).
+ * copy only where the token is used.
  *
  * "Names them itself" is all the entry can answer: one that imports another
  * stylesheet may have the `animation:` over there, and the translation reads
@@ -142,7 +134,7 @@ export function settleKeyframes(
 	sofar: Required<StepOutput>,
 	joined: ReadonlySet<string>,
 	usesElsewhere: ((name: string) => boolean) | undefined,
-): SettledKeyframes {
+): StepOutput {
 	const taken = topLevelKeyframes.filter((frames) => joined.has(frames.name));
 	const carried = splice(input, [
 		...sofar.splices,
@@ -157,33 +149,28 @@ export function settleKeyframes(
 	const stays = (name: string) =>
 		!joined.has(name) || named.has(name) || (usesElsewhere?.(name) ?? false);
 
-	const steps: ManualStep[] = [];
-	const reported = new Set<string>();
 	// With a resolver there is nothing to report: a name it claims keeps its
 	// keyframes, and a name it does not is one nothing else animates with.
-	const report = (name: string): void => {
-		if (
-			usesElsewhere !== undefined ||
-			projectImports.length === 0 ||
-			stays(name) ||
-			reported.has(name)
-		) {
-			return;
-		}
-		reported.add(name);
-		steps.push(
-			manualStep("keyframes/imported-elsewhere", `@keyframes ${name}`, name, projectImports),
-		);
-	};
-	for (const { keyframes } of themeBlocks) for (const frames of keyframes) report(frames.name);
-	for (const frames of taken) report(frames.name);
+	// Without one, an entry that imports nothing has nowhere else to look.
+	const unknowable = usesElsewhere === undefined && projectImports.length > 0;
+	const reported = new Set(
+		unknowable
+			? [...themeBlocks.flatMap(({ keyframes }) => keyframes), ...taken]
+					.map(({ name }) => name)
+					.filter((name) => !stays(name))
+			: [],
+	);
 
 	return {
-		stays,
-		splices: taken
-			.filter((frames) => !stays(frames.name))
-			.map(({ start, end }) => ({ start, end, text: "" })),
-		steps,
+		splices: [
+			...themeBlockSplices(themeBlocks, sofar.handedBack, stays),
+			...taken
+				.filter((frames) => !stays(frames.name))
+				.map(({ start, end }) => ({ start, end, text: "" })),
+		],
+		steps: [...reported].map((name) =>
+			manualStep("keyframes/imported-elsewhere", `@keyframes ${name}`, name, projectImports),
+		),
 	};
 }
 

@@ -8,13 +8,12 @@
  * weight, font slot and color name is unknown and `ri("text-lg text-white")`
  * reads `text-lg` as a color and drops it.
  *
- * Three producers answer that: `rainbowindex generate-snapshot`, the Vite
- * plugin's virtual module, and the unplugin adapter's. All three publish the
- * theme of the project's entry, read by `clientTheme` (compile/client-theme.ts)
- * — two answers to "what is the theme" is how two integrations come to publish
- * different themes for the same stylesheet, and that bug is invisible until a
- * class silently vanishes. This module holds what the two bundler integrations
- * share besides: the module's ids, its body, and which modules import it.
+ * Whatever publishes a snapshot publishes the theme of the project's entry as
+ * `clientTheme` (compile/client-theme.ts) reads it — two answers to "what is
+ * the theme" is how two integrations come to publish different themes for the
+ * same stylesheet, and that bug is invisible until a class silently vanishes.
+ * This module holds what the bundler integrations share besides: the module's
+ * ids and how one resolves, its body, and which modules import it.
  *
  * Both integrations run this after every framework compiler (`enforce: "post"`):
  * at the other end of the pipeline a `.svelte`, `.vue` or `.astro` component is
@@ -85,8 +84,10 @@ export interface SnapshotLoad {
 	readonly snapshot: string;
 }
 
-/** The snapshot module under one bundler: which modules import it, and its body. */
+/** The snapshot module under one bundler: its id resolved, which modules import it, and its body. */
 export interface SnapshotModule {
+	/** The module's resolved id for its own id, as a `resolveId` hook answers; null for any other. */
+	resolveId(id: string): string | null;
 	/**
 	 * `code` with the module imported ahead of it, when `code` reaches `ri()`;
 	 * null when it does not, or is the snapshot module itself.
@@ -120,6 +121,7 @@ export interface SnapshotModule {
 /** The snapshot module under the bundler `ids` name it for. */
 export function snapshotModule(ids: SnapshotIds): SnapshotModule {
 	return {
+		resolveId: (id) => (id === ids.id ? ids.resolvedId : null),
 		inject(code, id) {
 			if (id === ids.resolvedId) return null;
 			const esm = ESM_IMPORT_RE.test(code);

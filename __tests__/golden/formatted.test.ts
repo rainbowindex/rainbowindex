@@ -150,6 +150,30 @@ const meaningOf = ({ css, codes, theme }: CompiledReading) => ({
 /** Each formatter's copy, and the empty directory it runs from, side by side. */
 const scratch = testProject();
 
+/** What each formatter's copy is compared on: every fixture, and every shipped sheet on its own. */
+const CASES: readonly { name: string; compile: (root: string) => Promise<CompiledReading> }[] = [
+	...FIXTURES.map((name) => ({
+		name,
+		compile: (root: string) => readFixture(join(root, relative(REPO_ROOT, FIXTURES_DIR), name)),
+	})),
+	...SHEETS.map((sheet) => ({
+		name: `${STYLES}/${sheet}`,
+		compile: (root: string) => compileSheet(join(root, STYLES), sheet),
+	})),
+];
+
+/** Each case compiled from the repository: once, whichever formatter's copy asks first. */
+const baselines = new Map<string, Promise<CompiledReading>>();
+
+function baseline({ name, compile }: (typeof CASES)[number]): Promise<CompiledReading> {
+	let compiled = baselines.get(name);
+	if (compiled === undefined) {
+		compiled = compile(REPO_ROOT);
+		baselines.set(name, compiled);
+	}
+	return compiled;
+}
+
 for (const [formatter, run] of Object.entries(FORMATTERS) as [Formatter, FormatterRun][]) {
 	const { binary } = run;
 	const missing = binary !== undefined && !existsSync(binary);
@@ -196,20 +220,10 @@ for (const [formatter, run] of Object.entries(FORMATTERS) as [Formatter, Formatt
 			).toEqual(Object.keys(REJECTS[formatter]).sort());
 		});
 
-		const cases = [
-			...FIXTURES.map((name) => ({
-				name,
-				compile: (root: string) => readFixture(join(root, relative(REPO_ROOT, FIXTURES_DIR), name)),
-			})),
-			...SHEETS.map((sheet) => ({
-				name: `${STYLES}/${sheet}`,
-				compile: (root: string) => compileSheet(join(root, STYLES), sheet),
-			})),
-		];
-
-		for (const { name, compile } of cases) {
+		for (const sample of CASES) {
+			const { name, compile } = sample;
 			it(`${name} compiles to the same stylesheet, theme and diagnostics`, async () => {
-				const [before, after] = (await Promise.all([compile(REPO_ROOT), compile(copy)])).map(
+				const [before, after] = (await Promise.all([baseline(sample), compile(copy)])).map(
 					meaningOf,
 				);
 				if (name in CHANGES[formatter]) {

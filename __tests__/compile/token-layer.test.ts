@@ -7,8 +7,8 @@
  *
  * This suite owns that rule, and asks it the way a project spells the demand:
  * one stylesheet and the classes it is compiled for, through the whole compile
- * (`compileStylesheet`). `renderStylesheet` is held byte for byte to the same
- * compile by render.test.ts, so a second entry point adds no case here. The
+ * (`compileStylesheet`). An editor's render is that compile with two steps
+ * removed, neither of them this one, so a second entry point adds no case. The
  * order table alone fills a usage set by hand, because it is keyed by the
  * family registry rather than by a spelling.
  */
@@ -18,22 +18,25 @@ import { assembleStylesheet } from "../../src/compile/assembly.js";
 import { createCompiler } from "../../src/engine/index.js";
 import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
 import { FLAT_SCALES } from "../../src/theme/scales.js";
-import type { TokenFamilyUsage } from "../../src/theme/token-refs.js";
+import type { TokenFamilyUsage } from "../../src/theme/tokens/token-refs.js";
 import { DISCARD } from "../../src/report.js";
 import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { type CompiledStylesheet, compileStylesheet } from "../helpers/stylesheet.js";
-import { defaultTheme } from "../helpers/theme.js";
+import { keyframesIn, readRules, rootVariables, ruleBody } from "../helpers/compiled-css.js";
+import { expectInOrder } from "../helpers/order.js";
+import { rows } from "../helpers/rows.js";
+import { compileStylesheet } from "../helpers/stylesheet.js";
+import { shippedDefaults } from "../helpers/theme.js";
+import { entryTokenLayer, outsideTokenLayer } from "./compiled.js";
 
-/**
- * The bare `:root` section of a compile — the token layer, which comes ahead of
- * the corner-shape block's own `:root`. Not the `:where(:root)` block a
- * referencing stylesheet writes, which is `tokenLayer` (helpers/compiled-css.ts).
- */
-const rootSection = ({ sections }: Pick<CompiledStylesheet, "sections">): string =>
-	sections.find((section) => section.startsWith(":root {")) ?? "";
+/** Whether one of `declarations` is the one `head` begins: `--name:`, or more of it. */
+const declares = (declarations: readonly string[], head: string): boolean =>
+	declarations.some((declaration) => declaration.startsWith(head));
 
 describe("token order", () => {
-	/** The token layer the assembler writes against `theme` for a compile that read `names` from `set`. */
+	/**
+	 * The token layer the assembler writes against `theme` for a compile that
+	 * read `names` from `set`: its declarations, a line each.
+	 */
 	function layerFor(
 		theme: ResolvedTheme,
 		set: keyof TokenFamilyUsage,
@@ -41,7 +44,7 @@ describe("token order", () => {
 	): string {
 		const usage = createCompiler().compile([], theme);
 		for (const name of names) usage[set].add(name);
-		return rootSection({ sections: assembleStylesheet(usage, theme, DISCARD) });
+		return entryTokenLayer({ sections: assembleStylesheet(usage, theme, DISCARD) }).join("\n");
 	}
 
 	/**
@@ -85,21 +88,17 @@ describe("token order", () => {
 	// "B" < "a" by codepoint while ICU collation orders "a" first: a pair that
 	// tells the two apart, so the test fails if the sort becomes localeCompare.
 	it.each(FAMILIES)("writes the --%s tokens by codepoint", (prefix, record, used) => {
-		const css = layerFor({ ...defaultTheme(), ...record }, used, ["a", "B"]);
-		const b = css.indexOf(`--${prefix}-B:`);
-		const a = css.indexOf(`--${prefix}-a:`);
-		expect(b, css).toBeGreaterThan(-1);
-		expect(a, css).toBeGreaterThan(b);
+		const layer = layerFor({ ...shippedDefaults(), ...record }, used, ["a", "B"]);
+		expectInOrder(layer, [`--${prefix}-B:`, `--${prefix}-a:`]);
 	});
 
 	it("writes the system font stacks by codepoint", () => {
-		const css = layerFor({ ...defaultTheme(), fonts: [] }, "usedFonts", ["serif", "mono", "sans"]);
-		const mono = css.indexOf("--font-mono:");
-		const sans = css.indexOf("--font-sans:");
-		const serif = css.indexOf("--font-serif:");
-		expect(mono).toBeGreaterThan(-1);
-		expect(mono).toBeLessThan(sans);
-		expect(sans).toBeLessThan(serif);
+		const layer = layerFor({ ...shippedDefaults(), fonts: [] }, "usedFonts", [
+			"serif",
+			"mono",
+			"sans",
+		]);
+		expectInOrder(layer, ["--font-mono:", "--font-sans:", "--font-serif:"]);
 	});
 });
 
@@ -139,132 +138,159 @@ const STOP_COLOR = "@color { background: theme-22; }";
 
 /**
  * What a stylesheet compiled for its classes writes, and what it leaves out:
- * the rule as one row each. `writes` is what the `:root` section holds — a
- * token as its declaration (`--name:`), so a rule that merely reads it
- * (`var(--name)`) does not count as writing it, and nor does a declaration in
- * a utility rule or a `[data-theme]` block. `elsewhere` is what the rest of
- * the stylesheet writes, for a row whose point is that rule or block. `omits`
- * holds against the whole stylesheet: a token left out is in no section.
+ * the rule as one row each, named for what it pins.
  */
-const DEMAND: ReadonlyArray<
-	[
-		why: string,
-		css: string,
-		classes: readonly string[],
-		writes: string[],
-		omits: string[],
-		elsewhere?: string[],
-	]
-> = [
+interface Demand {
+	/** The stylesheet. */
+	readonly css: string;
+	/** The classes it is compiled for. */
+	readonly classes?: readonly string[];
+	/**
+	 * What the token layer declares, each declaration by its head as the
+	 * printer writes it: `--name:`, or more of it. A rule that merely reads a
+	 * token (`var(--name)`) does not write it, and nor does a declaration in a
+	 * utility rule or a `[data-theme]` block.
+	 */
+	readonly writes?: readonly string[];
+	/** Tokens in no form anywhere in the stylesheet: no section declares one, and none reads it. */
+	readonly omits?: readonly string[];
+	/** What the rest of the stylesheet declares, by head as `writes` is, for a row whose point is a rule or a block there. */
+	readonly elsewhere?: readonly string[];
+	/** The selectors the rest of the stylesheet has a rule for, for the same rows. */
+	readonly rules?: readonly string[];
+}
+
+const DEMAND: ReadonlyArray<readonly [why: string, demand: Demand]> = [
 	// What reads a token.
 	[
 		"a text size the project's CSS reads",
-		`${TEXT}\nbody { font-size: var(--text-lg); }`,
-		[],
-		["--text-lg:"],
-		[],
+		{
+			css: `${TEXT}\nbody { font-size: var(--text-lg); }`,
+			writes: ["--text-lg:"],
+		},
 	],
-	["a text size a class reads", TEXT, ["text-lg"], ["--text-lg:"], []],
+	[
+		"a text size a class reads",
+		{
+			css: TEXT,
+			classes: ["text-lg"],
+			writes: ["--text-lg:"],
+		},
+	],
 	[
 		"the font slot the preflight core reads",
-		'@font { sans: "Onest" from google; }',
-		[],
-		["--font-sans:"],
-		[],
+		{
+			css: '@font { sans: "Onest" from google; }',
+			writes: ["--font-sans:"],
+		},
 	],
 	[
 		"a font slot, a text size and its leading the project's CSS reads",
-		`${TEXT}\n@font { sans: "Onest" from google; mono: "Anonymous Pro" from google; }\nbody { font-family: var(--font-sans); font-size: var(--text-lg); line-height: var(--text-lg-leading); }`,
-		[],
-		["--font-sans:", "--text-lg:", "--text-lg-leading:"],
-		[],
+		{
+			css: `${TEXT}\n@font { sans: "Onest" from google; mono: "Anonymous Pro" from google; }\nbody { font-family: var(--font-sans); font-size: var(--text-lg); line-height: var(--text-lg-leading); }`,
+			writes: ["--font-sans:", "--text-lg:", "--text-lg-leading:"],
+		},
 	],
 	[
 		"a text size, font, shadow or animation a fallback reference reads",
-		// These four used to count only `var(--name)`, so the fallback spelling
-		// pruned the token and the fallback painted instead, with no warning.
-		`${TEXT}\n@font { display: "Satoshi"; }\n@shadow { card: 0 4px 8px black; }\n@animate { spin { animation: spin 1s linear infinite; @keyframes spin { to { rotate: 360deg; } } } }\n.x { font-size: var(--text-lg, 1rem); font-family: var(--font-display, serif); box-shadow: var(--shadow-card, none); animation: var(--animate-spin, none); }`,
-		[],
-		[
-			"--text-lg: 1.25rem;",
-			"--font-display:",
-			"--shadow-card: 0 4px 8px black;",
-			"--animate-spin: spin 1s linear infinite;",
-		],
-		[],
+		{
+			// These four used to count only `var(--name)`, so the fallback spelling
+			// pruned the token and the fallback painted instead, with no warning.
+			css: `${TEXT}\n@font { display: "Satoshi"; }\n@shadow { card: 0 4px 8px black; }\n@animate { spin { animation: spin 1s linear infinite; @keyframes spin { to { rotate: 360deg; } } } }\n.x { font-size: var(--text-lg, 1rem); font-family: var(--font-display, serif); box-shadow: var(--shadow-card, none); animation: var(--animate-spin, none); }`,
+			writes: [
+				"--text-lg: 1.25rem;",
+				"--font-display:",
+				"--shadow-card: 0 4px 8px black;",
+				"--animate-spin: spin 1s linear infinite;",
+			],
+		},
 	],
 	[
 		"the @duration and @ease tokens the project's CSS reads, fallback form included",
-		`${MOTION}\n.bar { transition: translate var(--duration-slow) var(--ease-spring), opacity var(--duration-fast, 1s) var(--ease-standard); }`,
-		[],
-		[
-			"--duration-fast: 120ms;",
-			"--duration-slow: 200ms;",
-			"--ease-spring: cubic-bezier(0.16, 1, 0.3, 1);",
-			"--ease-standard: ease-out;",
-		],
-		["--duration-normal:"],
+		{
+			css: `${MOTION}\n.bar { transition: translate var(--duration-slow) var(--ease-spring), opacity var(--duration-fast, 1s) var(--ease-standard); }`,
+			writes: [
+				"--duration-fast: 120ms;",
+				"--duration-slow: 200ms;",
+				"--ease-spring: cubic-bezier(0.16, 1, 0.3, 1);",
+				"--ease-standard: ease-out;",
+			],
+			omits: ["--duration-normal:"],
+		},
 	],
 	[
 		"the @duration and @ease tokens a custom utility reads, while it is used",
-		`${MOTION}\n@utility fade { transition: opacity var(--duration-fast) var(--ease-standard); }`,
-		["fade"],
-		["--duration-fast: 120ms;", "--ease-standard: ease-out;"],
-		[],
+		{
+			css: `${MOTION}\n@utility fade { transition: opacity var(--duration-fast) var(--ease-standard); }`,
+			classes: ["fade"],
+			writes: ["--duration-fast: 120ms;", "--ease-standard: ease-out;"],
+		},
 	],
 	[
 		"no @duration or @ease token for a custom utility nothing uses",
-		`${MOTION}\n@utility fade { transition: opacity var(--duration-fast) var(--ease-standard); }`,
-		["flex"],
-		[],
-		["--duration-fast", "--ease-standard"],
+		{
+			css: `${MOTION}\n@utility fade { transition: opacity var(--duration-fast) var(--ease-standard); }`,
+			classes: ["flex"],
+			omits: ["--duration-fast", "--ease-standard"],
+		},
 	],
 	[
 		"no @duration or @ease token for the classes, which write the value",
-		MOTION,
-		["duration-fast", "ease-standard"],
-		[],
-		["--duration-fast", "--ease-standard"],
-		["transition-duration: 120ms;", "transition-timing-function: ease-out;"],
+		{
+			css: MOTION,
+			classes: ["duration-fast", "ease-standard"],
+			omits: ["--duration-fast", "--ease-standard"],
+			elsewhere: ["transition-duration: 120ms;", "transition-timing-function: ease-out;"],
+		},
 	],
 	[
 		"the token of every scale the project's CSS reads, fallback form included",
-		`${SCALES}\n.panel { max-width: var(--breakpoint-md); font-weight: var(--weight-bold); letter-spacing: var(--tracking-tight, 0); line-height: var(--leading-snug); filter: blur(var(--blur-soft)); z-index: var(--z-modal); opacity: var(--opacity-dim); }`,
-		[],
-		[
-			"--breakpoint-md: 48rem;",
-			"--weight-bold: 700;",
-			"--tracking-tight: -0.025em;",
-			"--leading-snug: 1.375;",
-			"--blur-soft: 4px;",
-			"--z-modal: 100;",
-			"--opacity-dim: 0.5;",
-		],
-		[
-			"--breakpoint-sm",
-			"--weight-normal",
-			"--tracking-wide",
-			"--leading-loose",
-			"--blur-hard",
-			"--z-toast",
-			"--opacity-faint",
-		],
+		{
+			css: `${SCALES}\n.panel { max-width: var(--breakpoint-md); font-weight: var(--weight-bold); letter-spacing: var(--tracking-tight, 0); line-height: var(--leading-snug); filter: blur(var(--blur-soft)); z-index: var(--z-modal); opacity: var(--opacity-dim); }`,
+			writes: [
+				"--breakpoint-md: 48rem;",
+				"--weight-bold: 700;",
+				"--tracking-tight: -0.025em;",
+				"--leading-snug: 1.375;",
+				"--blur-soft: 4px;",
+				"--z-modal: 100;",
+				"--opacity-dim: 0.5;",
+			],
+			omits: [
+				"--breakpoint-sm",
+				"--weight-normal",
+				"--tracking-wide",
+				"--leading-loose",
+				"--blur-hard",
+				"--z-toast",
+				"--opacity-faint",
+			],
+		},
 	],
 	[
 		"no scale token for the classes, which write the value",
-		SCALES,
-		[
-			"md:block",
-			"font-bold",
-			"tracking-tight",
-			"leading-snug",
-			"blur-soft",
-			"z-modal",
-			"opacity-dim",
-		],
-		[],
-		["--breakpoint-", "--weight-", "--tracking-", "--leading-", "--blur-", "--z-", "--opacity-"],
-		["font-weight: 700;", "letter-spacing: -0.025em;"],
+		{
+			css: SCALES,
+			classes: [
+				"md:block",
+				"font-bold",
+				"tracking-tight",
+				"leading-snug",
+				"blur-soft",
+				"z-modal",
+				"opacity-dim",
+			],
+			omits: [
+				"--breakpoint-",
+				"--weight-",
+				"--tracking-",
+				"--leading-",
+				"--blur-",
+				"--z-",
+				"--opacity-",
+			],
+			elsewhere: ["font-weight: 700;", "letter-spacing: -0.025em;"],
+		},
 	],
 
 	// A @shadow token. A shadow utility inlines the value with a colour slot,
@@ -274,52 +300,57 @@ const DEMAND: ReadonlyArray<
 	// `shadow` reads `DEFAULT`, the one uppercase token name the engine emits.
 	[
 		"no @shadow token for the class, which inlines its value",
-		SHADOWS,
-		["shadow"],
-		[],
-		["--shadow-DEFAULT:", "--shadow-md:"],
-		["--ri-shadow: 0 1px 3px var(--ri-shadow-color, oklch(0 0 0 / 0.1))"],
+		{
+			css: SHADOWS,
+			classes: ["shadow"],
+			omits: ["--shadow-DEFAULT:", "--shadow-md:"],
+			elsewhere: ["--ri-shadow: 0 1px 3px var(--ri-shadow-color, oklch(0 0 0 / 0.1))"],
+		},
 	],
 	[
 		"no @shadow token no one references",
-		SHADOWS,
-		["shadow-md"],
-		[],
-		["--shadow-md:", "--shadow-DEFAULT:"],
-		[".shadow-md"],
+		{
+			css: SHADOWS,
+			classes: ["shadow-md"],
+			omits: ["--shadow-md:", "--shadow-DEFAULT:"],
+			rules: [".shadow-md"],
+		},
 	],
 	[
 		"no @shadow token for a compile that reads none",
-		"@shadow { md: 0 4px 8px black; }",
-		[],
-		[],
-		["--shadow-md:"],
+		{
+			css: "@shadow { md: 0 4px 8px black; }",
+			omits: ["--shadow-md:"],
+		},
 	],
+	// The tokens are still the public API.
 	[
-		// The tokens are still the public API.
 		"a @shadow token the project's CSS reads",
-		"@shadow { md: 0 4px 6px oklch(0 0 0 / 0.1); lg: 0 8px 12px oklch(0 0 0 / 0.1); }\n.card { box-shadow: var(--shadow-md); }",
-		[],
-		["--shadow-md:"],
-		["--shadow-lg:"],
+		{
+			css: "@shadow { md: 0 4px 6px oklch(0 0 0 / 0.1); lg: 0 8px 12px oklch(0 0 0 / 0.1); }\n.card { box-shadow: var(--shadow-md); }",
+			writes: ["--shadow-md:"],
+			omits: ["--shadow-lg:"],
+		},
 	],
+	// An alias stores the literal `var(--shadow-md)`, a whole-layer var() the
+	// colour rewriter leaves alone, so the reference survives and the token with it.
 	[
-		// An alias stores the literal `var(--shadow-md)`, a whole-layer var() the
-		// colour rewriter leaves alone, so the reference survives and the token with it.
 		"a @shadow token an alias the class reads names",
-		"@shadow { md: 0 4px 6px oklch(0 0 0 / 0.1); card: shadow-md; }",
-		["shadow-card"],
-		["--shadow-md:"],
-		[],
-		["--ri-shadow: var(--shadow-md)"],
+		{
+			css: "@shadow { md: 0 4px 6px oklch(0 0 0 / 0.1); card: shadow-md; }",
+			classes: ["shadow-card"],
+			writes: ["--shadow-md:"],
+			elsewhere: ["--ri-shadow: var(--shadow-md)"],
+		},
 	],
+	// Written alone, the alias would leave its reference dangling.
 	[
-		// Written alone, the alias would leave its reference dangling.
 		"a @shadow alias the project's CSS reads, and the token it names",
-		"@shadow { md: 0 4px 8px black; alias: shadow-md; lg: 0 8px 16px black; }\n.x { box-shadow: var(--shadow-alias); }",
-		[],
-		["--shadow-alias: var(--shadow-md);", "--shadow-md: 0 4px 8px black;"],
-		["--shadow-lg:"],
+		{
+			css: "@shadow { md: 0 4px 8px black; alias: shadow-md; lg: 0 8px 16px black; }\n.x { box-shadow: var(--shadow-alias); }",
+			writes: ["--shadow-alias: var(--shadow-md);", "--shadow-md: 0 4px 8px black;"],
+			omits: ["--shadow-lg:"],
+		},
 	],
 
 	// A colour. Explicit and pair colours used to emit unconditionally, so the
@@ -328,96 +359,111 @@ const DEMAND: ReadonlyArray<
 	// value can name other colours, transitively.
 	[
 		"no explicit colour nothing references",
-		"@color { surface: oklch(0.98 0.01 260); unused: oklch(0.5 0.1 200); }",
-		["bg-surface"],
-		["--color-surface:"],
-		["--color-unused:"],
+		{
+			css: "@color { surface: oklch(0.98 0.01 260); unused: oklch(0.5 0.1 200); }",
+			classes: ["bg-surface"],
+			writes: ["--color-surface:"],
+			omits: ["--color-unused:"],
+		},
 	],
 	[
 		"no pair colour nothing references",
-		"@color { kept: oklch(0.9 0 0) / oklch(0.2 0 0); gone: oklch(0.9 0 0) / oklch(0.2 0 0); }",
-		["bg-kept"],
-		["--color-kept:"],
-		["--color-gone:"],
+		{
+			css: "@color { kept: oklch(0.9 0 0) / oklch(0.2 0 0); gone: oklch(0.9 0 0) / oklch(0.2 0 0); }",
+			classes: ["bg-kept"],
+			writes: ["--color-kept:"],
+			omits: ["--color-gone:"],
+		},
 	],
 	[
 		"the stops a pair colour's halves are written as",
-		"@color { brand: 0.18 330; surface: brand-100 / brand-900; }",
-		["bg-surface"],
-		["--color-brand-100:", "--color-brand-900:"],
-		[],
+		{
+			css: "@color { brand: 0.18 330; surface: brand-100 / brand-900; }",
+			classes: ["bg-surface"],
+			writes: ["--color-brand-100:", "--color-brand-900:"],
+		},
 	],
+	// `var(--color-surface)` has no stop, which is why the name set exists.
 	[
-		// `var(--color-surface)` has no stop, which is why the name set exists.
 		"a colour only the project's CSS reads, with no stop to go on",
-		"@color { surface: oklch(0.98 0.01 260); unused: oklch(0.5 0.1 200); }\nbody { background: var(--color-surface); }",
-		[],
-		["--color-surface:"],
-		["--color-unused:"],
+		{
+			css: "@color { surface: oklch(0.98 0.01 260); unused: oklch(0.5 0.1 200); }\nbody { background: var(--color-surface); }",
+			writes: ["--color-surface:"],
+			omits: ["--color-unused:"],
+		},
 	],
 	[
 		"a colour only a var() fallback reads",
-		"@color { foo: oklch(0.5 0 0); unused: oklch(0.5 0.1 200); }\n.y { color: var(--color-foo, red); }",
-		[],
-		["--color-foo:"],
-		["--color-unused:"],
+		{
+			css: "@color { foo: oklch(0.5 0 0); unused: oklch(0.5 0.1 200); }\n.y { color: var(--color-foo, red); }",
+			writes: ["--color-foo:"],
+			omits: ["--color-unused:"],
+		},
 	],
 	[
 		"what a colour's value names, transitively",
-		"@color {\n\tbase: 0.18 330;\n\tmid: color-mix(in oklab, var(--color-base-500) 50%, transparent);\n\ttop: color-mix(in oklab, var(--color-mid) 50%, white);\n\tunused: oklch(0.5 0.1 200);\n}",
-		["text-top"],
-		["--color-top:", "--color-mid:", "--color-base-500:"],
-		["--color-unused:"],
+		{
+			css: "@color {\n\tbase: 0.18 330;\n\tmid: color-mix(in oklab, var(--color-base-500) 50%, transparent);\n\ttop: color-mix(in oklab, var(--color-mid) 50%, white);\n\tunused: oklch(0.5 0.1 200);\n}",
+			classes: ["text-top"],
+			writes: ["--color-top:", "--color-mid:", "--color-base-500:"],
+			omits: ["--color-unused:"],
+		},
 	],
+	// The one reference shape the closure could not see, until `surface/50` expanded.
 	[
-		// The one reference shape the closure could not see, until `surface/50` expanded.
 		"the colour a bare-name /alpha value names",
-		"@color { surface: oklch(0.98 0.01 250); soft: surface/50; }",
-		["bg-soft"],
-		[
-			"--color-soft: color-mix(in oklab, var(--color-surface) 50%, transparent);",
-			"--color-surface:",
-		],
-		[],
+		{
+			css: "@color { surface: oklch(0.98 0.01 250); soft: surface/50; }",
+			classes: ["bg-soft"],
+			writes: [
+				"--color-soft: color-mix(in oklab, var(--color-surface) 50%, transparent);",
+				"--color-surface:",
+			],
+		},
 	],
 	[
 		"the generative stop an explicit colour is written as, while the colour is",
-		STOP_COLOR,
-		["bg-background"],
-		["--color-background: var(--color-theme-22)", "--color-theme-22:"],
-		[],
+		{
+			css: STOP_COLOR,
+			classes: ["bg-background"],
+			writes: ["--color-background: var(--color-theme-22)", "--color-theme-22:"],
+		},
 	],
+	// Forcing `theme-22` for a `background` nobody uses would leak back in
+	// exactly what pruning removed.
 	[
-		// Forcing `theme-22` for a `background` nobody uses would leak back in
-		// exactly what pruning removed.
 		"neither an explicit colour nothing reads nor the stop it is written as",
-		STOP_COLOR,
-		["flex"],
-		[],
-		["--color-background:", "--color-theme-22:"],
+		{
+			css: STOP_COLOR,
+			classes: ["flex"],
+			omits: ["--color-background:", "--color-theme-22:"],
+		},
 	],
 	[
 		"the colour a @shadow token's value names, through the inlined utility value",
-		`${BRAND_COLOR}@shadow { glow: 0 0 8px var(--color-brand-500); }`,
-		["shadow-glow"],
-		["--color-brand-500:"],
-		[],
-		["var(--ri-shadow-color, var(--color-brand-500))"],
+		{
+			css: `${BRAND_COLOR}@shadow { glow: 0 0 8px var(--color-brand-500); }`,
+			classes: ["shadow-glow"],
+			writes: ["--color-brand-500:"],
+			elsewhere: ["--ri-shadow: 0 0 8px var(--ri-shadow-color, var(--color-brand-500))"],
+		},
 	],
 	[
 		"the colour a @keyframes body names",
-		"@color { surface: oklch(0.98 0.01 260); }\n@animate { blink { animation: blink 1s linear infinite; @keyframes blink { from { background: var(--color-surface); } to { background: white; } } } }",
-		["animate-blink"],
-		["--color-surface:"],
-		[],
+		{
+			css: "@color { surface: oklch(0.98 0.01 260); }\n@animate { blink { animation: blink 1s linear infinite; @keyframes blink { from { background: var(--color-surface); } to { background: white; } } } }",
+			classes: ["animate-blink"],
+			writes: ["--color-surface:"],
+		},
 	],
 	[
 		"the colour an @register initial value names",
-		'@color { surface: oklch(0.98 0.01 250); }\n@register --tone { syntax: "*"; inherits: false; initial-value: var(--color-surface); }',
-		["flex"],
-		["--color-surface:"],
-		[],
-		["initial-value: var(--color-surface)"],
+		{
+			css: '@color { surface: oklch(0.98 0.01 250); }\n@register --tone { syntax: "*"; inherits: false; initial-value: var(--color-surface); }',
+			classes: ["flex"],
+			writes: ["--color-surface:"],
+			elsewhere: ["initial-value: var(--color-surface);"],
+		},
 	],
 
 	// An alias emits `--color-<alias>-<n>: var(--color-<source>-<n>)`. Used only
@@ -426,72 +472,81 @@ const DEMAND: ReadonlyArray<
 	// with no warning on any surface.
 	[
 		"the source stop an alias reads, used only through the alias",
-		COLOR_ALIAS,
-		["bg-accent-500"],
-		["--color-accent-500: var(--color-brand-500);", "--color-brand-500:"],
-		[],
+		{
+			css: COLOR_ALIAS,
+			classes: ["bg-accent-500"],
+			writes: ["--color-accent-500: var(--color-brand-500);", "--color-brand-500:"],
+		},
 	],
 	[
 		"the stop the alias uses, not stop 500",
-		COLOR_ALIAS,
-		["bg-accent-700"],
-		["--color-brand-700:"],
-		["--color-brand-500:"],
+		{
+			css: COLOR_ALIAS,
+			classes: ["bg-accent-700"],
+			writes: ["--color-brand-700:"],
+			omits: ["--color-brand-500:"],
+		},
 	],
+	// Each link emits its own var(), so a stop missing anywhere breaks the chain.
 	[
-		// Each link emits its own var(), so a stop missing anywhere breaks the chain.
 		"every hop of an alias chain",
-		"@color { brand: 0.18 330; mid: brand; accent: mid; }",
-		["bg-accent-500"],
-		[
-			"--color-accent-500: var(--color-mid-500);",
-			"--color-mid-500: var(--color-brand-500);",
-			"--color-brand-500:",
-		],
-		[],
+		{
+			css: "@color { brand: 0.18 330; mid: brand; accent: mid; }",
+			classes: ["bg-accent-500"],
+			writes: [
+				"--color-accent-500: var(--color-mid-500);",
+				"--color-mid-500: var(--color-brand-500);",
+				"--color-brand-500:",
+			],
+		},
 	],
+	// The alias pass used to finish before the explicit values were read, so
+	// `accent` never learned it needed `brand-500`.
 	[
-		// The alias pass used to finish before the explicit values were read, so
-		// `accent` never learned it needed `brand-500`.
 		"the whole chain of an alias an explicit value reaches",
-		"@color { brand: 0.18 330; accent: brand; card: accent-500; }",
-		["bg-card"],
-		[
-			"--color-card: var(--color-accent-500);",
-			"--color-accent-500: var(--color-brand-500);",
-			"--color-brand-500:",
-		],
-		[],
+		{
+			css: "@color { brand: 0.18 330; accent: brand; card: accent-500; }",
+			classes: ["bg-card"],
+			writes: [
+				"--color-card: var(--color-accent-500);",
+				"--color-accent-500: var(--color-brand-500);",
+				"--color-brand-500:",
+			],
+		},
 	],
 	[
 		"neither an alias nothing uses nor its source",
-		COLOR_ALIAS,
-		["flex"],
-		[],
-		["--color-accent-", "--color-brand-"],
+		{
+			css: COLOR_ALIAS,
+			classes: ["flex"],
+			omits: ["--color-accent-", "--color-brand-"],
+		},
 	],
 	[
 		"the source an explicit alias names",
-		EXPLICIT_ALIAS,
-		["bg-accent"],
-		["--color-accent: var(--color-surface);", "--color-surface:"],
-		[],
+		{
+			css: EXPLICIT_ALIAS,
+			classes: ["bg-accent"],
+			writes: ["--color-accent: var(--color-surface);", "--color-surface:"],
+		},
 	],
 	[
 		"neither an explicit alias nothing uses nor its source",
-		EXPLICIT_ALIAS,
-		["flex"],
-		[],
-		["--color-accent", "--color-surface"],
+		{
+			css: EXPLICIT_ALIAS,
+			classes: ["flex"],
+			omits: ["--color-accent", "--color-surface"],
+		},
 	],
+	// A bare alias is named, not stopped, so it is kept alive by name, and it
+	// drags its source along, or the reference dangles.
 	[
-		// A bare alias is named, not stopped, so it is kept alive by name, and it
-		// drags its source along, or the reference dangles.
 		"a stop-less alias, where the chain ends somewhere non-generative, and its source",
-		"@color { ink-ish: #123456; accent: ink-ish; }",
-		["bg-accent"],
-		["--color-accent: var(--color-ink-ish);", "--color-ink-ish: #123456;"],
-		[],
+		{
+			css: "@color { ink-ish: #123456; accent: ink-ish; }",
+			classes: ["bg-accent"],
+			writes: ["--color-accent: var(--color-ink-ish);", "--color-ink-ish: #123456;"],
+		},
 	],
 
 	// An inline palette and the [data-theme] overrides that read it: the
@@ -499,41 +554,46 @@ const DEMAND: ReadonlyArray<
 	// stops reach `:root` even when only `theme-<n>` classes are used.
 	[
 		"the stops a [data-theme] override reads",
-		INLINE_PALETTE,
-		["bg-theme-500"],
-		["--color-ocean-500:"],
-		[],
-		['[data-theme="ocean"]', "--color-theme-500: var(--color-ocean-500)"],
+		{
+			css: INLINE_PALETTE,
+			classes: ["bg-theme-500"],
+			writes: ["--color-ocean-500:"],
+			rules: ['[data-theme="ocean"]'],
+			elsewhere: ["--color-theme-500: var(--color-ocean-500);"],
+		},
 	],
 	[
 		"no inline palette stop when no theme stop is used",
-		INLINE_PALETTE,
-		["flex"],
-		[],
-		["--color-ocean-"],
+		{
+			css: INLINE_PALETTE,
+			classes: ["flex"],
+			omits: ["--color-ocean-"],
+		},
 	],
 
 	// The fluid bounds.
 	[
 		"the bounds of each family and named range @fluid declares",
-		"@fluid text { min: 24rem; max: 90rem; }\n@fluid spacing { min: 18rem; max: 72rem; }\n@fluid compact { min: 20rem; max: 48rem; }",
-		[],
-		[
-			"--fluid-text-min: 24rem;",
-			"--fluid-text-max: 90rem;",
-			"--fluid-spacing-min: 18rem;",
-			"--fluid-spacing-max: 72rem;",
-			"--fluid-compact-min: 20rem;",
-			"--fluid-compact-max: 48rem;",
-		],
-		[],
+		{
+			css: "@fluid text { min: 24rem; max: 90rem; }\n@fluid spacing { min: 18rem; max: 72rem; }\n@fluid compact { min: 20rem; max: 48rem; }",
+			writes: [
+				"--fluid-text-min: 24rem;",
+				"--fluid-text-max: 90rem;",
+				"--fluid-spacing-min: 18rem;",
+				"--fluid-spacing-max: 72rem;",
+				"--fluid-compact-min: 20rem;",
+				"--fluid-compact-max: 48rem;",
+			],
+		},
 	],
 	[
 		"no bounds for a family @fluid leaves out, whatever the compile read",
-		"@text { base: 1rem, 1.5; }",
-		["text-base", "bg-theme-500"],
-		["--color-theme-500:"],
-		["--fluid-text-min:", "--fluid-spacing-min:"],
+		{
+			css: "@text { base: 1rem, 1.5; }",
+			classes: ["text-base", "bg-theme-500"],
+			writes: ["--color-theme-500:"],
+			omits: ["--fluid-text-min:", "--fluid-spacing-min:"],
+		},
 	],
 
 	// `:root` is closed over what the stylesheet reads, and an emitted token is
@@ -543,73 +603,88 @@ const DEMAND: ReadonlyArray<
 	// computed-value time, and the whole shorthand drops.
 	[
 		"the @duration and @ease tokens an @animate shorthand reads",
-		"@preflight off;\n@duration { slow: 900ms; fast: 100ms; }\n@ease { spring: cubic-bezier(0.16, 1, 0.3, 1); }\n@animate { shimmer { animation: var(--duration-slow) var(--ease-spring) infinite; @keyframes shimmer { to { opacity: 1; } } } }",
-		["animate-shimmer"],
-		[
-			"--animate-shimmer: shimmer var(--duration-slow) var(--ease-spring) infinite;",
-			"--duration-slow: 900ms;",
-			"--ease-spring: cubic-bezier(0.16, 1, 0.3, 1);",
-		],
-		["--duration-fast"],
+		{
+			css: "@preflight off;\n@duration { slow: 900ms; fast: 100ms; }\n@ease { spring: cubic-bezier(0.16, 1, 0.3, 1); }\n@animate { shimmer { animation: var(--duration-slow) var(--ease-spring) infinite; @keyframes shimmer { to { opacity: 1; } } } }",
+			classes: ["animate-shimmer"],
+			writes: [
+				"--animate-shimmer: shimmer var(--duration-slow) var(--ease-spring) infinite;",
+				"--duration-slow: 900ms;",
+				"--ease-spring: cubic-bezier(0.16, 1, 0.3, 1);",
+			],
+			omits: ["--duration-fast"],
+		},
 	],
 	[
 		"the tokens an @animate keyframes body reads",
-		"@preflight off;\n@opacity { dim: 40%; }\n@blur { soft: 6px; }\n@animate { pop { animation: 1s ease both; @keyframes pop { from { opacity: var(--opacity-dim); filter: blur(var(--blur-soft)); } to { opacity: 1; } } } }",
-		["animate-pop"],
-		["--opacity-dim: 40%;", "--blur-soft: 6px;"],
-		[],
+		{
+			css: "@preflight off;\n@opacity { dim: 40%; }\n@blur { soft: 6px; }\n@animate { pop { animation: 1s ease both; @keyframes pop { from { opacity: var(--opacity-dim); filter: blur(var(--blur-soft)); } to { opacity: 1; } } } }",
+			classes: ["animate-pop"],
+			writes: ["--opacity-dim: 40%;", "--blur-soft: 6px;"],
+		},
 	],
 	[
 		"the @leading token a text size's line height reads",
-		"@preflight off;\n@leading { snug: 1.3; loose: 2; }\n@text { body: 1rem, var(--leading-snug); }",
-		["text-body"],
-		["--text-body-leading: var(--leading-snug);", "--leading-snug: 1.3;"],
-		["--leading-loose"],
+		{
+			css: "@preflight off;\n@leading { snug: 1.3; loose: 2; }\n@text { body: 1rem, var(--leading-snug); }",
+			classes: ["text-body"],
+			writes: ["--text-body-leading: var(--leading-snug);", "--leading-snug: 1.3;"],
+			omits: ["--leading-loose"],
+		},
 	],
 	[
 		"a token another token of its own family reads, transitively",
-		"@preflight off;\n@duration { base: 100ms; mid: calc(var(--duration-base) * 2); slow: calc(var(--duration-mid) * 3); idle: 1s; }\n.x { transition-duration: var(--duration-slow); }",
-		[],
-		[
-			"--duration-slow: calc(var(--duration-mid) * 3);",
-			"--duration-mid: calc(var(--duration-base) * 2);",
-			"--duration-base: 100ms;",
-		],
-		["--duration-idle"],
+		{
+			css: "@preflight off;\n@duration { base: 100ms; mid: calc(var(--duration-base) * 2); slow: calc(var(--duration-mid) * 3); idle: 1s; }\n.x { transition-duration: var(--duration-slow); }",
+			writes: [
+				"--duration-slow: calc(var(--duration-mid) * 3);",
+				"--duration-mid: calc(var(--duration-base) * 2);",
+				"--duration-base: 100ms;",
+			],
+			omits: ["--duration-idle"],
+		},
 	],
 	[
 		"the token a colour's value reads, across families",
-		"@preflight off;\n@opacity { veil: 40%; }\n@color { scrim: color-mix(in oklab, black var(--opacity-veil), transparent); }\n.x { background: var(--color-scrim); }",
-		[],
-		["--opacity-veil: 40%;"],
-		[],
+		{
+			css: "@preflight off;\n@opacity { veil: 40%; }\n@color { scrim: color-mix(in oklab, black var(--opacity-veil), transparent); }\n.x { background: var(--color-scrim); }",
+			writes: ["--opacity-veil: 40%;"],
+		},
 	],
 	[
 		"the token an arbitrary variant's own declarations read",
-		`@preflight off;\n${BRAND_COLOR}`,
-		["[&[data-t='x']]:text-brand-500", "[@media(width>=1px)]:text-brand-500"],
-		["--color-brand-500:"],
-		[],
+		{
+			css: `@preflight off;\n${BRAND_COLOR}`,
+			classes: ["[&[data-t='x']]:text-brand-500", "[@media(width>=1px)]:text-brand-500"],
+			writes: ["--color-brand-500:"],
+		},
 	],
 ];
 
 describe("what the token layer writes", () => {
-	it.each(DEMAND)("%s", async (_why, css, classes, writes, omits, elsewhere = []) => {
-		const compiled = await compileStylesheet(css, classes);
-		const root = rootSection(compiled);
-		for (const text of writes) expect(root, "the :root section").toContain(text);
-		const rest = compiled.css.replace(root, "");
-		for (const text of elsewhere) expect(rest, "outside :root").toContain(text);
-		for (const text of omits) expect(compiled.css).not.toContain(text);
-	});
+	rows(
+		DEMAND,
+		async (_why, { css, classes = [], writes = [], omits = [], elsewhere = [], rules = [] }) => {
+			const compiled = await compileStylesheet(css, classes);
+			const layer = entryTokenLayer(compiled);
+			for (const head of writes)
+				expect(declares(layer, head), `the token layer: ${head}`).toBe(true);
+			const outside = outsideTokenLayer(compiled);
+			for (const head of elsewhere) {
+				expect(declares(outside.declarations, head), `outside the token layer: ${head}`).toBe(true);
+			}
+			for (const selector of rules)
+				expect(outside.selectors, "outside the token layer").toContain(selector);
+			for (const text of omits) expect(compiled.css).not.toContain(text);
+		},
+	);
 
 	it("writes nothing for a circular alias chain, rather than two variables naming each other", async () => {
 		// RI-1107 warns but leaves the colours in the theme, so every consumer has
 		// to survive them.
 		const compiled = await compileStylesheet("@color { a: b; b: a; }", ["bg-a-500"]);
 		expect(compiled.codes).toContain("RI-1107");
-		expect(rootSection(compiled)).not.toContain("--color-a");
-		expect(rootSection(compiled)).not.toContain("--color-b");
+		expect(declares(entryTokenLayer(compiled), "--color-a")).toBe(false);
+		expect(declares(entryTokenLayer(compiled), "--color-b")).toBe(false);
 	});
 
 	it("keeps no token for a class that emits no rule", async () => {
@@ -620,7 +695,7 @@ describe("what the token layer writes", () => {
 			"nope:text-brand-500",
 		]);
 		expect(compiled.codes).toEqual(["RI-1004"]);
-		expect(rootSection(compiled)).not.toContain("--color-brand-500");
+		expect(declares(entryTokenLayer(compiled), "--color-brand-500")).toBe(false);
 	});
 
 	it("keeps no token for a var() that only a selector spells", async () => {
@@ -633,9 +708,9 @@ describe("what the token layer writes", () => {
 			"@preflight off;\n@color { card-2x: 0.1 100; }\n@duration { slow: 900ms; }",
 			["[&[data-t='var(--color-card-2x-400)']]:flex", "[&[data-t='var(--duration-slow)']]:flex"],
 		);
-		expect(compiled.css).toContain("display: flex;");
-		expect(rootSection(compiled)).not.toContain("--color-card-2x-400");
-		expect(rootSection(compiled)).not.toContain("--duration-slow");
+		expect(outsideTokenLayer(compiled).declarations).toContain("display: flex;");
+		expect(declares(entryTokenLayer(compiled), "--color-card-2x-400")).toBe(false);
+		expect(declares(entryTokenLayer(compiled), "--duration-slow")).toBe(false);
 		expect(compiled.codes).toEqual([]);
 	});
 });
@@ -650,15 +725,23 @@ describe("what the token layer writes", () => {
  */
 describe("an inline palette's stops and the [data-theme] blocks that read them", () => {
 	async function themeParity(classNames: string[]): Promise<{ stops: string[]; refs: string[] }> {
-		const { css } = await compileStylesheet(
+		const compiled = await compileStylesheet(
 			"@color { theme: 0 0; punchy { ramp: 0.18 30; data-theme: true; } hairline: theme-282/52; }",
 			classNames,
 		);
+		const overrides = readRules(compiled.css).filter(({ selector }) =>
+			selector.startsWith("[data-theme="),
+		);
 		return {
 			// Every inline-palette stop that reached :root.
-			stops: [...css.matchAll(/--color-punchy-(\d+):/g)].map((m) => m[1]).sort(),
+			stops: Object.keys(rootVariables(compiled.css))
+				.flatMap((name) => /^--color-punchy-(\d+)$/.exec(name)?.[1] ?? [])
+				.sort(),
 			// Every inline-palette stop an override block reads.
-			refs: [...css.matchAll(/var\(--color-punchy-(\d+)\)/g)].map((m) => m[1]).sort(),
+			refs: overrides
+				.flatMap(({ own }) => Object.values(own))
+				.flatMap((value) => /^var\(--color-punchy-(\d+)\)$/.exec(value)?.[1] ?? [])
+				.sort(),
 		};
 	}
 
@@ -697,25 +780,27 @@ describe("an animation's keyframes follow its variable", () => {
 
 	it("emits them for the project's own CSS reading the variable", async () => {
 		const result = await build(".loader { animation: var(--animate-shimmer); }");
-		expect(result.css).toContain("--animate-shimmer: shimmer 2s linear infinite;");
-		expect(result.css).toContain("@keyframes shimmer {");
+		expect(entryTokenLayer(result)).toContain("--animate-shimmer: shimmer 2s linear infinite;");
+		expect(keyframesIn(result.css)).toEqual(["shimmer"]);
 	});
 
 	it("emits them for --theme() naming the variable", async () => {
 		const result = await build(".loader { animation: --theme(--animate-shimmer); }");
-		expect(result.css).toContain("@keyframes shimmer {");
+		expect(keyframesIn(result.css)).toEqual(["shimmer"]);
 	});
 
 	it("emits them for a custom utility reading the variable, while it is used", async () => {
 		const css = "@utility spinner { animation: var(--animate-shimmer); }";
-		expect((await build(css, ["spinner"])).css).toContain("@keyframes shimmer {");
-		expect((await build(css, ["flex"])).css).not.toContain("@keyframes shimmer");
+		expect(keyframesIn((await build(css, ["spinner"])).css)).toEqual(["shimmer"]);
+		expect(keyframesIn((await build(css, ["flex"])).css)).toEqual([]);
 	});
 
 	it("emits them for the important spelling of the class", async () => {
 		const result = await build("", ["animate-shimmer!"]);
-		expect(result.css).toContain("animation: var(--animate-shimmer) !important;");
-		expect(result.css).toContain("@keyframes shimmer {");
+		expect(ruleBody(result.css, ".animate-shimmer\\!")).toBe(
+			"animation: var(--animate-shimmer) !important;",
+		);
+		expect(keyframesIn(result.css)).toEqual(["shimmer"]);
 	});
 
 	it("emits them once, and none for an animation nothing reads", async () => {
@@ -723,8 +808,8 @@ describe("an animation's keyframes follow its variable", () => {
 			"animate-shimmer",
 			"hover:animate-shimmer",
 		]);
-		expect(result.css.match(/@keyframes shimmer/g)).toHaveLength(1);
-		expect((await build("", ["flex"])).css).not.toContain("@keyframes shimmer");
+		expect(keyframesIn(result.css)).toEqual(["shimmer"]);
+		expect(keyframesIn((await build("", ["flex"])).css)).toEqual([]);
 	});
 });
 
@@ -748,7 +833,7 @@ describe("the stops of every palette name @color accepts", () => {
 			"card-2x-400",
 			"accent-2-500",
 		]) {
-			expect(result.css).toMatch(new RegExp(`--color-${stop}:\\s*light-dark\\(`));
+			expect(rootVariables(result.css)[`--color-${stop}`], stop).toMatch(/^light-dark\(/);
 		}
 		expect(result.css).not.toContain("--color-Upper");
 	});

@@ -7,14 +7,12 @@
  * the bytes.
  */
 
-import { join } from "node:path";
-import postcss from "postcss";
 import { describe, expect, it } from "vitest";
-import rainbowindex from "../../src/integrations/postcss/index.js";
-import { runPostcss } from "../helpers/postcss.js";
-import { ACTIVATE, testProject } from "../helpers/test-project.js";
+import { declared } from "../helpers/compiled-css.js";
+import { postcssSession, runPostcss } from "../helpers/postcss.js";
+import { entry, testProject } from "../helpers/test-project.js";
 
-const CSS = `${ACTIVATE}\n.card {\n\t@apply text-white;\n}\n\n.other {\n\tcolor: red;\n}\n`;
+const CSS = entry(`\n.card {\n\t@apply text-white;\n}\n\n.other {\n\tcolor: red;\n}\n`);
 
 /** An app that uses a theme colour, so the generated tokens include that stop. */
 const app = testProject({
@@ -22,10 +20,9 @@ const app = testProject({
 });
 
 /** A watched rebuild: one plugin instance, and one entry file, processed again. */
-function watch(entry = "entry.css"): (css: string) => Promise<string> {
-	const processor = postcss([rainbowindex({ cwd: app })]);
-	const from = join(app, entry);
-	return async (css) => (await processor.process(css, { from })).css;
+function watch(): (css: string) => Promise<string> {
+	const rebuild = postcssSession({ cwd: app }, { from: "entry.css" });
+	return async (css) => (await rebuild(css)).css;
 }
 
 describe("PostCSS plugin — generated CSS is stable across rebuilds", () => {
@@ -49,12 +46,12 @@ describe("PostCSS plugin — generated CSS is stable across rebuilds", () => {
 		// A theme directive is what actually moves the *generated* text — the
 		// utilities come off the filesystem (the app's `bg-brand-600`) and do
 		// not change with the CSS entry.
-		const withHue = (hue: number) => `${ACTIVATE}@color { brand: 0.18 ${hue}; }\n`;
+		const withHue = (hue: number) => entry(`@color { brand: 0.18 ${hue}; }\n`);
 		const rebuild = watch();
 		await rebuild(withHue(330));
 		await rebuild(withHue(330));
 		const css = await rebuild(withHue(120));
-		expect(css).toMatch(/--color-brand-600: [^;]*119\.357/);
+		expect(declared(css, "color-brand-600")).toEqual([expect.stringContaining("119.357")]);
 		expect(css).not.toContain("329.357");
 	});
 });

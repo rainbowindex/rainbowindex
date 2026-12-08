@@ -1,24 +1,34 @@
+/**
+ * Classes compiled the way markup is compiled — variants, `!` and cascade
+ * order included — and the one rule a class compiles to, read back.
+ *
+ * Every reader takes its theme as a {@link ThemeSource}: a resolved theme, or
+ * the CSS that declares one, `""` being the shipped defaults. The single-class
+ * readers refuse a class that warns by throwing (`quiet`), naming the warning:
+ * the warning is either the test's subject, which {@link compileClasses}
+ * returns, or a mistake in the fixture.
+ */
+
+import { expect } from "vitest";
 import {
 	type CompilationResult,
 	type CompileOptions,
 	createCompiler,
 } from "../../src/engine/index.js";
-import { propertyBlock } from "../../src/theme/emit.js";
-import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
-import { expect } from "vitest";
+import { utilitiesCSS } from "../../src/compile/assembly.js";
+import { propertyBlock } from "../../src/css/print.js";
 import { type RuleShape, ruleShapes } from "./compiled-css.js";
 import { type Heard, heard, quiet } from "./diagnostics.js";
-import { defaultTheme, themeOf } from "./theme.js";
+import { asTheme, type ThemeSource } from "./theme.js";
 
 /**
  * A compile's rules as one stylesheet text, for the assertions that read the
- * emitted CSS rather than one rule. Joined the way assembly joins the
- * utilities section (compile/assembly.ts), so a substring that holds here
- * holds in the output, and the position of one rule's text against another's
- * is its emission order.
+ * emitted CSS rather than one rule. Joined by assembly's own reader
+ * (`utilitiesCSS`), so a substring that holds here holds in the output, and
+ * the position of one rule's text against another's is its emission order.
  */
-export function rulesOf(result: { readonly rules: readonly { readonly css: string }[] }): string {
-	return result.rules.map((rule) => rule.css).join("\n\n");
+export function rulesOf(result: Pick<CompilationResult, "rules">): string {
+	return utilitiesCSS(result);
 }
 
 /** A compile's result, with its rules as one text, its `@property` rules printed, and what it reported. */
@@ -27,25 +37,26 @@ export interface CompiledClasses extends CompilationResult, Heard {
 	readonly css: string;
 	/** Each of the result's `registrations` as the `@property` rule assembly prints. */
 	readonly properties: readonly string[];
+	/** Each rule's selector, in emission order, as the result holds it. */
+	readonly selectors: readonly string[];
 }
 
 /**
- * Compile `classes` the way markup is compiled — variants, `!` and cascade
- * order included — against `theme`: a resolved theme, or the CSS that declares
- * one (read by `themeOf`, so a theme stylesheet that warns throws). A fresh
- * compiler per call, as an isolated build gets.
+ * Compile `classes` the way markup is compiled against `theme` ({@link asTheme}).
+ * A fresh compiler per call, as an isolated build gets. Every warning is on the
+ * result; none throws.
  */
 export function compileClasses(
 	classes: Iterable<string>,
-	theme: ResolvedTheme | string = defaultTheme(),
+	theme: ThemeSource = "",
 	options?: CompileOptions,
 ): CompiledClasses {
-	const resolved = typeof theme === "string" ? themeOf(theme) : theme;
-	const result = createCompiler().compile(classes, resolved, options);
+	const result = createCompiler().compile(classes, asTheme(theme), options);
 	return {
 		...result,
 		css: rulesOf(result),
 		properties: result.registrations.map(propertyBlock),
+		selectors: result.rules.map((rule) => rule.selector),
 		...heard(result),
 	};
 }
@@ -55,15 +66,12 @@ export function compileClasses(
  * A class that warns, or compiles to more than one rule, throws: read it with
  * {@link compileClasses}, which returns both.
  */
-export function ruleText(
-	cls: string,
-	theme: ResolvedTheme | string = defaultTheme(),
-): string | null {
+export function compiledRuleText(cls: string, theme: ThemeSource = ""): string | null {
 	const compiled = compileClasses([cls], theme);
-	const { rules } = quiet(`ruleText("${cls}")`, "compileClasses()", compiled, compiled);
+	const { rules } = quiet(`compiledRuleText("${cls}")`, "compileClasses()", compiled, compiled);
 	if (rules.length > 1) {
 		throw new Error(
-			`ruleText("${cls}") compiled to ${rules.length} rules; read it with compileClasses().`,
+			`compiledRuleText("${cls}") compiled to ${rules.length} rules; read it with compileClasses().`,
 		);
 	}
 	return rules[0]?.css ?? null;
@@ -73,11 +81,10 @@ export function ruleText(
  * The one rule `cls` compiles to, as what it says ({@link RuleShape}): the
  * at-rules around it, its selector and its declarations, however the printer
  * spaced them. A class that warns, or compiles to no rule or to more than one
- * block, throws. How a rule is printed is the printer's suite's to pin
- * (engine/rule-printer.test.ts).
+ * block, throws. How a rule is printed is the printer's suite's to pin.
  */
-export function ruleShape(cls: string, theme: ResolvedTheme | string = defaultTheme()): RuleShape {
-	const shapes = ruleShapes(ruleText(cls, theme) ?? "");
+export function ruleShape(cls: string, theme: ThemeSource = ""): RuleShape {
+	const shapes = ruleShapes(compiledRuleText(cls, theme) ?? "");
 	if (shapes.length !== 1) {
 		throw new Error(
 			`ruleShape("${cls}") read ${shapes.length} rules; read it with compileClasses().`,
@@ -86,33 +93,21 @@ export function ruleShape(cls: string, theme: ResolvedTheme | string = defaultTh
 	return shapes[0];
 }
 
-// ---------------------------------------------------------------------------
-// A class under a variant: its selector off its compiled rule, and a refusal
-// off a compile that emits nothing, each against the shipped defaults or the
-// theme a stylesheet declares
-// ---------------------------------------------------------------------------
-
-/** The theme `css` declares, or the shipped defaults for none. */
-const themeFor = (css: string): ResolvedTheme | string => (css === "" ? defaultTheme() : css);
-
-/** The rule text `cls` compiles to against the theme `css` declares, with no warning. */
-export function ruleOf(cls: string, css = ""): string {
-	const { css: text, codes } = compileClasses([cls], themeFor(css));
-	expect(codes, cls).toEqual([]);
-	return text;
-}
-
-/** The one selector `cls` compiles to against the theme `css` declares, with no warning. */
-export function selectorOf(cls: string, css = ""): string {
-	const { rules, codes } = compileClasses([cls], themeFor(css));
-	expect(codes, cls).toEqual([]);
-	expect(rules, cls).toHaveLength(1);
-	return rules[0].selector;
+/**
+ * The selector of the one rule `cls` compiles to, whitespace as the printer's
+ * reading normalizes it ({@link ruleShape}). Throws as `ruleShape` does.
+ */
+export function selectorOf(cls: string, theme: ThemeSource = ""): string {
+	return ruleShape(cls, theme).selector;
 }
 
 /** `cls` compiles to no rule, and says so with exactly `codes`. */
-export function expectRefused(cls: string, codes: readonly string[] = ["RI-1004"], css = ""): void {
-	const result = compileClasses([cls], themeFor(css));
+export function expectRefused(
+	cls: string,
+	codes: readonly string[] = ["RI-1004"],
+	theme: ThemeSource = "",
+): void {
+	const result = compileClasses([cls], theme);
 	expect(result.rules, cls).toEqual([]);
 	expect(result.codes, cls).toEqual(codes);
 }

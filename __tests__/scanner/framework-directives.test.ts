@@ -1,14 +1,20 @@
 import { describe, expect, test } from "vitest";
-import { compileProject } from "../../src/compile/index.js";
 import {
 	byValue,
 	candidatesOf,
 	classesOf,
 	expectReading,
 	keptAndDropped,
+	type ReadingRow,
 	readFile,
 } from "../helpers/candidates.js";
-import { codesOf, withCode } from "../helpers/diagnostics.js";
+import { readRules } from "../helpers/compiled-css.js";
+import { withCode } from "../helpers/diagnostics.js";
+import { rows } from "../helpers/rows.js";
+import { compileStylesheet } from "../helpers/stylesheet.js";
+
+/** The selector of every rule `css` holds, at any depth. */
+const selectorsIn = (css: string): string[] => readRules(css).map(({ selector }) => selector);
 
 // ---------------------------------------------------------------------------
 // Framework directive attributes are syntax, not variants
@@ -52,17 +58,18 @@ const DIRECTIVE_SOURCES = [
 ] as const;
 
 describe("framework directive namespaces", () => {
-	test("no directive attribute leaves a variant-shaped token behind", () => {
-		for (const [path, content, namespaces] of DIRECTIVE_SOURCES) {
-			const classes = classesOf(path, content);
+	test.each(DIRECTIVE_SOURCES)(
+		"no directive attribute leaves a variant-shaped token behind in %s",
+		(path, content, namespaces) => {
+			const classes = classesOf({ path, content });
 			for (const namespace of namespaces) {
 				expect(
 					classes.filter((cls) => cls.startsWith(`${namespace}:`)),
-					`${path} ${namespace}`,
+					namespace,
 				).toEqual([]);
 			}
-		}
-	});
+		},
+	);
 
 	test("a class list inside a directive value is still read", () => {
 		// The namespace is dropped, not the payload: Alpine's transition classes
@@ -86,7 +93,7 @@ describe("framework directive namespaces", () => {
 			([path, content]) => ({ path, content }),
 		);
 		sources.push({ path: "/tmp/src/typo.html", content: `<div class="hoverr:flex"></div>` });
-		const result = await compileProject({ css: "", sources });
+		const result = await compileStylesheet("", [], { sources });
 		expect(withCode(result, "RI-1004")).toEqual([
 			expect.stringContaining('"hoverr" in "hoverr:flex"'),
 		]);
@@ -99,40 +106,46 @@ describe("framework directive namespaces", () => {
 		expectReading({
 			path: "/tmp/src/h.html",
 			content: `<div class="@sm:flex @md:hidden @container/main:block"></div>`,
-			values: keptAndDropped(["@sm:flex", "@md:hidden", "@container/main:block"], []),
+			values: { "@sm:flex": "read", "@md:hidden": "read", "@container/main:block": "read" },
 		});
 	});
 
-	test("a project's own @custom variant of a namespace name survives a class list", async () => {
-		// The skip is the whole-file scan's: it never asks whether the project
-		// declared a variant of that name, and `@custom use { … }` / `@custom on
-		// { … }` are names a project may take. Inside a class list the token is a
-		// class by position — no framework writes `client:visible` there — so the
-		// three classes below have to reach the compiler, which resolves them.
-		const css =
-			"@custom use { &:hover { @slot; } }\n@custom on { &:focus { @slot; } }\n@custom x-ray { &:active { @slot; } }\n";
-		const written = [
-			{
+	// The skip is the whole-file scan's: it never asks whether the project
+	// declared a variant of that name, and `@custom use { … }` / `@custom on
+	// { … }` are names a project may take. Inside a class list the token is a
+	// class by position — no framework writes `client:visible` there — so the
+	// classes below have to reach the compiler, which resolves them.
+	describe("a project's own @custom variant of a namespace name survives a class list", () => {
+		const WRITTEN: Readonly<Record<string, ReadingRow>> = {
+			"in a class attribute": {
 				path: "/tmp/src/a.html",
 				content: `<div class="use:flex on:flex x-ray:flex"></div>`,
-				classes: ["use:flex", "on:flex", "x-ray:flex"],
+				values: { "use:flex": "read", "on:flex": "read", "x-ray:flex": "read" },
 			},
-			{
+			"in a safelist() call": {
 				path: "/tmp/src/b.ts",
 				content: `safelist("use:grid on:grid")`,
-				classes: ["use:grid", "on:grid"],
+				values: { "use:grid": "read", "on:grid": "read" },
 			},
-		];
-		for (const { path, content, classes } of written) {
-			expectReading({ path, content, values: keptAndDropped(classes, []) });
-		}
-		const sources = written.map(({ path, content }) => ({ path, content }));
-		const result = await compileProject({ css, sources });
-		expect(result.css).toContain(".use\\:flex:hover");
-		expect(result.css).toContain(".on\\:flex:focus");
-		expect(result.css).toContain(".x-ray\\:flex:active");
-		expect(result.css).toContain(".use\\:grid:hover");
-		expect(codesOf(result)).not.toContain("RI-1004");
+		};
+
+		rows(WRITTEN, (_case, row) => expectReading(row));
+
+		test("and reaches the compiler, which resolves it", async () => {
+			const css =
+				"@custom use { &:hover { @slot; } }\n@custom on { &:focus { @slot; } }\n@custom x-ray { &:active { @slot; } }\n";
+			const sources = Object.values(WRITTEN).map(({ path, content }) => ({ path, content }));
+			const result = await compileStylesheet(css, [], { sources });
+			expect(selectorsIn(result.css)).toEqual(
+				expect.arrayContaining([
+					".use\\:flex:hover",
+					".on\\:flex:focus",
+					".x-ray\\:flex:active",
+					".use\\:grid:hover",
+				]),
+			);
+			expect(result.codes).not.toContain("RI-1004");
+		});
 	});
 
 	test("an arbitrary variant keeps its own colon", () => {
@@ -141,10 +154,11 @@ describe("framework directive namespaces", () => {
 		expectReading({
 			path: "/tmp/src/i.html",
 			content: `<div class="[&[data-on]]:flex group-hover/item:underline data-[state=on]:p-2"></div>`,
-			values: keptAndDropped(
-				["[&[data-on]]:flex", "group-hover/item:underline", "data-[state=on]:p-2"],
-				[],
-			),
+			values: {
+				"[&[data-on]]:flex": "read",
+				"group-hover/item:underline": "read",
+				"data-[state=on]:p-2": "read",
+			},
 		});
 	});
 });
@@ -165,9 +179,9 @@ describe("Svelte's class: directive names a whole utility", () => {
 		// The truncated names were classes nobody wrote, and they compiled.
 		expectReading({ ...input, values: keptAndDropped(["p-0.5", "mt-1.5"], ["p-0", "mt-1"]) });
 
-		const result = await compileProject({ css: "", sources: [input] });
-		expect(result.css).toMatch(/\.p-0\\\.5\s*\{/);
-		expect(result.css).not.toMatch(/^\.p-0\s*\{/m);
+		const selectors = selectorsIn((await compileStylesheet("", [], { sources: [input] })).css);
+		expect(selectors).toContain(".p-0\\.5");
+		expect(selectors).not.toContain(".p-0");
 	});
 
 	test("a name past ASCII is not truncated", () => {

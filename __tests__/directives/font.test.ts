@@ -15,7 +15,7 @@
 
 import { describe, expect, it } from "vitest";
 import { withCode } from "../helpers/diagnostics.js";
-import { readFontSlots } from "../helpers/directive-bodies.js";
+import { parseFontBody } from "../helpers/directive-bodies.js";
 import { slotOf } from "../helpers/fonts.js";
 import { readTheme, themeOf } from "../helpers/theme.js";
 
@@ -30,9 +30,9 @@ describe("an @font body", () => {
 			'sans { family: "Inter"; from: google; }\nserif: "Merriweather" from google;\nmono { family: "Fira Code"; from: google; }',
 		],
 	])("reads its slots in order, written as %s", (_written, body) => {
-		const { slots, codes } = readFontSlots(body);
+		const { slots, codes } = parseFontBody(body);
 		expect(codes).toEqual([]);
-		expect(slots.map(({ slot, family, kind }) => ({ slot, family, kind }))).toEqual([
+		expect(slots).toMatchObject([
 			{ slot: "sans", family: "Inter", kind: "google" },
 			{ slot: "serif", family: "Merriweather", kind: "google" },
 			{ slot: "mono", family: "Fira Code", kind: "google" },
@@ -50,53 +50,86 @@ describe("an @font body", () => {
 			{ kind: "manual", family: "Inter", fallback: ["ui-sans-serif", "sans-serif"] },
 		],
 	])("reads a slot written as a declaration: %j", (body, expected) => {
-		const { slots, codes } = readFontSlots(body);
+		const { slots, codes } = parseFontBody(body);
 		expect(codes).toEqual([]);
 		expect(slots).toEqual([expect.objectContaining(expected)]);
 	});
 
 	it("reads a slot's options in a nested rule beside a slot written as a declaration", () => {
-		const { slots, codes } = readFontSlots(
+		const { slots, codes } = parseFontBody(
 			'sans {\n\tfamily: "Inter";\n\tfrom: google;\n\tweight: 100 900;\n\tdisplay: optional;\n\tmetrics: "Arial" 107.64 90.49 22.48 0;\n}\nmono: "Fira Code" from google;',
 		);
 		expect(codes).toEqual([]);
 		expect(slots.map((s) => s.slot)).toEqual(["sans", "mono"]);
-		expect(slots[0].face).toMatchObject({ weight: { text: "100 900" }, display: "optional" });
-		expect(slots[0].metrics).toMatchObject({ kind: "manual", sizeAdjust: 107.64 });
+		const sans = slotOf(slots[0], "google");
+		expect(sans.face).toMatchObject({ weight: { text: "100 900" }, display: "optional" });
+		expect(sans.metrics).toMatchObject({ kind: "manual", sizeAdjust: 107.64 });
 		expect(slots[1].kind).toBe("google");
 	});
 
 	it("reads a family wrapped onto a second line before its from", () => {
-		const { slots, codes } = readFontSlots(
+		const { slots, codes } = parseFontBody(
 			'sans { family: "Satoshi"\n  from google; weight: 300 900; }',
 		);
 		expect(codes).toEqual([]);
-		expect(slots[0]).toMatchObject({ family: "Satoshi", kind: "google" });
-		expect(slots[0].face).toMatchObject({
+		const sans = slotOf(slots[0], "google");
+		expect(sans.family).toBe("Satoshi");
+		expect(sans.face).toMatchObject({
 			source: { kind: "google" },
 			weight: { text: "300 900" },
 		});
 	});
 
 	it("reads its comments as nothing, at any depth", () => {
-		const { slots, codes } = readFontSlots(
+		const { slots, codes } = parseFontBody(
 			'/* biome-ignore lint/correctness/noUnknownProperty: Rainbow Index custom directive syntax */\nsans: "Onest" from google;\n/* biome-ignore lint/correctness/noUnknownProperty: Rainbow Index custom directive syntax */\nmono {\n\tfamily: "Victor Mono";\n\tfrom: google;\n\t/* comment before config */\n\tweight: 300 700;\n}',
 		);
 		expect(codes).toEqual([]);
-		expect(slots.map(({ slot, family }) => [slot, family])).toEqual([
-			["sans", "Onest"],
-			["mono", "Victor Mono"],
+		expect(slots).toMatchObject([
+			{ slot: "sans", family: "Onest" },
+			{ slot: "mono", family: "Victor Mono" },
 		]);
-		expect(slots[1].face.weight?.text).toBe("300 700");
+		expect(slotOf(slots[1], "google").face.weight?.text).toBe("300 700");
 	});
 
 	it("holds twenty slots, and drops and reports the ones past them (RI-1216)", () => {
 		const slots = (count: number) =>
-			readFontSlots(Array.from({ length: count }, (_, i) => `slot${i}: system;`).join("\n"));
+			parseFontBody(Array.from({ length: count }, (_, i) => `slot${i}: system;`).join("\n"));
 		expect(slots(20)).toMatchObject({ codes: [] });
 		expect(slots(20).slots).toHaveLength(20);
 		expect(slots(21).slots).toHaveLength(20);
 		expect(slots(21).codes).toEqual(["RI-1216"]);
+	});
+
+	it("caps a block at 20 slots in the nested form as in the declaration form", () => {
+		const nested = parseFontBody(
+			Array.from({ length: 25 }, (_, i) => `s${i} { family: "Font${i}"; }`).join("\n"),
+		);
+		const flat = parseFontBody(
+			Array.from({ length: 25 }, (_, i) => `s${i}: "Font${i}";`).join("\n"),
+		);
+		expect([nested.slots.length, flat.slots.length]).toEqual([20, 20]);
+		expect(nested.codes).toEqual(["RI-1216"]);
+		expect(flat.warnings).toEqual(nested.warnings);
+	});
+
+	it("skips a name that is not an identifier, in either form, with RI-1035", () => {
+		const { slots, warnings, codes } = parseFontBody(
+			'my display { family: "Inter"; }\nbody.x > p { family: "Inter"; }\nhead line: "Inter";\nok: "Inter";',
+		);
+		expect(slots.map(({ slot }) => slot)).toEqual(["ok"]);
+		expect(codes).toEqual(["RI-1035", "RI-1035", "RI-1035"]);
+		expect(warnings).toEqual([
+			expect.stringContaining('Invalid @font entry key "my display"'),
+			expect.stringContaining('Invalid @font entry key "body.x > p"'),
+			expect.stringContaining('Invalid @font entry key "head line"'),
+		]);
+	});
+
+	it("decodes an escaped nested slot name as a key is decoded", () => {
+		const { slots, codes } = parseFontBody('\\32 xl { family: "Inter"; }');
+		expect(slots.map(({ slot }) => slot)).toEqual(["2xl"]);
+		expect(codes).toEqual([]);
 	});
 
 	it("reports a slot with no family, and defines no slot (RI-1221)", () => {

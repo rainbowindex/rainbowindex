@@ -4,10 +4,8 @@
  *
  * Every diagnostic has a code, `RI-NNNN`, and the code's first digit is its
  * severity (`severityForCode` in diagnostics.ts): RI-0xxx and RI-2xxx are
- * errors — a broken build or a broken call — and RI-1xxx is advice. The codes
- * themselves are listed in one place, docs/diagnostics.md, which the site
- * builds a page per code from; a parity test holds `src/` to that table in both
- * directions.
+ * errors — a broken build or a broken call — and RI-1xxx is advice, which the
+ * budget caps short of the errors.
  *
  * ## The model
  *
@@ -18,7 +16,7 @@
  * prints each diagnostic's `message`. Reports without a policy are report.ts's.
  */
 
-import { type Diagnostic, diagnostic, placeKey } from "./diagnostics.js";
+import { type Diagnostic, diagnostic } from "./diagnostics.js";
 import type { Report } from "./report.js";
 
 /**
@@ -53,25 +51,25 @@ export const ADVICE_BUDGET_SPENT = Object.freeze(
  * said, and what the author silenced. Every diagnostic arrives through
  * {@link report}.
  *
- * A project analysis owns one (`ProjectAnalysis.sink`) and publishes what it
- * kept as `diagnostics`; every later stage reports into that same sink, so a
- * diagnostic the analysis gave is never given twice and a code the author hid
- * stays hidden wherever it is raised.
+ * A project analysis owns one and publishes what it kept as `diagnostics`;
+ * every later stage reports into that same sink, so a diagnostic the analysis
+ * gave is never given twice and a code the author hid stays hidden wherever it
+ * is raised.
  *
- * What "given twice" means is {@link placeKey}'s, the one identity every
- * consumer reads: one sentence at one place is one problem, and at two places
+ * What "given twice" means is the identity `placeKey` (diagnostics.ts) gives
+ * every consumer: one sentence at one place is one problem, and at two places
  * is two — two directives raising the same text, each spanned. A sentence said
  * with no place is the same problem as that sentence said anywhere, so a stage
  * that repeats one with no position to give adds nothing, and one said first
  * with no place is not said again where a later stage places it.
  */
 export class DiagnosticSink implements Report {
-	/** The {@link placeKey} of every diagnostic already said or silenced. */
-	readonly #seen = new Set<string>();
-	/** The message of every diagnostic already said or silenced, wherever it was. */
-	readonly #sentences = new Set<string>();
-	/** The message of every diagnostic said or silenced with no place. */
-	readonly #unplaced = new Set<string>();
+	/**
+	 * Every message already said or silenced, and where: `"anywhere"` once it
+	 * was said with no place, else the {@link spanKey}s it was said at — an
+	 * empty set for one known to have been said, but not where.
+	 */
+	readonly #said = new Map<string, Set<string> | "anywhere">();
 	/** The message of every diagnostic a comment silenced. */
 	readonly #silenced = new Set<string>();
 	readonly #diagnostics: Diagnostic[] = [];
@@ -79,7 +77,7 @@ export class DiagnosticSink implements Report {
 
 	/**
 	 * `covers` says whether the author's `ri-disable` comments silence a
-	 * diagnostic; the rules are directives/suppress.ts's.
+	 * diagnostic; the rules are the caller's.
 	 */
 	constructor(covers?: (diagnostic: Diagnostic) => boolean) {
 		// Assigned by hand, not as a parameter property: the generators under
@@ -117,16 +115,18 @@ export class DiagnosticSink implements Report {
 	}
 
 	/** Whether `diagnostic` is one the sink has said or silenced already. */
-	#holds(diagnostic: Diagnostic): boolean {
-		if (diagnostic.span === null) return this.#sentences.has(diagnostic.message);
-		return this.#unplaced.has(diagnostic.message) || this.#seen.has(placeKey(diagnostic));
+	#holds({ message, span }: Diagnostic): boolean {
+		const at = this.#said.get(message);
+		if (span === null) return at !== undefined;
+		return at === "anywhere" || (at?.has(spanKey(span)) ?? false);
 	}
 
 	/** Remember `diagnostic` as said or silenced. */
-	#remember(diagnostic: Diagnostic): void {
-		this.#seen.add(placeKey(diagnostic));
-		this.#sentences.add(diagnostic.message);
-		if (diagnostic.span === null) this.#unplaced.add(diagnostic.message);
+	#remember({ message, span }: Diagnostic): void {
+		const at = this.#said.get(message);
+		if (span === null) this.#said.set(message, "anywhere");
+		else if (at === undefined) this.#said.set(message, new Set([spanKey(span)]));
+		else if (at !== "anywhere") at.add(spanKey(span));
 	}
 
 	/**
@@ -136,9 +136,9 @@ export class DiagnosticSink implements Report {
 	 */
 	clone(): DiagnosticSink {
 		const copy = new DiagnosticSink(this.#covers);
-		for (const key of this.#seen) copy.#seen.add(key);
-		for (const message of this.#sentences) copy.#sentences.add(message);
-		for (const message of this.#unplaced) copy.#unplaced.add(message);
+		for (const [message, at] of this.#said) {
+			copy.#said.set(message, at === "anywhere" ? at : new Set(at));
+		}
 		for (const message of this.#silenced) copy.#silenced.add(message);
 		copy.#diagnostics.push(...this.#diagnostics);
 		return copy;
@@ -152,7 +152,7 @@ export class DiagnosticSink implements Report {
 	fresh(): DiagnosticSink {
 		const copy = new DiagnosticSink(this.#covers);
 		for (const message of this.#silenced) {
-			copy.#sentences.add(message);
+			copy.#said.set(message, new Set());
 			copy.#silenced.add(message);
 		}
 		return copy;
@@ -188,4 +188,9 @@ export class DiagnosticSink implements Report {
 		this.#remember(notice);
 		this.#diagnostics.push(notice);
 	}
+}
+
+/** Where a diagnostic was said, as the sink tells two places of one message apart. */
+function spanKey(span: readonly [start: number, end: number]): string {
+	return `${span[0]}:${span[1]}`;
 }

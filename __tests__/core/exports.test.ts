@@ -8,23 +8,26 @@
  * engine or by its tooling: `scripts/`, `bench/` and the examples. The site
  * and the extension read the engine by package name, so what they read is
  * what an entry re-exports, which counts here as the entry's read. The values
- * only a test reads are listed below, exactly, in two kinds. A knob or a reset a
- * test has to read — a budget it fills, a cache it clears between cases — is
- * allowed, with the reason. Anything else is a migration still to make, so
+ * only a test reads are listed below, exactly, in three kinds. A knob or a
+ * reset a test has to read — a budget it fills, a cache it clears between
+ * cases — is allowed, with the reason. So is a production rule a test reads
+ * instead of restating it: a copy of the rule in the test would pass on its
+ * own after the rule changed. Anything else is a migration still to make, so
  * that list only shrinks: test the value through its public caller, and drop
  * the `export`. Types are left out: a type a signature names is exported so
  * the signature can be written down.
  *
  * Both sides are read with the compiler's parser: what a module publishes
- * (scripts/lib/exports.mjs), and which names each import, re-export,
- * namespace read and dynamic import takes (the shared import graph,
- * helpers/repo.ts' `moduleGraph`).
+ * (helpers/exports.ts' `localExports`), and which names each import,
+ * re-export, namespace read and dynamic import takes (the shared import graph,
+ * helpers/module-graph.ts' `namesReadBy`).
  */
 
 import { describe, it } from "vitest";
-import { localExports } from "../../scripts/lib/exports.mjs";
+import { localExports } from "../helpers/exports.js";
+import { namesReadBy, underSrc } from "../helpers/module-graph.js";
 import { holdRule } from "../helpers/policy.js";
-import { moduleGraph, readRepoFile, repoFiles, sourceFiles, underSrc } from "../helpers/repo.js";
+import { readRepoFile, repoFiles, sourceFiles } from "../helpers/repo.js";
 
 /** Values a test has to read, each `module#name` from `src/`: a knob it measures, or a reset between cases. */
 const TEST_KNOBS = [
@@ -36,28 +39,37 @@ const TEST_KNOBS = [
 	{ where: "scanner/scan-cache.ts#MAX_FILE_SIZE", why: "the budget the scan-cache test passes" },
 	{ where: "scanner/sources.ts#MAX_INLINE_SOURCE_SIZE", why: "the budget the sources test passes" },
 	{
-		where: "theme/contrast.ts#DEFAULT_PALETTE_CONTRAST_LC",
+		where: "theme/color/contrast.ts#DEFAULT_PALETTE_CONTRAST_LC",
 		why: "the default the contrast test measures",
 	},
 	{
-		where: "theme/functions.ts#MAX_CSS_FUNCTION_DEPTH",
+		where: "theme/tokens/functions.ts#MAX_CSS_FUNCTION_DEPTH",
 		why: "the depth the functions test nests past",
 	},
 	{
-		where: "directives/variant-groups.ts#MAX_EXPANSION_GROWTH",
+		where: "utilities/custom.ts#MAX_CUSTOM_APPLY_DEPTH",
+		why: "the depth the theme-snapshot test chains past",
+	},
+	{
+		where: "vocabulary/groups.ts#MAX_EXPANSION_GROWTH",
 		why: "the budget RI-1408 is measured by",
 	},
 	{
-		where: "directives/variant-groups.ts#MAX_EXPANSION_INPUT_LENGTH",
+		where: "vocabulary/groups.ts#MAX_EXPANSION_INPUT_LENGTH",
 		why: "the budget RI-1407 is measured by",
 	},
 	{
-		where: "directives/variant-groups.ts#MAX_VARIANT_GROUP_DEPTH",
+		where: "vocabulary/groups.ts#MAX_VARIANT_GROUP_DEPTH",
 		why: "the depth RI-1409 is measured by",
 	},
 	{ where: "sink.ts#ADVICE_BUDGET_SPENT", why: "the notice the sink's budget test reads" },
 	{ where: "sink.ts#LIMIT_REACHED", why: "the notice the sink's budget test reads" },
 	{ where: "sink.ts#MAX_DIAGNOSTICS", why: "the budget the sink test fills" },
+	{ where: "merge/published.ts#RI_CACHE_MAX", why: "the bound the ri() cache test fills past" },
+	{
+		where: "engine/class-entry.ts#CLASS_COMPILE_MEMO_CAP",
+		why: "the bound the class memo test fills past",
+	},
 ];
 
 /**
@@ -70,7 +82,40 @@ const TEST_ONLY: ReadonlyArray<{ readonly to: string; readonly keys: readonly st
 		// The shipped-theme audit measures a colour with its alpha; no reader in
 		// the engine needs the alpha yet.
 		to: "a swatch that carries a colour's alpha, read through it",
-		keys: ["theme/color-text.ts#cssColorToSrgba"],
+		keys: ["theme/color/color-text.ts#cssColorToSrgba"],
+	},
+	{
+		// The path normaliser, which every path reader runs and only the paths
+		// test still calls by name.
+		to: "the paths test, through `joinPath`, `parentPath` and `ancestors`",
+		keys: ["paths.ts#normalizePath"],
+	},
+];
+
+/**
+ * Production rules a test reads instead of restating them, each `module#name`
+ * from `src/`, with the test that reads it: the expectation follows the rule.
+ */
+const TEST_READS = [
+	{
+		where: "cascade/ordering.ts#compareVariantOrders",
+		why: "the ordering suites compare variant orders with the cascade's own comparator",
+	},
+	{
+		where: "compile/assembly.ts#utilitiesCSS",
+		why: "helpers/rules.ts' rulesOf reads the utilities section as the build joins it",
+	},
+	{
+		where: "merge/claim-codec.ts#readNamespacedClaim",
+		why: "merge/claim-reading.ts decodes a `~family:property` claim with the codec's own reader",
+	},
+	{
+		where: "scanner/candidates.ts#isAuthoredOrigin",
+		why: "origins.test.ts builds each row's authored classes from the scanner's own rule",
+	},
+	{
+		where: "utilities/roots/types.ts#isLadderReading",
+		why: "helpers/roots.ts' everyLadder picks the ladders with the registry's own test",
 	},
 ];
 
@@ -84,31 +129,22 @@ describe("what the engine exports", () => {
 	// A package entry's exports are the package's surface, read by name from
 	// outside the checkout and recorded in `public-api.txt`; an entry reads the
 	// modules behind it, which is how their exports count as read here.
-	const exports = new Map(
-		sourceFiles()
-			.filter((file) => !file.endsWith(".d.ts") && !file.startsWith("src/entries/"))
-			.map((file) => [underSrc(file), localExports(readRepoFile(file), file).values]),
-	);
-
-	/** Each `module#name` that `files` read, through every import and re-export form. */
-	const readBy = (files: readonly string[]) => {
-		const read = new Set<string>();
-		for (const { to, names } of moduleGraph(files)) {
-			if (to === null || !to.startsWith("src/")) continue;
-			const module = underSrc(to);
-			const taken = names === "*" ? (exports.get(module) ?? []) : names.map(({ name }) => name);
-			for (const name of taken) read.add(`${module}#${name}`);
-		}
-		return read;
-	};
+	/** Each value a module under `src/` exports, as `src/module#name`. */
+	const keys = sourceFiles()
+		.filter((file) => !file.endsWith(".d.ts") && !file.startsWith("src/entries/"))
+		.flatMap((file) =>
+			localExports(readRepoFile(file), file).values.map((name) => `${file}#${name}`),
+		);
 	const tests = new Set(repoFiles(TESTS));
-	const used = readBy(repoFiles(READERS).filter((file) => !tests.has(file)));
-	const tested = readBy([...tests]);
-	const keys = [...exports].flatMap(([module, names]) => names.map((name) => `${module}#${name}`));
+	const used = namesReadBy(repoFiles(READERS).filter((file) => !tests.has(file)));
+	const tested = namesReadBy([...tests]);
+	/** Each key `keep` admits, as a hit named `module#name` under `src/`. */
+	const hits = (keep: (key: string) => boolean) =>
+		keys.filter(keep).map((key) => ({ where: underSrc(key) }));
 
 	it("is read by something, each value of it", () => {
 		holdRule(
-			keys.filter((key) => !used.has(key) && !tested.has(key)).map((key) => ({ where: key })),
+			hits((key) => !used.has(key) && !tested.has(key)),
 			{},
 			"read it, or drop the `export`",
 		);
@@ -116,9 +152,9 @@ describe("what the engine exports", () => {
 
 	it("is read by more than its tests, but for the values still pending", () => {
 		holdRule(
-			keys.filter((key) => !used.has(key) && tested.has(key)).map((key) => ({ where: key })),
+			hits((key) => !used.has(key) && tested.has(key)),
 			{
-				allowed: TEST_KNOBS,
+				allowed: [...TEST_KNOBS, ...TEST_READS],
 				pending: TEST_ONLY.flatMap(({ to, keys }) =>
 					keys.map((where) => ({ where, count: 1, to })),
 				),

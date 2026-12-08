@@ -21,7 +21,7 @@
  * every statement is read ({@link settleCustomVariants}), each by what it says.
  */
 
-import { CSS_WHITESPACE_CHARS, oneLine, trimCSSWhitespace } from "../chars.js";
+import { CSS_WHITESPACE_CHARS, oneLine, trimCSSWhitespace } from "../css/whitespace.js";
 import type { AtRule } from "../css/at-rules.js";
 import { STYLESHEET } from "../css/lexer.js";
 import { splitTopLevel } from "../css/top-level.js";
@@ -41,7 +41,7 @@ import {
 	builtInAnswers,
 	builtInDoesTheSame,
 	declaredCustomVariant,
-	variantProbe,
+	variantTheme,
 } from "./oracle.js";
 import { printCustom } from "./print.js";
 import { removeStatement } from "./statements.js";
@@ -143,7 +143,7 @@ export function settleCustomVariants(
 	const steps: ManualStep[] = [];
 	const statements = found.map(({ variant }) => printCustom(variant, variant.name));
 	const own = statements.map(declaredCustomVariant);
-	const probe = variantProbe(
+	const resolved = variantTheme(
 		theme.directives.get("breakpoint"),
 		dark?.strategy ?? null,
 		statements,
@@ -156,11 +156,11 @@ export function settleCustomVariants(
 	found.forEach(({ variant, comments }, index) => {
 		const { name } = variant;
 		const authored = own[index];
-		if (authored === null || !builtInAnswers(name, probe)) {
+		if (authored === null || !builtInAnswers(name, resolved)) {
 			write(comments, statements[index]);
 			return;
 		}
-		if (builtInDoesTheSame(name, authored, probe)) {
+		if (builtInDoesTheSame(name, authored, resolved)) {
 			settled.push({
 				text: [
 					...comments,
@@ -173,7 +173,7 @@ export function settleCustomVariants(
 
 		// Kept as `@custom <renamed>`, or left out where that name is taken.
 		const renamed = `${RENAMED_PREFIX}${name}`;
-		const taken = names.has(renamed) || builtInAnswers(renamed, probe);
+		const taken = names.has(renamed) || builtInAnswers(renamed, resolved);
 		if (!taken) write(comments, printCustom(variant, renamed));
 		steps.push(
 			manualStep(

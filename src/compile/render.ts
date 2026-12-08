@@ -1,10 +1,10 @@
 /**
  * `renderStylesheet` — a theme plus a class list in, a stylesheet out.
  *
- * The pure core of the build pipeline: the PostCSS plugin and the CLI reach it
- * through the entry compile's `finishCompilation` (compile/pipeline.ts), and an
+ * The pure core of the build pipeline: the entry compile finishes with it, and an
  * editor session's `render()` runs it as is, so an editor's preview and the build
- * share it — the classes the user CSS's own `@apply` names included.
+ * share it — the classes the user CSS's own `@apply` names included. Both settle
+ * their choices through {@link settleRender}, so they share its defaults too.
  *
  * It is the pipeline with the two steps that touch the world left out:
  *
@@ -25,7 +25,7 @@
  * `[data-theme]` overrides, rule ordering — is the production path.
  */
 
-import { compileCSSFunctions } from "../theme/functions.js";
+import { compileCSSFunctions } from "../theme/tokens/functions.js";
 import type { Diagnostic } from "../diagnostics.js";
 import { type CompileInput, compileClasses } from "../engine/index.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
@@ -83,30 +83,39 @@ export interface RenderedStylesheet {
 export function renderStylesheet(
 	theme: ResolvedTheme,
 	classNames: Iterable<string>,
-	options: RenderStylesheetOptions = {},
+	{ authoredClassNames, userCSS, processCssFunctions }: RenderStylesheetOptions = {},
 	sink: DiagnosticSink = new DiagnosticSink(),
 ): RenderedStylesheet {
-	const { css, sections, userCSS } = renderInto(theme, classNames, settled(options), sink);
-	return { css, sections, userCSS, diagnostics: sink.diagnostics };
+	const input = settleRender({ authored: authoredClassNames, userCSS, processCssFunctions });
+	const rendered = renderInto(theme, classNames, input, sink);
+	return {
+		css: rendered.css,
+		sections: rendered.sections,
+		userCSS: rendered.userCSS,
+		diagnostics: sink.diagnostics,
+	};
 }
 
-/**
- * What {@link renderInto} reads: {@link RenderStylesheetOptions} settled, each
- * choice made, and the label a report names the entry by.
- */
+/** What {@link renderInto} reads: each choice made, and the label a report names the entry by. */
 export interface RenderInput extends CompileInput {
 	/** Whether to compile the CSS functions in `userCSS` before it is read. */
 	readonly processCssFunctions: boolean;
+	/** What the entry's diagnostics call it, where that is not its path. */
 	readonly label?: string;
 }
 
-/** The public options with what a caller left out settled. */
-function settled({
-	authoredClassNames,
+/**
+ * `choices` with what a caller left out settled: every class authored, no user
+ * CSS, and its CSS functions compiled. The one place a render's defaults are
+ * decided, for the editor's render and the entry compile alike.
+ */
+export function settleRender({
+	authored = "all",
 	userCSS = "",
 	processCssFunctions = true,
-}: RenderStylesheetOptions): RenderInput {
-	return { authored: authoredClassNames ?? "all", userCSS, processCssFunctions };
+	label,
+}: Partial<RenderInput>): RenderInput {
+	return { authored, userCSS, processCssFunctions, label };
 }
 
 /** {@link renderInto}'s stylesheet, and every class it compiled: those handed in and those `@apply` names. */

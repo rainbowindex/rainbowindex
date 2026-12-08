@@ -4,7 +4,8 @@
  * The variant-helper collector routes every value of a `cva()`/`tv()` config
  * by where it stands, so the reader has to report each entry once with its
  * path and exact spans, descend only where asked, and skip what is not a
- * `key: value` entry.
+ * `key: value` entry. An entry is told when its value ends, so the entries
+ * inside a value come before it.
  */
 
 import { describe, expect, test } from "vitest";
@@ -13,9 +14,11 @@ import { type ObjectEntry, readObjectLiteral } from "../../src/js/object-literal
 /** Every entry as `path = value`, descending everywhere. */
 function entries(source: string, descend = true): string[] {
 	const out: string[] = [];
-	readObjectLiteral({ source, jsx: undefined }, 0, source.length, (entry) => {
-		out.push(`${entry.path.join(".")} = ${source.slice(entry.valueStart, entry.valueEnd)}`);
-		return descend;
+	readObjectLiteral({ source, jsx: undefined }, 0, source.length, {
+		descend: () => descend,
+		entry: (entry) => {
+			out.push(`${entry.path.join(".")} = ${source.slice(entry.valueStart, entry.valueEnd)}`);
+		},
 	});
 	return out;
 }
@@ -30,15 +33,15 @@ describe("readObjectLiteral", () => {
 		}`;
 		expect(entries(source)).toEqual([
 			'base = "inline-flex"',
-			'variants = { size: { sm: "h-8", lg: ["px-6", "text-lg"] } }',
-			'variants.size = { sm: "h-8", lg: ["px-6", "text-lg"] }',
 			'variants.size.sm = "h-8"',
 			'variants.size.lg = ["px-6", "text-lg"]',
-			'compoundVariants = [{ size: "sm", class: "rounded-full" }, "not an object"]',
+			'variants.size = { sm: "h-8", lg: ["px-6", "text-lg"] }',
+			'variants = { size: { sm: "h-8", lg: ["px-6", "text-lg"] } }',
 			'compoundVariants.[].size = "sm"',
 			'compoundVariants.[].class = "rounded-full"',
-			'defaultVariants = { size: "sm" }',
+			'compoundVariants = [{ size: "sm", class: "rounded-full" }, "not an object"]',
 			'defaultVariants.size = "sm"',
+			'defaultVariants = { size: "sm" }',
 		]);
 	});
 
@@ -54,9 +57,9 @@ describe("readObjectLiteral", () => {
 		// The literal stands inside a file, whose offsets every span is in.
 		const source = `f({ "icon-sm": "size-8", 'icon-lg': \`size-10\` }, 1)`;
 		const seen: ObjectEntry[] = [];
-		readObjectLiteral({ source, jsx: undefined }, 2, source.lastIndexOf(","), (entry) => {
-			seen.push(entry);
-			return false;
+		readObjectLiteral({ source, jsx: undefined }, 2, source.lastIndexOf(","), {
+			descend: () => false,
+			entry: (entry) => seen.push(entry),
 		});
 		expect(seen.map((e) => e.key)).toEqual(["icon-sm", "icon-lg"]);
 		expect(source.slice(seen[0].keyStart, seen[0].keyEnd)).toBe("icon-sm");
@@ -82,12 +85,19 @@ describe("readObjectLiteral", () => {
 		expect(entries(source)).toEqual(['real = "p-1"']);
 	});
 
+	test("reads an element a comment leads", () => {
+		expect(entries(`{ compoundVariants: [/* first */ { class: "a" }] }`)).toEqual([
+			'compoundVariants.[].class = "a"',
+			'compoundVariants = [/* first */ { class: "a" }]',
+		]);
+	});
+
 	test("reads an object that never closes to the end of the input", () => {
 		expect(entries(`{ base: "p-2", variants: { size: { sm: "h-8"`)).toEqual([
 			'base = "p-2"',
-			'variants = { size: { sm: "h-8"',
-			'variants.size = { sm: "h-8"',
 			'variants.size.sm = "h-8"',
+			'variants.size = { sm: "h-8"',
+			'variants = { size: { sm: "h-8"',
 		]);
 	});
 
@@ -96,11 +106,11 @@ describe("readObjectLiteral", () => {
 		// routed under the path the variant name `size` matches.
 		const source = `{ variants: { size\u00A0: { sm: "h-8" } }, defaultVariants: { size\u3000: "sm" } }`;
 		expect(entries(source)).toEqual([
-			'variants = { size\u00A0: { sm: "h-8" } }',
-			'variants.size = { sm: "h-8" }',
 			'variants.size.sm = "h-8"',
-			'defaultVariants = { size\u3000: "sm" }',
+			'variants.size = { sm: "h-8" }',
+			'variants = { size\u00A0: { sm: "h-8" } }',
 			'defaultVariants.size = "sm"',
+			'defaultVariants = { size\u3000: "sm" }',
 		]);
 	});
 

@@ -8,8 +8,7 @@
 
 import { describe, expect, it } from "vitest";
 import { classParts } from "../../src/vocabulary/class-parts.js";
-import { arbitraryParts, headOf, isUnreadable } from "../../src/vocabulary/arbitrary.js";
-import { arbitraryValueKind } from "../../src/vocabulary/colors.js";
+import { arbitraryParts } from "../../src/vocabulary/arbitrary.js";
 import { parseUtility } from "../../src/utilities/parser.js";
 import {
 	isFontFamilyValue,
@@ -20,6 +19,7 @@ import {
 import { isMarkerClass, RELATIONAL_NAME_RE } from "../../src/vocabulary/markers.js";
 import { riFor } from "../helpers/merge.js";
 import { declsOf } from "../helpers/resolve.js";
+import { emitted } from "../helpers/rows.js";
 import { compileClasses } from "../helpers/rules.js";
 
 /** `ri()` bound to the shipped defaults, so no merge here reads what another suite published. */
@@ -31,36 +31,9 @@ const engine = (value: string) => {
 	return [kept ?? "", parts] as const;
 };
 
-/** Whether `ri()` reads a class's arbitrary value as one no family has. */
-const unreadable = (className: string): boolean => {
-	return isUnreadable(headOf(className));
-};
-
 /** The position `mask-t-from-<value>` writes, or null when it writes none. */
 const maskPosition = (value: string): string | null =>
 	declsOf(`mask-t-from-${value}`)?.["--ri-mask-top-from-position"] ?? null;
-
-describe("a type hint is a run of CSS name characters", () => {
-	it("reads a hint the ASCII grammar stopped short of", () => {
-		expect(arbitraryParts("[café:red]")).toMatchObject({ hint: "café", written: "red" });
-		// A hint names a type or names none; it is never part of the colour.
-		expect(arbitraryValueKind(arbitraryParts("[café:red]"))).toBe("other");
-	});
-
-	it("refuses a class whose hint names no type, on both layers", () => {
-		expect(unreadable("border-[café:bar]")).toBe(true);
-		const { rules, codes } = compileClasses(["border-[café:bar]"]);
-		expect(rules).toEqual([]);
-		expect(codes).toContain("RI-1002");
-		// `ri()` claims nothing for it, so the colour beside it stays.
-		expect(ri("border-red-500 border-[café:bar]")).toBe("border-red-500 border-[café:bar]");
-	});
-
-	it("reads an unterminated value's hint right after its opener", () => {
-		expect(unreadable("bg-[foo:bar")).toBe(true);
-		expect(unreadable("bg-[3px")).toBe(false);
-	});
-});
 
 describe("a named group's anchor is a CSS name", () => {
 	it("is a marker, and an anchor a variant names", () => {
@@ -100,6 +73,14 @@ describe("a family's reading of an arbitrary value is the compiler's", () => {
 		expect(isImageValue(arbitraryParts("(--x)"))).toBe(false);
 		expect(isImageValue(arbitraryParts("[red]"))).toBe(false);
 	});
+
+	it.each(["bg-[url_(a)]", "bg-[linear-gradient_(red,blue)]"])(
+		"reads %s as the colour on both layers, as neither reads a decoded copy",
+		(cls) => {
+			expect(emitted(cls)?.[0]?.[0]).toBe("background-color");
+			expect(ri(`bg-red-500 ${cls}`)).toBe(cls);
+		},
+	);
 
 	it("reads a stop's position once, for the resolver and for ri()", () => {
 		// The engine asks of the parse — the hint taken off, carried in the split
@@ -151,7 +132,6 @@ describe("a custom property a class names is a CSS name", () => {
 	});
 
 	it("is still no name without a character after the dashes", () => {
-		// `p-(--)`, on every root, is utilities/arbitrary.test.ts's ("what no root reads").
 		expect(compileClasses(["[--:1px]"]).rules).toEqual([]);
 	});
 });

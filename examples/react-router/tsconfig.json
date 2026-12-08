@@ -6,9 +6,8 @@
 		"moduleResolution": "bundler",
 		"jsx": "react-jsx",
 		"types": ["vite/client"],
-		// For this workspace's pnpm store: `react-router`'s real path is outside the
-		// workspace, where its types cannot see `@types/react`. A plain install
-		// does not need this.
+		// This workspace's, for its pnpm store (see examples/README.md). A project
+		// of your own leaves it out.
 		"preserveSymlinks": true,
 		"strict": true,
 		"noEmit": true,

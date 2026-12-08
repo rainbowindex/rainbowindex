@@ -10,14 +10,14 @@ import { join } from "node:path";
 import postcss from "postcss";
 import { describe, expect, it } from "vitest";
 import { BRAND_THEME } from "../helpers/fixture-css.js";
-import { decideCompile, inputOf, passOf } from "../../src/integrations/postcss/decide.js";
-import { inlinedTreeOf } from "../../src/integrations/postcss/tree.js";
+import { decided, inputOf, passOf } from "../../src/integrations/postcss/decide.js";
 import { nodeReading } from "../../src/project/project.js";
 import { testProject, write } from "../helpers/test-project.js";
 
 const root = testProject({
 	"src/styles.css": BRAND_THEME,
 	"src/skin.css": `[data-ui="card"] {\n\t@a bg-brand-500;\n}\n`,
+	"src/print.css": ".page {\n\tmargin: 0;\n}\n",
 });
 
 /** One pass over the project at `at`, reading `@import` as the Node resolver does. */
@@ -27,16 +27,15 @@ function pass(at = root) {
 
 /**
  * The decision for `css` handed over as the file at `path` in the project at
- * `at`, or from nowhere: the input read off the tree, the applying imports
- * inlined, then the decision, as the plugin's `Once` runs them.
+ * `at`, or from nowhere: the input read off the tree, then the step the
+ * plugin's `Once` runs (`decided`), the applying imports inlined and then the
+ * decision.
  */
 function decide(css: string, path?: string, at = root) {
 	const from = path === undefined ? undefined : join(at, path);
 	const tree = postcss.parse(css, { from });
-	const opened = pass(at);
-	const input = inputOf(tree);
-	const inlined = inlinedTreeOf(tree, input, opened.imports);
-	return { decision: decideCompile(input, inlined, opened), tree, inlined };
+	const { tree: inlined, decision } = decided(tree, inputOf(tree), pass(at));
+	return { decision, tree, inlined };
 }
 
 describe("PostCSS plugin — deciding the compile", () => {
@@ -100,13 +99,13 @@ describe("PostCSS plugin — deciding the compile", () => {
 		expect(decision).toEqual({ kind: "entry", findings: [] });
 	});
 
-	it("touches nothing it decides about: the tree is the plugin's to inline first", () => {
-		// Handed the tree with its imports still in place, the decision reads it
-		// and leaves it as it is: the import is not spliced.
-		const css = `${BRAND_THEME}@import "./skin.css";\n`;
-		const from = join(root, "src/styles.css");
-		const tree = postcss.parse(css, { from });
-		const decision = decideCompile(inputOf(tree), { css, files: [] }, pass());
+	it("touches nothing it decides about: what it inlines is the one change to the tree", () => {
+		// An import that applies no class is the bundler's, so nothing is
+		// inlined; the decision reads the text, and the tree is as it was handed
+		// over: the import is not spliced.
+		const css = `${BRAND_THEME}@import "./print.css";\n`;
+		const { decision, tree, inlined } = decide(css, "src/styles.css");
+		expect(inlined.files).toEqual([]);
 		expect(tree.toString()).toBe(css);
 		expect(decision).toEqual({ kind: "entry", findings: [] });
 	});

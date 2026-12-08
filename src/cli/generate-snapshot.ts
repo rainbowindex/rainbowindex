@@ -13,8 +13,8 @@
  *
  * The generated module is deterministic — sorted, and derived from the CSS
  * entry alone — so re-running it on an unchanged theme rewrites nothing and
- * produces no diff. The theme is the one the Vite plugin and the unplugin
- * adapter publish (compile/client-theme.ts).
+ * produces no diff. The theme is the client theme (compile/client-theme.ts),
+ * the one every snapshot publishes.
  */
 
 import { snapshotFromTheme } from "../compile/snapshot.js";

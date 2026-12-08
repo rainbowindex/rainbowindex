@@ -1,9 +1,6 @@
 /**
- * Bodies of options: the reader the directives whose keys are settings rather
- * than the names of tokens go through — `@preflight` (preflight.ts), `@spacing`
- * (spacing.ts), `@cascade` (cascade.ts), `@register` (register.ts) and `@fluid`
- * (fluid.ts), and `@rounded`'s `--corner-scale` (scales.ts), a `@color` entry's
- * block and a `@font` face's descriptors.
+ * Bodies of options: the reader every body whose keys are settings rather than
+ * the names of tokens goes through.
  *
  * An {@link OptionSchema} says what each option takes and what it says of a
  * value it cannot take, and {@link readOption} reports every key the schema does
@@ -12,9 +9,10 @@
  * so no reader copies fields one by one.
  */
 
-import { keyword } from "../css/keywords.js";
+import { asciiLowercase } from "../chars.js";
 import { numberOf } from "../css/numbers.js";
-import type { Diagnostic } from "../diagnostics.js";
+import { type Diagnostic, diagnostic } from "../diagnostics.js";
+import { proseList } from "../text.js";
 import { keyValueEntries } from "./entries/policy.js";
 import type { DeclarationEntry, ScannedEntry } from "./entries/scan.js";
 import { atEntry, type BodyReport } from "./report.js";
@@ -23,8 +21,12 @@ import { atEntry, type BodyReport } from "./report.js";
 // The reader
 // ---------------------------------------------------------------------------
 
-/** What one option's value means, or undefined when the option cannot take it. */
-export type OptionReader<T> = (value: string) => T | undefined;
+/**
+ * What one option's value means, or null or undefined when the option cannot
+ * take it — so a grammar reader (css/, fonts/), which answers null, is an
+ * option reader as it stands.
+ */
+export type OptionReader<T> = (value: string) => T | null | undefined;
 
 /**
  * A warning about one `key: value` of a body. `about` is whatever the caller
@@ -61,6 +63,25 @@ function keyOf(field: string, option: Option<unknown>): string {
 }
 
 /**
+ * The warning for a key a body does not take. `takes` lists the keys the
+ * schema does take, as a sentence lists them (`a, b and c`, or with `or`), with
+ * `also` after them — so a message that names them cannot drift from them.
+ */
+export type UnknownOption = (
+	key: string,
+	value: string,
+	about: string,
+	takes: (last?: "and" | "or", also?: readonly string[]) => string,
+) => Diagnostic;
+
+/** RI-1054 for a key a body does not take, naming the keys it does: what most bodies say. */
+export const unknownOption: UnknownOption = (key, _value, about, takes) =>
+	diagnostic(
+		"RI-1054",
+		`Unknown ${about} option "${key}". ${about} takes ${takes()}. The entry was ignored.`,
+	);
+
+/**
  * The options a body takes, and what it says about the rest.
  *
  * Each directive keeps its own code. What is said of an option is said about
@@ -70,7 +91,7 @@ function keyOf(field: string, option: Option<unknown>): string {
 export interface OptionSchema<T extends object> {
 	readonly options: { readonly [K in keyof T]-?: Option<Exclude<T[K], undefined>> };
 	/** The warning for a key the body does not take. */
-	readonly unknown: OptionMessage;
+	readonly unknown: UnknownOption;
 	/**
 	 * Keys the body does not take that are worth a sentence of their own, by
 	 * where they belong instead: `src` in a font slot, which belongs to a face.
@@ -101,16 +122,28 @@ export function readOption<T extends object>(
 	if (field === undefined) {
 		const { misplaced } = schema;
 		const own = misplaced && Object.hasOwn(misplaced, key) ? misplaced[key] : undefined;
-		report.report((own ?? schema.unknown)(key, value, about));
+		report.report(own?.(key, value, about) ?? unknownKey(schema, key, value, about));
 		return;
 	}
 	const { read, invalid } = schema.options[field];
 	const taken = read(value);
-	if (taken === undefined) {
+	if (taken === undefined || taken === null) {
 		if (invalid) report.report(invalid(key, value, about));
 		return;
 	}
 	into[field] = taken;
+}
+
+/** What `schema` says of `key`, which it does not take ({@link OptionSchema.unknown}). */
+export function unknownKey<T extends object>(
+	schema: OptionSchema<T>,
+	key: string,
+	value: string,
+	about: string,
+): Diagnostic {
+	return schema.unknown(key, value, about, (last = "and", also = []) =>
+		proseList([...writtenKeys(schema.options), ...also], last),
+	);
 }
 
 /** Every entry read against `schema`, as the partial the caller assigns; see {@link readOption}. */
@@ -136,7 +169,7 @@ export function readBodyOptions<T extends object>(
 	about = report.directive,
 ): Partial<T> {
 	const read = keyValueEntries(entries, report, {
-		stray: ({ text }) => ({ say: schema.unknown(text, "", about) }),
+		stray: ({ text }) => ({ say: unknownKey(schema, text, "", about) }),
 	});
 	return readOptions(schema, read, report, about);
 }
@@ -146,7 +179,7 @@ export const anyValue: OptionReader<string> = (value) => value;
 
 /** One of `words`, written in lower case, read in any case as a CSS keyword is. */
 export function oneOf<W extends string>(...words: readonly W[]): OptionReader<W> {
-	return (value) => words.find((word) => word === keyword(value));
+	return (value) => words.find((word) => word === asciiLowercase(value));
 }
 
 /**
@@ -154,7 +187,7 @@ export function oneOf<W extends string>(...words: readonly W[]): OptionReader<W>
  * aside, as these options have always read one — `0.02` and `0.02deg` both
  * read as 0.02 — and nothing for any other text.
  */
-export const aNumber: OptionReader<number> = (value) => numberOf(value) ?? undefined;
+export const aNumber: OptionReader<number> = numberOf;
 
 /**
  * A flag: `true`/`false`, the way a CSS value spells one, or `on`/`off`, the
@@ -166,7 +199,7 @@ export const aNumber: OptionReader<number> = (value) => numberOf(value) ?? undef
  * case-insensitive: `TRUE` and `Off` read as `true` and `off` do.
  */
 export const aFlag: OptionReader<boolean> = (value) => {
-	const word = keyword(value);
+	const word = asciiLowercase(value);
 	return word === "true" || word === "on"
 		? true
 		: word === "false" || word === "off"
@@ -185,17 +218,3 @@ export function writtenKeys(options: Readonly<Record<string, Option<unknown>>>):
  * are `on` or `off`.
  */
 export const FLAG_WORDS = '"true" or "false"';
-
-/**
- * The keys a set of options takes, for a message: `min, max, unit and
- * multiplier`, or with `or` for a sentence that offers them —
- * `order, utilities or base`. Read from the schema, so the message cannot
- * drift from what the body takes.
- */
-export function listed(
-	options: Readonly<Record<string, Option<unknown>>>,
-	last: "and" | "or" = "and",
-): string {
-	const keys = writtenKeys(options);
-	return keys.length < 2 ? keys.join("") : `${keys.slice(0, -1).join(", ")} ${last} ${keys.at(-1)}`;
-}

@@ -1,24 +1,20 @@
 /** `@color dark { mode: auto; chroma-boost: 0.015; hue-shift: 0; variant: media; }`: how dark mode is derived and selected. */
 
-import { trimCSSWhitespace } from "../chars.js";
+import { asciiLowercase } from "../chars.js";
+import { trimCSSWhitespace } from "../css/whitespace.js";
 import { wholeCall } from "../css/calls.js";
-import { keyword } from "../css/keywords.js";
 import { diagnostic } from "../diagnostics.js";
 import type { DarkModeConfig, DarkVariantStrategy } from "../theme/dark-mode.js";
-import type { ScannedEntry } from "./entries/scan.js";
 import type { DirectiveVariant } from "./foundation.js";
 import {
 	aNumber,
-	listed,
 	type OptionMessage,
 	type OptionSchema,
 	oneOf,
 	option,
-	readBodyOptions,
 	writtenAs,
 } from "./options.js";
-import type { BodyReport } from "./report.js";
-import { OPTIONS_BODY, settles } from "./rows.js";
+import { configures, fieldSlot, OPTIONS_BODY } from "./rows.js";
 
 /**
  * Parse the `variant:` value of a `@color dark` block.
@@ -40,8 +36,8 @@ import { OPTIONS_BODY, settles } from "./rows.js";
  * what 0.7.0 shipped and keeps working.
  */
 function parseDarkVariant(value: string): DarkVariantStrategy | undefined {
-	if (keyword(value) === "media") return { kind: "media" };
-	if (keyword(value) === "appearance") return { kind: "appearance" };
+	if (asciiLowercase(value) === "media") return { kind: "media" };
+	if (asciiLowercase(value) === "appearance") return { kind: "appearance" };
 	const call = wholeCall(value);
 	if (call?.name !== "selector") return undefined;
 	const selector = unquoteSelector(call.inner);
@@ -62,53 +58,37 @@ function unquoteSelector(inner: string): string {
 const darkNumber: OptionMessage = (key, value) =>
 	diagnostic("RI-1127", `Invalid @color dark ${key} "${value}". Use a number.`);
 
-/** `@color dark { mode: auto; chroma-boost: 0.015; hue-shift: 0; variant: media; }` */
-const COLOR_DARK_KEYS: OptionSchema<Partial<DarkModeConfig>>["options"] = {
-	mode: option(oneOf("auto", "off"), (_key, value) =>
-		diagnostic("RI-1127", `Invalid @color dark mode "${value}". Use "auto" or "off".`),
-	),
-	chromaBoost: writtenAs("chroma-boost", option(aNumber, darkNumber)),
-	hueShift: writtenAs("hue-shift", option(aNumber, darkNumber)),
-	variant: option(parseDarkVariant, (_key, value) =>
-		diagnostic(
-			"RI-1111",
-			`Invalid @color dark variant "${value}". Use "media", "appearance" or "selector(<sel>)", as in \`selector(".dark")\`.`,
-		),
-	),
-};
-
-const COLOR_DARK_OPTIONS: OptionSchema<Partial<DarkModeConfig>> = {
-	options: COLOR_DARK_KEYS,
-	unknown: (key) =>
-		diagnostic(
-			"RI-1104",
-			`Unknown @color dark option "${key}". Use ${listed(COLOR_DARK_KEYS, "or")}.`,
-		),
-};
-
 /**
- * Read a `@color dark` body onto `config`: every option it states, the last
- * one winning, and nothing it cannot read. The two hyphenated keys land on
- * the camel-cased fields they configure (`writtenAs`).
+ * `@color dark { mode: auto; chroma-boost: 0.015; hue-shift: 0; variant: media; }`.
+ * The two hyphenated keys land on the camel-cased fields they configure
+ * (`writtenAs`).
  */
-function readColorDark(
-	entries: Iterable<ScannedEntry>,
-	config: DarkModeConfig,
-	report: BodyReport,
-): void {
-	Object.assign(config, readBodyOptions(COLOR_DARK_OPTIONS, entries, report));
-}
+const COLOR_DARK_OPTIONS: OptionSchema<Partial<DarkModeConfig>> = {
+	options: {
+		mode: option(oneOf("auto", "off"), (_key, value) =>
+			diagnostic("RI-1127", `Invalid @color dark mode "${value}". Use "auto" or "off".`),
+		),
+		chromaBoost: writtenAs("chroma-boost", option(aNumber, darkNumber)),
+		hueShift: writtenAs("hue-shift", option(aNumber, darkNumber)),
+		variant: option(parseDarkVariant, (_key, value) =>
+			diagnostic(
+				"RI-1111",
+				`Invalid @color dark variant "${value}". Use "media", "appearance" or "selector(<sel>)", as in \`selector(".dark")\`.`,
+			),
+		),
+	},
+	unknown: (key, _value, _about, takes) =>
+		diagnostic("RI-1104", `Unknown @color dark option "${key}". Use ${takes("or")}.`),
+};
 
 /**
  * `@color dark { … }`, the prelude keyword's body: it configures dark mode —
- * `mode`, `chroma-boost`, `hue-shift` and `variant` are options — and nothing
- * in it can be removed.
+ * `mode`, `chroma-boost`, `hue-shift` and `variant` are options, read over
+ * the config so far, the last one winning — and nothing in it can be removed.
  */
 export const COLOR_DARK: DirectiveVariant = {
 	about: "color dark",
 	body: OPTIONS_BODY,
 	keys: "options",
-	resolve: settles(({ theme, entries, report }) =>
-		readColorDark(entries, theme.darkConfig, report),
-	),
+	resolve: configures(fieldSlot("darkConfig"), COLOR_DARK_OPTIONS),
 };

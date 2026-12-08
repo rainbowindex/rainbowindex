@@ -25,11 +25,11 @@
 import { mkdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { isMain } from "../../scripts/lib/repo.mjs";
-import { enginesOption, positiveOption, readOptions, sizesOption, spawnCollect } from "./cli.mjs";
-import { ENGINES, engineVersion } from "./engines/index.mjs";
-import { ensureFixtures } from "./fixtures.mjs";
+import { engines, flag, positive, readArgs, sizes, spawnCollect } from "./cli.mjs";
+import { ENGINES, engineSubject } from "./engines/index.mjs";
+import { prepareSizes } from "./fixtures.mjs";
+import { kb, ms } from "./format.mjs";
 import { appendRows, cliRowsFile, environment, today } from "./results.mjs";
-import { kb, ms } from "./table.mjs";
 import { BENCH_ROOT, SOURCE_GLOB } from "./tree.mjs";
 
 /** @typedef {import("./engines/index.mjs").EngineId} EngineId */
@@ -129,18 +129,17 @@ async function spawnMin(command, cwd, runs) {
 }
 
 async function main() {
-	const { values } = readOptions({
-		sizes: { type: "string" },
-		engines: { type: "string" },
-		runs: { type: "string", default: "5" },
-		hyperfine: { type: "boolean", default: true },
+	const options = readArgs({
+		sizes: sizes(),
+		engines: engines(),
+		runs: positive(5),
+		hyperfine: flag(true),
 	});
-	const sizes = sizesOption(values.sizes);
-	const engines = enginesOption(values.engines);
-	const runs = positiveOption(values.runs, "runs");
+	const { runs } = options;
+	const dirs = await prepareSizes(options.sizes);
 
 	const [method, time] =
-		values.hyperfine && (await hasHyperfine())
+		options.hyperfine && (await hasHyperfine())
 			? /** @type {const} */ (["hyperfine-mean", hyperfineMean])
 			: /** @type {const} */ (["spawn-min", spawnMin]);
 	console.log(`timing with ${method} of ${runs}`);
@@ -150,10 +149,9 @@ async function main() {
 	/** @type {CliRow[]} */
 	const rows = [];
 
-	for (const size of sizes) {
-		const { dir } = await ensureFixtures(size);
+	for (const [size, dir] of dirs) {
 		await mkdir(join(dir, OUT_DIR), { recursive: true });
-		for (const command of commands(dir, engines)) {
+		for (const command of commands(dir, options.engines)) {
 			// One unmeasured run: it proves the command works and warms the page
 			// cache, so the first timed sample is not the only one paying for I/O.
 			await runOnce(command, dir);
@@ -163,10 +161,7 @@ async function main() {
 			console.log(`  ${size} ${command.label.padEnd(14)} ${ms(elapsed)}  ${kb(outputBytes)}`);
 			rows.push({
 				date,
-				size,
-				engine: command.id,
-				label: command.label,
-				version: engineVersion(command.id),
+				...engineSubject(command.id, size),
 				ms: elapsed,
 				method,
 				runs,

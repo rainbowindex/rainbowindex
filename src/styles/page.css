@@ -1,23 +1,37 @@
 /*
  * What every shipped theme applies to the page of its own accord, beside its
- * values: the controls' touch height, and still playback under either
- * reduced-motion preference.
+ * values: the controls' heights and touch height, and still playback under
+ * either reduced-motion preference.
  *
  * Not a theme, and no entry point of the package: each theme
  * (`rainbowindex/themes/<name>.css`) imports it after `controls.css`,
- * `@import "../page.css";`. The shared controls read both rules —
- * `action-control` the touch height, `press-give` and `loader-mark` the
- * reduced-motion reset — so they are written once for every theme: a theme
- * that carried its own copy and lost it would leave its controls moving for a
- * person who asked them not to. They are not in `controls.css`, which holds no
- * rule of its own and emits only what a stylesheet applies.
+ * `@import "../page.css";`. The shared controls read these rules, so they are
+ * written once for every theme: a theme that carried its own copy and lost it
+ * would leave its controls the wrong size, or moving for a person who asked
+ * them not to. They are not in `controls.css`, which holds no rule of its own
+ * and emits only what a stylesheet applies.
  */
 
-/* The touch size, under a coarse pointer. Popup triggers and actions inherit
-   it; components with explicit size variants refine it in their own skins. */
+/* The control heights: the one ladder every control that comes in sizes reads,
+   a field, a button or a row alike. A finger gets the touch height under a
+   coarse pointer, and each family of controls says which of its sizes take
+   it. A theme or an app retunes a step, or the touch height, by setting it on
+   `:root` after the theme. */
+:root {
+	--control-height-sm: 24px;
+	--control-height-md: 28px;
+	--control-height-lg: 32px;
+	--control-height-xl: 40px;
+	--touch-height: 40px;
+}
+
+/* The height of a control with no size of its own, under a coarse pointer:
+   the touch height. Popup triggers and actions inherit it, with the `lg`
+   height where it is unset; components with explicit size variants refine it
+   in their own skins. */
 @media (pointer: coarse) {
 	:root {
-		--control-height: 40px;
+		--control-height: var(--touch-height);
 	}
 }
 

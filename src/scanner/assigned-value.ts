@@ -13,15 +13,15 @@ import {
 	CC_BRACKET_CLOSE,
 	CC_COMMA,
 	CC_PAREN_CLOSE,
-	CC_QUOTE_DOUBLE,
-	CC_QUOTE_SINGLE,
 	CC_SEMICOLON,
+	isQuoteCode,
 	isUnicodeSpaceCode,
 	isWhitespaceCode,
 	skipWhile,
 } from "../chars.js";
+import { closerOf } from "../js/chars.js";
 import { literalTextEnd, type ScriptText } from "../js/cursor.js";
-import { closerOf, closingQuote, findMatchingBracket } from "../js/scan.js";
+import { closingQuote, findMatchingBracket } from "../js/scan.js";
 import { closingMarkupQuote } from "./region-reader.js";
 import type { Site } from "./sites.js";
 
@@ -84,7 +84,7 @@ export function readAssignedValue(
 	if (i >= site.to) return null;
 	const code = source.charCodeAt(i);
 
-	if (code === CC_QUOTE_SINGLE || code === CC_QUOTE_DOUBLE) {
+	if (isQuoteCode(code)) {
 		// The closing quote, or -1; and where the value's text ends either way.
 		const markup = site.rule === "markup";
 		const close = markup

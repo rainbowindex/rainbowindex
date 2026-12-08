@@ -6,7 +6,12 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchGoogleFontMetadata } from "../../src/fonts/google/client.js";
-import { metadataFamily, metadataResponse, serveMetadata } from "../helpers/google-fonts.js";
+import {
+	hangingFetch,
+	metadataFamily,
+	metadataResponse,
+	serveMetadata,
+} from "../helpers/google-fonts.js";
 
 /** The fetch's answer when it should have the metadata. */
 async function metadataFetched() {
@@ -131,12 +136,7 @@ describe("fetchGoogleFontMetadata", () => {
 	});
 
 	it("gives a network that never answers one deadline, attempts and back-off together", async () => {
-		const { result, startedAt, took } = await timedFetch(
-			(_url, { signal }) =>
-				new Promise((_resolve, reject) => {
-					signal.addEventListener("abort", () => reject(new Error("aborted")));
-				}),
-		);
+		const { result, startedAt, took } = await timedFetch(hangingFetch);
 		// 5 s, a second's wait, then what is left: the wait before a third would pass 10 s.
 		expect(startedAt).toEqual([0, 6000]);
 		expect(took).toBe(10_000);

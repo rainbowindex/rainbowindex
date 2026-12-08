@@ -19,7 +19,8 @@
  * what lets the reader stamp what an answer rests on.
  */
 
-import { isJSONObject, parseJSONC } from "../jsonc.js";
+import { isJSONObject, parseJSONCObject } from "../jsonc.js";
+import { getOrCreate } from "../memo.js";
 import { joinPath, parentPath } from "../paths.js";
 import { type ConfigRead, extendedConfigs } from "./tsconfig-extends.js";
 
@@ -82,13 +83,8 @@ const NO_CONFIG: LoadedConfig = { options: {}, references: [], solution: false }
  */
 export function configLoader(read: ConfigRead): (path: string) => LoadedConfig {
 	const loaded = new Map<string, LoadedConfig>();
-	const load = (path: string, stack: readonly string[]): LoadedConfig => {
-		const known = loaded.get(path);
-		if (known !== undefined) return known;
-		const config = merged(path, stack, read, load);
-		loaded.set(path, config);
-		return config;
-	};
+	const load = (path: string, stack: readonly string[]): LoadedConfig =>
+		getOrCreate(loaded, path, () => merged(path, stack, read, load));
 	return (path) => load(path, []);
 }
 
@@ -98,9 +94,8 @@ function merged(
 	read: ConfigRead,
 	load: (path: string, stack: readonly string[]) => LoadedConfig,
 ): LoadedConfig {
-	const text = read(path);
-	const json = text === undefined ? undefined : parseJSONC(text);
-	if (!isJSONObject(json)) return NO_CONFIG;
+	const json = parseJSONCObject(read(path));
+	if (json === undefined) return NO_CONFIG;
 	const dir = parentPath(path);
 	let inherited: AliasOptions = {};
 	if (stack.length < MAX_CONFIG_HOPS) {

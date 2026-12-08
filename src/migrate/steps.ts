@@ -148,11 +148,13 @@ const STEPS = {
 		reason: `The \`${prefix}*\` namespace has no counterpart, so there's nothing to remove.`,
 		action: "Nothing to do: no utility here reads that namespace.",
 	}),
-	"clear/all": () => ({
+	"clear/all": (shipped: readonly string[]) => ({
 		reason:
 			"It cleared Tailwind's whole default theme, and this file imports `rainbowindex/tailwind.css`, which is that theme.",
 		action:
-			"Delete that `@import` and the comment above it. Rainbow Index ships no scales of its own, so only what this file declares will exist.",
+			shipped.length === 0
+				? "Delete that `@import` and the comment above it, so only what this file declares will exist."
+				: `Delete that \`@import\` and the comment above it. What Rainbow Index ships of its own is removed in this file's ${shipped.map((directive) => `\`@${directive}\``).join(", ")} ${shipped.length === 1 ? "block" : "blocks"}, so only what this file declares will exist.`,
 	}),
 
 	// Per-token modifiers (modifiers.ts).

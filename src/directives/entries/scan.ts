@@ -10,6 +10,7 @@
  */
 
 import {
+	asciiLowercase,
 	CC_BRACE_OPEN,
 	CC_COLON,
 	CC_COMMA,
@@ -19,20 +20,19 @@ import {
 	isCSSWhitespace,
 	skipWhile,
 	skipWhileBack,
-	trimCSSWhitespace,
 } from "../../chars.js";
+import { trimCSSWhitespace } from "../../css/whitespace.js";
 import type { Place } from "../../css/comments.js";
 import { unescapeIdent } from "../../css/escape.js";
-import { keyword } from "../../css/keywords.js";
 import {
 	closingBrace,
 	DIRECTIVE_TEXT,
 	stopsAt,
 	VALUE_TEXT,
-	type WalkOptions,
+	type WalkHooks,
 	walk,
 } from "../../css/lexer.js";
-import type { Span } from "../../css/top-level.js";
+import type { Span } from "../../diagnostics.js";
 
 /**
  * The canonical removal spelling: `name: initial`, in any case, as CSS reads a
@@ -48,7 +48,7 @@ import type { Span } from "../../css/top-level.js";
  * `__tests__/directives/syntax-compat.test.ts`.
  */
 function isRemovalValue(value: string): boolean {
-	return keyword(value) === "initial";
+	return asciiLowercase(value) === "initial";
 }
 
 /**
@@ -189,7 +189,7 @@ export type BodyEntry = Exclude<ScannedEntry, RemovalEntry>;
  * terminators. A body's text is comment-stripped before it is scanned, so an
  * entry is read as a value is: with no comments left, and `//` in it text.
  */
-const ENTRY_WALK: WalkOptions = { ...VALUE_TEXT, stops: stopsAt(":;{\n") };
+const ENTRY_STOPS: WalkHooks = { stops: stopsAt(":;{\n") };
 
 /**
  * Where the entry after a `ri-disable-next-line` comment starts: the first
@@ -210,7 +210,8 @@ export function nextEntryStart(css: string, from: number): number {
 			open(at);
 			return true;
 		},
-		{ ...DIRECTIVE_TEXT, string: open },
+		DIRECTIVE_TEXT,
+		{ string: open },
 	);
 	return start;
 }
@@ -270,7 +271,7 @@ export function* scanEntries(
 
 		entryStart = i;
 		colon = -1;
-		const stop = walk(src, i, visit, ENTRY_WALK);
+		const stop = walk(src, i, visit, VALUE_TEXT, ENTRY_STOPS);
 		const end = stop === -1 ? src.length : stop;
 
 		// Keys and block names are unescaped where they are produced, because

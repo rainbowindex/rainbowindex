@@ -1,38 +1,32 @@
 /**
  * The surfaces that read a stylesheet's `@import`s before they compile it —
  * `compileProject` given a `cssPath`, the CLI's `build`, and an editor session
- * given a host's resolver — each over the inliner imports.test.ts holds to
- * its policy.
+ * given a host's resolver — each over the one inliner, whose policy is
+ * src/project/imports.ts's suite's.
  */
 
 import { symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { buildCSS } from "../../src/cli/build.js";
-import { cliContext } from "../../src/cli/context.js";
-import { compileProject } from "../../src/compile/index.js";
 import { createEditorSession } from "../../src/editor/session.js";
-import { memoryTree } from "../helpers/memory-tree.js";
-import { KEEP_FONTS } from "../helpers/stylesheet.js";
+import { buildIn } from "../helpers/cli.js";
+import { expectRules, rulesOn } from "../helpers/compiled-css.js";
+import { codesOf } from "../helpers/diagnostics.js";
 import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { codesOf, type Heard, heard } from "../helpers/diagnostics.js";
-import { testProject, write, entry } from "../helpers/test-project.js";
-import { collect } from "../../src/report.js";
+import { memoryTree } from "../helpers/memory-tree.js";
+import { compileStylesheet } from "../helpers/stylesheet.js";
+import { entry, testProject, write } from "../helpers/test-project.js";
+import { occurrences } from "../helpers/text.js";
 
 let dir: string;
 beforeEach(() => {
 	dir = testProject({}, { perTest: true });
 });
 
-/** The CLI's `build` of the project, scanning its `.tsx` files, and what it reported. */
-async function build(cssFile?: string): Promise<{ css: string } & Heard> {
-	const said = collect();
-	const globs = ["src/**/*.tsx"];
-	const { css } = await buildCSS(
-		cssFile === undefined ? { globs } : { cssFile, globs },
-		cliContext(dir, { report: said }),
-	);
-	return { css, ...heard(said) };
+/** The CLI's `build` of the project, scanning its `.tsx` files: what it built, and what it said. */
+async function build(cssFile?: string) {
+	const { value, codes } = await buildIn(dir, { cssFile, globs: ["src/**/*.tsx"] });
+	return { css: value.css, codes };
 }
 
 describe("an @IMPORT, in any case", () => {
@@ -40,12 +34,7 @@ describe("an @IMPORT, in any case", () => {
 		const css = '@IMPORT "rainbowindex";\n@IMPORT "./tokens.css";';
 		const entryPath = write(dir, "src/index.css", css);
 		write(dir, "src/tokens.css", BRAND_COLOR);
-		const result = await compileProject({
-			css,
-			cssPath: entryPath,
-			classNames: ["bg-brand-500"],
-			resolveFonts: KEEP_FONTS,
-		});
+		const result = await compileStylesheet(css, ["bg-brand-500"], { cssPath: entryPath });
 		expect(result.css).toContain("--color-brand-500");
 	});
 });
@@ -54,22 +43,15 @@ describe("compileProject", () => {
 	it("reads directives from an imported file once cssPath is given", async () => {
 		const entryPath = write(dir, "src/index.css", entry('@import "./tokens.css";'));
 		write(dir, "src/tokens.css", BRAND_COLOR);
-		const result = await compileProject({
-			css: entry('@import "./tokens.css";'),
+		const result = await compileStylesheet(entry('@import "./tokens.css";'), ["bg-brand-500"], {
 			cssPath: entryPath,
-			classNames: ["bg-brand-500"],
-			resolveFonts: KEEP_FONTS,
 		});
 		expect(result.css).toContain("--color-brand-500");
-		expect(result.css).toContain(".bg-brand-500");
+		expectRules(result.css, ["bg-brand-500"]);
 	});
 
 	it("leaves imports alone without a cssPath", async () => {
-		const result = await compileProject({
-			css: entry('@import "./tokens.css";'),
-			classNames: ["bg-brand-500"],
-			resolveFonts: KEEP_FONTS,
-		});
+		const result = await compileStylesheet(entry('@import "./tokens.css";'), ["bg-brand-500"]);
 		expect(result.css).not.toContain("--color-brand-500");
 		expect(result.css).toContain('@import "./tokens.css";');
 	});
@@ -78,11 +60,8 @@ describe("compileProject", () => {
 		const entryPath = write(dir, "src/index.css", entry('@import "/src/tokens.css";'));
 		write(dir, "src/tokens.css", BRAND_COLOR);
 		write(dir, "src/src/tokens.css", "@color { brand: 0.5 120; }");
-		const result = await compileProject({
-			css: entry('@import "/src/tokens.css";'),
+		const result = await compileStylesheet(entry('@import "/src/tokens.css";'), ["bg-brand-500"], {
 			cssPath: entryPath,
-			classNames: ["bg-brand-500"],
-			resolveFonts: KEEP_FONTS,
 		});
 		// Neither the project's file nor the one the entry's folder would name.
 		expect(result.css).not.toContain("--color-brand-500");
@@ -98,8 +77,8 @@ describe("the CLI build", () => {
 
 		const { css, codes } = await build("src/index.css");
 		expect(css).toContain("--color-brand-500");
-		expect(css).toContain(".bg-brand-500");
-		expect(css.match(/\.token-rule/g)).toHaveLength(1);
+		expectRules(css, ["bg-brand-500"]);
+		expect(rulesOn(css, ".token-rule")).toHaveLength(1);
 		expect(css).not.toContain('@import "./tokens.css"');
 		expect(codes).toEqual([]);
 	});
@@ -119,7 +98,7 @@ describe("the CLI build", () => {
 
 		const { css, codes } = await build("src/index.css");
 		expect(css).toContain("--color-brand-500");
-		expect(css).toContain(".bg-brand-500");
+		expectRules(css, ["bg-brand-500"]);
 		expect(css).toMatch(/@layer theme \{\s*\.token-rule \{ color: red; \}\s*\}/);
 		expect(css).not.toContain("@import");
 		expect(css).not.toMatch(/@color\s*\{/);
@@ -137,8 +116,10 @@ describe("the CLI build", () => {
 		write(dir, "src/App.tsx", 'export const A = () => <b className="a" />;');
 
 		const { css } = await build("src/index.css");
-		expect(css).toMatch(/@media print \{\s*\.a \{ color: red; \}\s*\}/);
-		expect(css.match(/\.a \{ color: red; \}/g)).toHaveLength(2);
+		expect(rulesOn(css, ".a").map(({ wrappers, own }) => ({ wrappers, own }))).toEqual([
+			{ wrappers: ["@media print"], own: { color: "red" } },
+			{ wrappers: [], own: { color: "red" } },
+		]);
 	});
 
 	it("reads a path from the project's root, as Vite builds it", async () => {
@@ -148,7 +129,7 @@ describe("the CLI build", () => {
 
 		// No `--css`: the barrel is the entry the lookup finds, and its `h1` is built.
 		const { css } = await build();
-		expect(css).toContain(".bg-brand-500");
+		expectRules(css, ["bg-brand-500"]);
 		expect(css).toContain("font-size: 2rem");
 		expect(css).not.toContain("@import");
 	});
@@ -165,8 +146,8 @@ describe("the CLI build", () => {
 		symlinkSync(join(dir, "real"), join(dir, "alias"), "dir");
 
 		const { css, codes } = await build("alias/index.css");
-		expect(css).toContain(".bg-brand-500");
-		expect(css.match(/font-size: 2rem/g)).toHaveLength(1);
+		expectRules(css, ["bg-brand-500"]);
+		expect(occurrences(css, "font-size: 2rem")).toBe(1);
 		expect(codes).toEqual(["RI-1042"]);
 	});
 

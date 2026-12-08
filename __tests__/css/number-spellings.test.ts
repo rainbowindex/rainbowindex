@@ -9,16 +9,15 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { analyzeProjectCSS } from "../../src/compile/analyze.js";
 import { parseAlphaPercent, readAlpha } from "../../src/css/alpha.js";
-import { cssColorToSrgb } from "../../src/theme/color-text.js";
+import { cssColorToSrgb } from "../../src/theme/color/color-text.js";
 import { parseRemValue } from "../../src/theme/fluid.js";
 import { arbitraryParts } from "../../src/vocabulary/arbitrary.js";
 import { arbitraryRole } from "../../src/vocabulary/own-value.js";
-import { codesOf } from "../helpers/diagnostics.js";
+import { readAlphaModifier } from "../../src/utilities/modifier.js";
 import { compileFunctions } from "../helpers/functions.js";
 import { compileClasses } from "../helpers/rules.js";
-import { defaultTheme } from "../helpers/theme.js";
+import { readTheme, shippedDefaults } from "../helpers/theme.js";
 
 /** The spellings every surface is asked about. */
 const SPELLINGS = ["1", "1.5", ".5", "1.", "+5", "-5", "1e2", "1E2", "1.e2"] as const;
@@ -26,7 +25,7 @@ const SPELLINGS = ["1", "1.5", ".5", "1.", "+5", "-5", "1e2", "1E2", "1.e2"] as 
 /** A surface: whether it takes `n` as a number, written where it reads one. */
 type Takes = (n: string) => boolean;
 
-const theme = defaultTheme();
+const theme = shippedDefaults();
 
 /** `--spacing(n)` compiled with nothing reported. */
 const spacingCall: Takes = (n) => compileFunctions(`--spacing(${n})`, theme).found.length === 0;
@@ -41,11 +40,29 @@ const compiles =
 
 /** `@spacing { base: <n>rem }` read with no RI-1020. */
 const spacingBase: Takes = (n) =>
-	!codesOf(analyzeProjectCSS(`@spacing { base: ${n}rem; }`)).includes("RI-1020");
+	!readTheme(`@spacing { base: ${n}rem; }`).codes.includes("RI-1020");
+
+/** `--alpha()` compiled with nothing reported, its alpha read as a number rather than left as text. */
+const alphaCall: Takes = (n) => {
+	const { value, codes } = compileFunctions(`--alpha(red / ${n})`, theme);
+	return codes.length === 0 && value !== `color-mix(in oklab, red ${n}, transparent)`;
+};
+
+/** `@rounded superellipse(<n>)` read to a corner, with nothing reported. */
+const superellipse: Takes = (n) => {
+	const { theme: read, codes } = readTheme(`@rounded superellipse(${n});`);
+	return codes.length === 0 && read.corner !== null;
+};
 
 const SURFACES: Readonly<Record<string, readonly [Takes, string]>> = {
 	"an alpha in CSS text": [(n) => typeof readAlpha(n) === "number", "1 1.5 .5 +5 -5 1e2 1E2"],
 	"an alpha in a class name": [(n) => parseAlphaPercent(n) !== null, "1 1.5 .5 1."],
+	"an alpha in a bracketed modifier": [
+		(n) => typeof readAlphaModifier(`[${n}]`, theme) === "number",
+		"1 1.5 .5 +5 -5 1e2 1E2",
+	],
+	"an alpha in a bare modifier": [(n) => readAlphaModifier(n, theme) !== null, "1 1.5 .5 1."],
+	"an --alpha() argument": [alphaCall, "1 1.5 .5 +5 -5 1e2 1E2"],
 	"a colour component": [(n) => cssColorToSrgb(`rgb(${n} 0 0)`) !== null, "1 1.5 .5 +5 -5 1e2 1E2"],
 	"a hue angle": [(n) => cssColorToSrgb(`hsl(${n}deg 50% 50%)`) !== null, "1 1.5 .5 +5 -5 1e2 1E2"],
 	"a --spacing() argument": [spacingCall, "1 1.5 .5 +5 -5 1e2 1E2"],
@@ -59,10 +76,7 @@ const SURFACES: Readonly<Record<string, readonly [Takes, string]>> = {
 	],
 	"a negated gradient angle": [compiles((n) => `-bg-linear-[${n}deg]`), "1 1.5 .5 +5 -5 1e2 1E2"],
 	"a width variant's length": [compiles((n) => `min-[${n}px]:flex`), "1 1.5 .5 +5 1e2 1E2"],
-	"a superellipse exponent": [
-		(n) => analyzeProjectCSS(`@rounded superellipse(${n});`).theme.corner !== null,
-		"1 1.5 .5 +5 -5 1e2 1E2",
-	],
+	"a superellipse exponent": [superellipse, "1 1.5 .5 +5 -5 1e2 1E2"],
 	"a spacing base": [spacingBase, "1 1.5 .5 +5 1e2 1E2"],
 };
 

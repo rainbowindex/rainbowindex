@@ -11,7 +11,7 @@
  * Two pairs, as an app is set up:
  * - **unplugin** (webpack, Rspack, Rollup, esbuild): the PostCSS plugin the
  *   app's config runs, and the snapshot the unplugin adapter serves, loaded as
- *   a bundler loads it (integration-readers.ts).
+ *   a bundler loads it.
  * - **Vite with the project's own PostCSS config**: that plugin, and the
  *   snapshot the Vite plugin serves, read through Vite's resolver.
  *
@@ -22,15 +22,10 @@
 import { describe, expect, it } from "vitest";
 import { holdRule } from "../helpers/policy.js";
 import { runPostcss } from "../helpers/postcss.js";
-import { ACTIVATE, testProject } from "../helpers/test-project.js";
+import { entry, testProject } from "../helpers/test-project.js";
+import { unpluginSnapshot, viteSnapshot } from "../helpers/vite.js";
 import type { RainbowIndexOptions } from "../../src/integrations/postcss/index.js";
-import {
-	PROBE,
-	PROBE_RULE,
-	publishesProbe,
-	unpluginSnapshot,
-	viteSnapshot,
-} from "./integration-readers.js";
+import { compilesProbe, PROBE, PROBE_CLASS, publishesProbe } from "./integration-readers.js";
 
 /**
  * The colour only the route under test reaches, the file that declares it, and
@@ -39,7 +34,7 @@ import {
  */
 const TOKENS = {
 	"tokens.css": `@color { ${PROBE}: 0.18 30; }\n`,
-	"index.html": `<div class="bg-${PROBE}-500"></div>\n`,
+	"index.html": `<div class="${PROBE_CLASS}"></div>\n`,
 };
 
 interface Route {
@@ -106,10 +101,10 @@ describe("the snapshot and the compiled CSS read one theme", () => {
 		const differ = [];
 		for (const route of ROUTES) {
 			for (const [pair, snapshotSees] of Object.entries(SNAPSHOTS)) {
-				const css = `${ACTIVATE}@import "${route.specifier}";\n`;
+				const css = entry(`@import "${route.specifier}";\n`);
 				const root = testProject({ "index.css": css, ...TOKENS, ...route.files });
 				const compiled = await runPostcss(css, { cwd: root, from: "index.css", ...route.postcss });
-				const inCss = compiled.css.includes(PROBE_RULE);
+				const inCss = compilesProbe(compiled.css);
 				const inSnapshot = await snapshotSees(root, css);
 				if (inCss !== inSnapshot) {
 					differ.push({
@@ -127,10 +122,10 @@ describe("the snapshot and the compiled CSS read one theme", () => {
 	});
 
 	it("sees the probe on both sides of the plain route, so a side that stops reading cannot pass", async () => {
-		const css = `${ACTIVATE}@import "./tokens.css";\n`;
+		const css = entry(`@import "./tokens.css";\n`);
 		const root = testProject({ "index.css": css, ...TOKENS });
 		const compiled = await runPostcss(css, { cwd: root, from: "index.css" });
-		expect(compiled.css).toContain(PROBE_RULE);
+		expect(compilesProbe(compiled.css)).toBe(true);
 		for (const snapshotSees of Object.values(SNAPSHOTS)) {
 			expect(await snapshotSees(root, css)).toBe(true);
 		}

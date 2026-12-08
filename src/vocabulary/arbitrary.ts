@@ -145,7 +145,7 @@ export function classArbitraryValue(className: string): string | null {
  * opens one, else the one after its first `-[` or `-(`, a value the dispatch cut
  * at a shorter root (`to-r-[foo:bar]/7`). Null when it writes none.
  */
-export function writtenValue(value: string): string | null {
+export function arbitrarySpelling(value: string): string | null {
 	return value[0] === "[" || value[0] === "(" ? value : classArbitraryValue(value);
 }
 
@@ -166,7 +166,7 @@ const NO_HEAD: ValueHead = Object.freeze({ hint: null, empty: false });
  * and one that writes none has no hint.
  */
 export function headOf(value: string): ValueHead {
-	const written = writtenValue(value);
+	const written = arbitrarySpelling(value);
 	if (written === null) return NO_HEAD;
 	return arbitraryParts(written) ?? { hint: leadingTypeHint(written.slice(1)), empty: false };
 }

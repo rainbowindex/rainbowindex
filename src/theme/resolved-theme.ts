@@ -1,14 +1,16 @@
 /**
  * The shape of a resolved theme: what `resolveDirectives` hands every later
- * layer — the engine, the token layer, the editor toolkit, a snapshot.
+ * layer.
  *
  * Types only, so a layer that reads a theme names them without importing the
  * directive grammar. The model behind a part of it lives with that part: the
- * colours, the fluid ranges, the corner shape, the preflight categories.
+ * colours, the fluid ranges, the corner shape, the preflight categories, the
+ * `@property` registrations.
  */
 
+import type { PropertyRegistration } from "../css/print.js";
 import type { FontSlot } from "../fonts/model.js";
-import type { ColorDefinition } from "./colors.js";
+import type { ColorDefinition } from "./color/colors.js";
 import type { DarkModeConfig } from "./dark-mode.js";
 import type { CornerShape } from "./corner-shape.js";
 import type { FluidConfig, FluidFamily, FluidRange } from "./fluid.js";
@@ -31,7 +33,7 @@ export interface AnimationDefinition {
  * everything else the resolver settles — dark mode, preflight, the custom
  * utilities and variants, the sources, the layer — and is the shape every layer
  * after the resolver reads. This is the part of it that has a value before any
- * directive runs (`emptyTheme`, theme/defaults.ts).
+ * directive runs.
  */
 export interface ThemeScales extends FlatScaleRecords {
 	spacing: {
@@ -84,9 +86,8 @@ export interface Corner {
 	 * Multiplier applied to `border-radius` inside `@supports (corner-shape:
 	 * <shape>)` so that — in browsers that do render the shape — radii are
 	 * bumped to match the visual weight a plain round corner would have at the
-	 * raw radius in non-supporting browsers. The shape's default
-	 * (theme/corner-shape.ts), unless the `@rounded` body's `--corner-scale`
-	 * says otherwise.
+	 * raw radius in non-supporting browsers. The shape's default, unless the
+	 * `@rounded` body's `--corner-scale` says otherwise.
 	 */
 	readonly scale: number;
 }
@@ -95,7 +96,7 @@ export interface Corner {
  * One `@source`: the classes `inline("…")` lists, or a glob the scanner walks —
  * excluded from the walk when it is `not "…"`. Every pattern is the author's,
  * validated as relative to the project; the globs discovery finds in installed
- * packages reach the scan as a separate, trusted input (scanner/sources.ts).
+ * packages reach the scan as a separate, trusted input.
  */
 export type SourceDirective =
 	| { readonly kind: "inline"; readonly classes: readonly string[] }
@@ -115,22 +116,6 @@ export type LayerConfig =
 			readonly base: string | null;
 			readonly utilities: string | null;
 	  };
-
-/**
- * A custom-property registration: the structured form of a CSS `@property` rule,
- * from an `@register` directive or an engine slot (`SlotRegistration`). `syntax`
- * is stored already quoted (e.g. `"<length>"`) so it can be emitted verbatim.
- * `initial` is optional only when `syntax` is the universal `"*"`; the parser
- * drops typed registrations that lack one (a typed `@property` without
- * `initial-value` is invalid CSS and silently ignored by browsers).
- */
-export interface PropertyRegistration {
-	readonly name: string;
-	readonly syntax: string;
-	/** Whether the property inherits; false where it is left out. */
-	readonly inherits?: boolean;
-	readonly initial?: string;
-}
 
 /** The scales as a resolved theme holds them: each one read-only. */
 type SettledScales = {

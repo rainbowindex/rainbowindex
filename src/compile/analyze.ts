@@ -1,9 +1,12 @@
 /**
- * Theme-only project analysis — the cheap front half of compileProject.
+ * Theme-only project analysis — the cheap front half of a compile: an entry's
+ * directives, the theme they resolve to, and the sink every later stage reports
+ * through. One way in, {@link analyzeEntry}, read afresh or kept; a kept text
+ * keeps one theme object however it is asked for.
  *
- * Kept in a leaf module (no assembly/font machinery in the import graph) so
- * IO-free consumers — the `rainbowindex/editor` entry — can turn a CSS input
- * string into a ResolvedTheme without dragging Node-only code along.
+ * A leaf module (no assembly/font machinery in the import graph), so an
+ * IO-free consumer can turn a CSS input string into a ResolvedTheme without
+ * dragging Node-only code along.
  */
 
 import { resolveDirectives } from "../directives/resolver.js";
@@ -16,7 +19,6 @@ import { DiagnosticSink } from "../sink.js";
 import { readSuppression } from "../directives/suppress.js";
 import { inertReferences } from "./inert-reference.js";
 import type { InlineImportsResult } from "../project/imports.js";
-import type { ImportResolver } from "../project/resolver.js";
 import { type Stylesheet, stylesheetOf } from "../project/stylesheet.js";
 import { ANALYSIS_ORDER, staged } from "./stages.js";
 
@@ -63,13 +65,12 @@ export interface ProjectAnalysis extends ThemeAnalysis {
  * it — which is why the resolver freezes what it returns.
  *
  * The theme and directives keep their identity across hits; the sink is the
- * caller's to grow, so each call gets its own copy.
- * Every repeat-compile surface goes through this — the scanned path behind the
- * PostCSS/Vite/CLI builds, and the headless compileProject() — and so does the
- * theme a referencing stylesheet compiles against ({@link referencedThemeOf}),
- * so one text has one theme however it is asked for.
+ * caller's to grow, so each call gets its own copy. Every repeat compile reads
+ * through this (`analyzeEntry(sheet, { kept: true })`), and so does the theme a
+ * referencing stylesheet compiles against ({@link referencedThemeOf}), so one
+ * text has one theme however it is asked for.
  */
-function analyzeProjectCSSMemo(css: string): ThemeAnalysis {
+function keptThemeAnalysis(css: string): ThemeAnalysis {
 	const cached = keptAnalysis(css, SHELVES.entry);
 	return { ...cached, sink: cached.sink.clone() };
 }
@@ -118,65 +119,32 @@ export interface EntryAnalysis extends ThemeAnalysis {
 	readonly inlined: InlineImportsResult;
 }
 
-/**
- * The entry as a text and how its imports resolve, for a caller that holds no
- * {@link Stylesheet} of it: {@link analyzeEntry}'s, read into one.
- */
-export interface AnalyzeEntryOptions {
+/** How {@link analyzeEntry} analyzes. */
+export interface AnalyzeOptions {
 	/**
-	 * How its `@import`s become files (project/resolver.ts). Without one they
-	 * pass through unread, and so do their directives — the caller has no way
-	 * to open them.
+	 * Through the single-entry memo ({@link keptThemeAnalysis}), so a text a
+	 * repeat compile re-enters with gets the same theme object back; afresh
+	 * otherwise, for a caller that keeps no module state of its own.
 	 */
-	readonly imports?: ImportResolver | null;
-	/** Identity of the entry — the base its relative `@import`s resolve against. */
-	readonly from?: string;
+	readonly kept?: boolean;
 }
 
 /**
- * The entry, read and analyzed by `analyze`, with what reading its `@import`s
- * raised — RI-1041 to RI-1044 — merged into the analysis the way every later
- * stage merges into it: after the analysis's own, deduplicated, within the
- * warning budget, and dropped where a `ri-disable` names the code. The PostCSS
- * plugin, `compileProject`, `rainbowindex build`, the `generate-*` commands and
- * an editor session all read an entry through here.
+ * The entry `sheet`, analyzed, with what reading its `@import`s raised —
+ * RI-1041 to RI-1044 — merged into the analysis the way every later stage
+ * merges into it: after the analysis's own, deduplicated, within the warning
+ * budget, and dropped where a `ri-disable` names the code.
  *
  * What is read is the sheet's: its `@import`s inlined once, through the
  * resolver it was read with, whoever read it first — the kind decision, the
  * project model, or this. A diagnostic about an `@import` carries no span,
  * because the analysis read the text the import was already replaced in.
  */
-function entryAnalysisOf(
-	sheet: Stylesheet,
-	analyze: (css: string) => ThemeAnalysis,
-): EntryAnalysis {
+export function analyzeEntry(sheet: Stylesheet, { kept }: AnalyzeOptions = {}): EntryAnalysis {
 	const { inlined } = sheet;
-	const analysis = analyze(inlined.css);
+	const analysis = (kept ? keptThemeAnalysis : analyzeTheme)(inlined.css);
 	for (const found of inlined.diagnostics) analysis.sink.report(found);
 	return { ...analysis, sheet, inlined };
-}
-
-/**
- * The entry `css`, read as the stylesheet at `from` through `imports` and
- * analyzed afresh — see {@link entryAnalysisOf} for what the analysis carries. The
- * reading of a caller that holds a text rather than a project: an editor
- * session, which keeps no module state of its own, so this memoizes nothing,
- * and a command checking a stylesheet it is about to write.
- */
-export function analyzeEntry(css: string, options: AnalyzeEntryOptions = {}): EntryAnalysis {
-	return entryAnalysisOf(stylesheetOf(css, options.from, options.imports ?? null), analyzeTheme);
-}
-
-/**
- * The entry `sheet`, analyzed through the single-entry memo
- * ({@link analyzeProjectCSSMemo}) — see {@link entryAnalysisOf} for what the
- * analysis carries. The repeat-compile surfaces' reading: the scanned path
- * behind the PostCSS/Vite/CLI builds, the headless `compileProject()`, and the
- * client theme, which re-enter with the same CSS build after build and must get
- * the same theme object back.
- */
-export function analyzeEntryMemo(sheet: Stylesheet): EntryAnalysis {
-	return entryAnalysisOf(sheet, analyzeProjectCSSMemo);
 }
 
 /**
@@ -184,8 +152,8 @@ export function analyzeEntryMemo(sheet: Stylesheet): EntryAnalysis {
  * reading of a text with no `@import`s to follow.
  */
 export function analyzeProjectCSS(css: string): ProjectAnalysis {
-	const analysis = analyzeTheme(css);
-	return { ...analysis, diagnostics: [...analysis.sink.diagnostics] };
+	const { directives, theme, sink } = analyzeEntry(stylesheetOf(css, undefined, null));
+	return { directives, theme, sink, diagnostics: [...sink.diagnostics] };
 }
 
 function analyzeTheme(css: string): ThemeAnalysis {

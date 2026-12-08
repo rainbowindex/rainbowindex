@@ -53,8 +53,8 @@ export function commentsAbove(css: string, from: number, start: number): number 
 			}
 			return undefined;
 		},
+		STYLESHEET,
 		{
-			...STYLESHEET,
 			comment: (commentStart) => {
 				if (commentStart >= start) return;
 				if (run === -1 && !lineHasCode) run = commentStart;
@@ -71,19 +71,20 @@ export function commentsAbove(css: string, from: number, start: number): number 
  */
 export type TriviaReplacer = (start: number, end: number) => string | undefined;
 
-/** A {@link replaceTrivia} rewrite: what replaces each comment and each string, and how `//` reads. */
-export interface TriviaRewrite extends LexOptions {
+/** What a {@link replaceTrivia} puts in place of each comment and each string. */
+export interface TriviaReplacers {
 	readonly comment?: TriviaReplacer;
 	readonly string?: TriviaReplacer;
 }
 
 /**
- * `text` with its comments, its strings or both replaced, each by what the
- * rewrite makes of it — the one rewriter every comment remover and blanker is
- * a case of, so a comment or a string ends where the walk says it does for all
- * of them. `text` itself when nothing was replaced.
+ * `text`, read in the mode `lex`, with its comments, its strings or both
+ * replaced, each by what `replace` makes of it — the one rewriter every
+ * comment remover and blanker is a case of, so a comment or a string ends
+ * where the walk says it does for all of them. `text` itself when nothing was
+ * replaced.
  */
-export function replaceTrivia(text: string, rewrite: TriviaRewrite): string {
+export function replaceTrivia(text: string, lex: LexOptions, replace: TriviaReplacers): string {
 	let out = "";
 	let at = 0;
 	const replacing = (replacer: TriviaReplacer | undefined) =>
@@ -95,9 +96,9 @@ export function replaceTrivia(text: string, rewrite: TriviaRewrite): string {
 					out += text.slice(at, start) + replacement;
 					at = end;
 				};
-	eachTrivia(text, rewrite, {
-		comment: replacing(rewrite.comment),
-		string: replacing(rewrite.string),
+	eachTrivia(text, lex, {
+		comment: replacing(replace.comment),
+		string: replacing(replace.string),
 	});
 	return at === 0 ? text : out + text.slice(at);
 }
@@ -105,26 +106,27 @@ export function replaceTrivia(text: string, rewrite: TriviaRewrite): string {
 /**
  * The {@link TriviaReplacer} that blanks each span of `text` it is handed
  * ({@link blank}): every offset stays where it was, and with `keepLineBreaks`
- * every line too. What every blanker over {@link replaceTrivia} passes, so none
- * spells its own spaces — `editor/css-text.ts`'s `blankTrivia` is
- * `replaceTrivia(css, { comment: blankSpan(css, options), string: blankSpan(css, options) })`.
+ * every line too. What a blanker over {@link replaceTrivia} passes, so none
+ * spells its own spaces.
  */
 export function blankSpan(text: string, options?: BlankOptions): TriviaReplacer {
 	return (start, end) => blank(text.slice(start, end), options);
 }
 
 /**
- * `text` without its comments: a block comment leaves one space, so the tokens
- * on either side stay apart, and a line comment leaves nothing — the line
- * break after it is the separator, and it stays.
+ * What a comment starting at `start` leaves when it is taken out: a block
+ * comment one space, so the tokens on either side stay apart, and a line
+ * comment nothing — the line break after it is the separator, and it stays.
  */
+function commentResidue(text: string, start: number): string {
+	return text.charCodeAt(start + 1) === CC_STAR ? " " : "";
+}
+
+/** `text` without its comments, each leaving its {@link commentResidue}. */
 export function withoutComments(text: string, options: LexOptions): string {
 	// No `/`, no comment of either kind; this runs on every directive body.
 	if (!text.includes("/")) return text;
-	return replaceTrivia(text, {
-		...options,
-		comment: (start) => (text.charCodeAt(start + 1) === CC_STAR ? " " : ""),
-	});
+	return replaceTrivia(text, options, { comment: (start) => commentResidue(text, start) });
 }
 
 /**
@@ -148,18 +150,23 @@ export type Place = (offset: number) => number;
  * the author wrote it.
  */
 export function readDirectiveText(text: string, base: number): { text: string; place: Place } {
-	const stripped = stripDirectiveComments(text);
-	if (stripped === text) return { text, place: (offset) => base + offset };
+	const unmoved = { text, place: (offset: number) => base + offset };
+	if (!text.includes("/")) return unmoved;
 	// For each comment: the offset in the stripped text just past what it left,
 	// and how far ahead of the stripped text `text` is from there on.
 	const from: number[] = [];
 	const ahead: number[] = [];
 	let removed = 0;
-	for (const comment of commentsIn(text, DIRECTIVE_TEXT)) {
-		removed += comment.text.length - (comment.text.charCodeAt(1) === CC_STAR ? 1 : 0);
-		from.push(comment.start + comment.text.length - removed);
-		ahead.push(removed);
-	}
+	const stripped = replaceTrivia(text, DIRECTIVE_TEXT, {
+		comment: (start, end) => {
+			const residue = commentResidue(text, start);
+			removed += end - start - residue.length;
+			from.push(end - removed);
+			ahead.push(removed);
+			return residue;
+		},
+	});
+	if (from.length === 0) return unmoved;
 	const place: Place = (offset) => {
 		let low = 0;
 		let high = from.length;
@@ -180,7 +187,7 @@ export function readDirectiveText(text: string, base: number): { text: string; p
  */
 export function blankComments(text: string, options: LexOptions): string {
 	if (!text.includes("/")) return text;
-	return replaceTrivia(text, { ...options, comment: blankSpan(text) });
+	return replaceTrivia(text, options, { comment: blankSpan(text) });
 }
 
 /** Where the first character that is neither CSS whitespace nor comment is, or -1. */

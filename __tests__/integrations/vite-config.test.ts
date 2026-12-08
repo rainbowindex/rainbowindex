@@ -6,20 +6,23 @@
  */
 
 import { join } from "node:path";
-import postcss from "postcss";
 import type { UserConfig } from "vite";
 import { describe, expect, it, vi } from "vitest";
 import { MAX_DIRECTIVE_INPUT_SIZE } from "../../src/directives/extract.js";
 import { viteImportResolver } from "../../src/integrations/vite/resolver.js";
 import { isImportMiss, lookUpImport } from "../../src/project/resolver.js";
-import { ACTIVATE, testProject, write } from "../helpers/test-project.js";
-import { injectedPostcss, resolvedConfig, vitePlugin } from "../helpers/vite.js";
-
-/** What the `config` hook patches: Vite's config. */
-type Patch = Omit<UserConfig, "plugins">;
+import { declared } from "../helpers/compiled-css.js";
+import { postcssSession } from "../helpers/postcss.js";
+import { entry, testProject, write } from "../helpers/test-project.js";
+import {
+	type ConfigPatch,
+	configuredPlugin,
+	injectedPostcss,
+	vitePlugin,
+} from "../helpers/vite.js";
 
 /** The patch a fresh plugin's `config` hook makes for a project rooted at `root`. */
-async function patchFor(root: string, config: UserConfig = {}): Promise<Patch> {
+async function patchFor(root: string, config: UserConfig = {}): Promise<ConfigPatch> {
 	return (await vitePlugin().config({ root, ...config })) ?? {};
 }
 
@@ -94,20 +97,17 @@ describe("vite plugin — the PostCSS plugin it injects", () => {
 		// whatever tree the runner started in, so a component compiled as a second
 		// entry and the bundle carried two preflights.
 		const nested = join(testProject(), "apps", "web");
-		write(nested, "index.css", `${ACTIVATE}@color {\n\tzebra: 0.18 330;\n}\n`);
-		const plugin = vitePlugin();
-		const patch = (await plugin.config({ root: nested })) ?? {};
-		await plugin.configResolved(resolvedConfig(nested));
+		write(nested, "index.css", entry(`@color {\n\tzebra: 0.18 330;\n}\n`));
+		const plugin = await configuredPlugin(nested);
 		// The plugin holds its cwd in the closure `PluginCreator` returned, so the
 		// only way to read it back is to run it: a stylesheet that needs the entry
 		// resolves it under `nested` or not at all.
-		const out = await postcss(injectedPostcss(patch)).process(
+		const out = await postcssSession(plugin.postcss)(
 			".btn {\n\t@apply bg-zebra-500;\n}\n",
-			{
-				from: join(nested, "src", "Button.module.css"),
-			},
+			join(nested, "src", "Button.module.css"),
 		);
-		expect(out.css).toContain("--color-zebra-500");
+		expect(out.codes).toEqual([]);
+		expect(declared(out.css, "color-zebra-500")).toHaveLength(1);
 	});
 
 	it("stays out of the way when a local postcss.config.* exists", async () => {

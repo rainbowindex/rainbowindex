@@ -1,26 +1,24 @@
 // ---------------------------------------------------------------------------
 // Per-filetype extractors — the scanner's public entry points
 // ---------------------------------------------------------------------------
-// How a file of each type is read: the class-list sites its type writes, one
-// table per type, read in one walk in source order, each by the collector that
-// knows it, over the file's regions as its dialect reads them (regions.ts); and
-// then what is left of its text, its code and tags blanked. The grammar, sinks
-// and collectors live in sibling modules (token-grammar.ts, token-scan.ts,
-// sites.ts, attribute-sites.ts, expression.ts, helper-collectors.ts, sinks.ts,
-// regions.ts, svg-geometry.ts), the JavaScript walkers in js/, the
-// variant-group expander in vocabulary/.
+// How a file of each type is read: the class-list sites its dialect writes
+// (dialects.ts), one table per dialect, read in one walk in source order, each
+// by the collector that knows it, over the file's regions as its dialect reads
+// them (regions.ts); and then what is left of its text, its code and tags
+// blanked.
 
-import { CSS_NAME_CHARS } from "../css/names.js";
 import { type Diagnostic, diagnostic } from "../diagnostics.js";
 import { DISCARD, type Report } from "../report.js";
 import { blank } from "../text.js";
 import { MARKUP_ATTRIBUTES, OBJECT_KEY, SCRIPT_ATTRIBUTES } from "./attribute-sites.js";
-import { HELPER_SITES, insideSpans, SAFELIST_SITE } from "./helper-collectors.js";
-import { isObjectKeyAt, prevCodeIndex } from "../js/scan.js";
+import { type Dialect, dialectOfExtension, type Markup } from "./dialects.js";
+import { HELPER_SITES, SAFELIST_SITE } from "./helper-collectors.js";
+import { isClassKeyName } from "../js/chars.js";
+import { isObjectKeyAt, prevNonSpaceIndex } from "../js/scan.js";
 import { forEachMatchInOrder } from "./regex-drive.js";
 import type { RegionKind } from "./region-reader.js";
-import { type Dialect, Regions } from "./regions.js";
-import type { CallSpan, SiteKind, SiteReading } from "./sites.js";
+import { DIALECTS, Regions } from "./regions.js";
+import { type HelperCall, insideCalls, type SiteKind, type SiteReading } from "./sites.js";
 import {
 	CandidateCollector,
 	type CandidateSink,
@@ -28,7 +26,7 @@ import {
 	FileReport,
 	SetSink,
 } from "./sinks.js";
-import { type SourceFileExtension, sourceFileExtension } from "./source-files.js";
+import { sourceFileExtension } from "./source-files.js";
 import { blankSvgGeometry } from "./svg-geometry.js";
 import { dropLongLines } from "./long-lines.js";
 import { MAX_LINE_LENGTH, TOKEN_WORD_RE } from "./token-grammar.js";
@@ -43,47 +41,28 @@ export interface SourceExtractionInput {
 interface FileType {
 	/** What its regions are written in: null for a file with no type, one code region. */
 	readonly dialect: Dialect | null;
-	/** What its SVG geometry is told apart in, when not its own regions: a file with no type has to be read as markup for it. */
-	readonly geometry?: Dialect;
 	/** Its class-list sites, in the order a tie between two at one place goes. */
 	readonly sites: readonly SiteKind[];
 	/** The sites' patterns, in the same order. */
 	readonly patterns: readonly RegExp[];
-	/** Whether the whole-file scan reads its text with the words of its code and tags blanked ({@link readableText}). */
-	readonly blankCode: boolean;
 }
 
-function fileType(
-	dialect: Dialect | null,
-	sites: readonly SiteKind[],
-	rest: Pick<FileType, "geometry" | "blankCode">,
-): FileType {
-	return { dialect, sites, patterns: sites.map((site) => site.re), ...rest };
+function fileType(dialect: Dialect | null, sites: readonly SiteKind[]): FileType {
+	return { dialect, sites, patterns: sites.map((site) => site.re) };
 }
 
 /** Script: its attributes, its helper calls, its `className:` keys, and `safelist()`. */
 const script = (dialect: Dialect): FileType =>
-	fileType(dialect, [...SCRIPT_ATTRIBUTES, ...HELPER_SITES, OBJECT_KEY, SAFELIST_SITE], {
-		blankCode: true,
-	});
+	fileType(dialect, [...SCRIPT_ATTRIBUTES, ...HELPER_SITES, OBJECT_KEY, SAFELIST_SITE]);
 /** Markup: its attributes, its helper calls and `safelist()`. Its `class:` is no object key. */
-const markup = (dialect: keyof typeof MARKUP_ATTRIBUTES): FileType =>
-	fileType(dialect, [...MARKUP_ATTRIBUTES[dialect], ...HELPER_SITES, SAFELIST_SITE], {
-		blankCode: true,
-	});
+const markup = (dialect: Markup): FileType =>
+	fileType(dialect, [...MARKUP_ATTRIBUTES[dialect], ...HELPER_SITES, SAFELIST_SITE]);
 
-/**
- * Each file type the scanner reads, one row per extension (source-files.ts), so
- * an extension added there is a type error here until it has its row. `.ts` is
- * script without JSX, because its `<T>x` is a type assertion; `.js` reads JSX,
- * which a React app writes there too.
- */
-const FILE_TYPES: Readonly<Record<SourceFileExtension, FileType>> = {
-	ts: script("script"),
-	js: script("jsx"),
+/** How a file of each dialect is read: Markdown as script, for the JSX and HTML it holds. */
+const FILE_TYPES: Readonly<Record<Dialect, FileType>> = {
+	script: script("script"),
 	jsx: script("jsx"),
-	tsx: script("jsx"),
-	md: script("markdown"),
+	markdown: script("markdown"),
 	mdx: script("mdx"),
 	html: markup("html"),
 	vue: markup("vue"),
@@ -93,36 +72,41 @@ const FILE_TYPES: Readonly<Record<SourceFileExtension, FileType>> = {
 
 /**
  * A file with no type, or no path: one code region, read whole by the
- * whole-file scan, and only for its `safelist()` calls besides — the most
- * permissive reading, since nothing says what its text is.
+ * whole-file scan, its code unblanked, and only for its `safelist()` calls
+ * besides — the most permissive reading, since nothing says what its text is.
+ * Its SVG geometry is told apart as markup's.
  */
-const UNTYPED: FileType = fileType(null, [SAFELIST_SITE], { geometry: "html", blankCode: false });
+const UNTYPED: FileType = fileType(null, [SAFELIST_SITE]);
 
-/** The type of the file at `path`: its row, or {@link UNTYPED} when the scanner has no reading of such a file, or there is no path. */
+/** The type of the file at `path`: its dialect's, or {@link UNTYPED} when the scanner has no reading of such a file, or there is no path. */
 function fileTypeOf(path: string | undefined): FileType {
 	const extension = path === undefined ? null : sourceFileExtension(path);
-	return extension === null ? UNTYPED : FILE_TYPES[extension];
+	return extension === null ? UNTYPED : FILE_TYPES[dialectOfExtension(extension)];
 }
-
-/** A word that can name an object key. A number, or a dotted or starred word, is none. */
-const BARE_KEY_NAME_RE = new RegExp(String.raw`^[\p{L}${CSS_NAME_CHARS}_@][^.*]*$`, "u");
 
 /**
  * Whether the code word at `at`, in a code region from `from`, is an object
- * key: `{ flex: on }` ({@link isObjectKeyAt}). The region bounds the look back:
- * a comment or a literal before the word is a region of its own.
+ * key that names a class: `{ flex: on }` ({@link isClassKeyName},
+ * {@link isObjectKeyAt}). The region bounds the look back: a comment or a
+ * literal before the word is a region of its own.
  */
 function isBareKey(content: string, at: number, word: string, from: number): boolean {
 	return (
-		BARE_KEY_NAME_RE.test(word) &&
-		isObjectKeyAt(content, prevCodeIndex(content, at, from), at + word.length, from, content.length)
+		isClassKeyName(word) &&
+		isObjectKeyAt(
+			content,
+			prevNonSpaceIndex(content, at, from),
+			at + word.length,
+			from,
+			content.length,
+		)
 	);
 }
 
 /**
  * `content` as the whole-file scan reads it: its literals, comments and text,
- * with the words of its code and tags blanked, and of `configs`, the variant
- * configs their reader alone reads. Lengths, line breaks and punctuation stay, so
+ * with the words of its code and tags blanked, and of the variant configs in
+ * `calls`, which their reader alone reads. Lengths, line breaks and punctuation stay, so
  * a word beside a blanked region reads as it did: nothing starts a token after the
  * `>` of `<p>flex</p>` or the `}` of `${a}flex`, and RI-1411 counts the source's
  * lines.
@@ -137,11 +121,11 @@ function isBareKey(content: string, at: number, word: string, from: number): boo
 function readableText(
 	content: string,
 	regions: Regions,
-	configs: readonly CallSpan[],
-	dialect: Dialect | null,
+	calls: readonly HelperCall[],
+	dialect: Dialect,
 ): string {
-	const inConfig = insideSpans(configs);
-	const prose = dialect === "markdown" || dialect === "mdx";
+	const inConfig = insideCalls(calls, true);
+	const { prose } = DIALECTS[dialect];
 	return content.replace(TOKEN_WORD_RE, (word: string, at: number) => {
 		if (!inConfig(at)) {
 			const region = regions.regionAt(at);
@@ -168,8 +152,9 @@ function extractInto(sink: CandidateSink, input: SourceExtractionInput): number 
 	const regions = new Regions(input.content, file.dialect);
 	const content = blankSvgGeometry(
 		input.content,
-		file.geometry === undefined ? regions : new Regions(input.content, file.geometry),
+		file.dialect === null ? new Regions(input.content, "html") : regions,
 	);
+	const calls: HelperCall[] = [];
 	const reading: SiteReading = {
 		sink,
 		source: content,
@@ -178,15 +163,14 @@ function extractInto(sink: CandidateSink, input: SourceExtractionInput): number 
 			return regions.jsx;
 		},
 		regions,
-		configs: [],
-		callReach: -1,
+		calls,
+		inCall: insideCalls(calls),
 	};
 	forEachMatchInOrder(file.patterns, content, (which, match) =>
 		file.sites[which].read(reading, match),
 	);
-	const text = file.blankCode
-		? readableText(content, regions, reading.configs, file.dialect)
-		: content;
+	const text =
+		file.dialect === null ? content : readableText(content, regions, calls, file.dialect);
 	const lines = dropLongLines(text);
 	scanText(sink, lines);
 	return lines.dropped;

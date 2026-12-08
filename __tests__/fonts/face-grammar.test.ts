@@ -1,8 +1,8 @@
 /**
  * The face grammar (src/fonts/face-grammar.ts): how `@font` reads a face's
- * weight, its style, its unicode-range and its source, each once, into what
- * the font model holds. The spans a weight covers, and that every reader of
- * them agrees, are face-weight.test.ts'.
+ * style, its unicode-range and its source, and a slot's metrics, each once,
+ * into what the font model holds. A face's weight, which several readers
+ * share, is face-weight.test.ts'.
  */
 
 import { describe, expect, it } from "vitest";
@@ -12,35 +12,12 @@ import {
 	faceSource,
 	isPathOrURL,
 	readFaceStyle,
-	readFaceWeight,
+	readMetrics,
 	unicodeRangeKey,
 } from "../../src/fonts/face-grammar.js";
 import { asksForItalics, faceStyle, faceStyleText, keywordStyle } from "../../src/fonts/model.js";
-import { readFontSlots } from "../helpers/directive-bodies.js";
-
-describe("a face's weight, read once", () => {
-	it("is the descriptor as written and the weights it covers", () => {
-		expect(readFaceWeight("400, 700")).toEqual({
-			text: "400, 700",
-			spans: [
-				{ min: 400, max: 400 },
-				{ min: 700, max: 700 },
-			],
-		});
-	});
-
-	it("keeps a weight that holds a call as written, covering no span", () => {
-		expect(readFaceWeight("--theme(--weight-book inline)")).toEqual({
-			text: "--theme(--weight-book inline)",
-			spans: [],
-		});
-	});
-
-	it("is none for text that names no weight", () => {
-		expect(readFaceWeight("heavy")).toBeNull();
-		expect(readFaceWeight("")).toBeNull();
-	});
-});
+import { parseFontBody } from "../helpers/directive-bodies.js";
+import { slotOf } from "../helpers/fonts.js";
 
 describe("a face's style, read once", () => {
 	it("names the keywords it holds, in the order written, and nothing by a substring", () => {
@@ -71,29 +48,69 @@ describe("a face's style, read once", () => {
 		expect(readFaceStyle("(italic)")).toBeNull();
 	});
 
-	it("keeps a local face's first keyword when it names two (RI-1203), whatever the order", () => {
-		const { slots, codes } = readFontSlots(
-			'sans { family: "Brand"; face { src: url("/b.woff2"); style: italic normal; } }',
+	/** The one face of a local slot whose face block holds `descriptors`, and what reading it reported. */
+	function localFace(descriptors: string) {
+		const { slots, codes, warnings } = parseFontBody(
+			`sans { family: "Brand"; face { src: url("/b.woff2"); ${descriptors} } }`,
 		);
-		expect(codes).toEqual(["RI-1203"]);
-		expect(slots[0]).toMatchObject({ faces: [{ style: keywordStyle("italic") }] });
+		const [face] = slotOf(slots[0], "local").faces;
+		return { face, codes, warnings };
+	}
+
+	it("keeps a local face's first keyword when it names two (RI-1203), whatever the order", () => {
+		for (const [written, first] of [
+			["italic normal", "italic"],
+			["normal italic", "normal"],
+		] as const) {
+			const { face, codes } = localFace(`style: ${written};`);
+			expect(codes, written).toEqual(["RI-1203"]);
+			expect(face.style, written).toEqual(keywordStyle(first));
+		}
 	});
 
 	it("reads a oblique descriptor with its angles as one style, which RI-1203 lets stand", () => {
-		const { slots, codes } = readFontSlots(
-			'sans { family: "Brand"; face { src: url("/b.woff2"); style: oblique 0deg 14deg; } }',
-		);
+		const { face, codes } = localFace("style: oblique 0deg 14deg;");
 		expect(codes).toEqual([]);
-		expect(faceStyleText(faceStyle(slots[0].faces[0]))).toBe("oblique 0deg 14deg");
+		expect(faceStyleText(faceStyle(face))).toBe("oblique 0deg 14deg");
 	});
 
 	it("refuses a style that names none (RI-1217), and the face keeps its default", () => {
-		const { slots, codes, warnings } = readFontSlots(
-			'sans { family: "Brand"; face { src: url("/b.woff2"); style: slanted; } }',
-		);
+		const { face, codes, warnings } = localFace("style: slanted;");
 		expect(codes).toEqual(["RI-1217"]);
 		expect(warnings[0]).toContain('"slanted", which names no style');
-		expect(slots[0].faces[0].style).toBeUndefined();
+		expect(face.style).toBeUndefined();
+	});
+});
+
+describe("a slot's metrics", () => {
+	it("is one arm of the config, a name with no number or four, or none", () => {
+		expect(readMetrics("NONE")).toEqual({ kind: "none" });
+		expect(readMetrics('"Segoe UI"')).toEqual({ kind: "auto", fallback: "Segoe UI" });
+		expect(readMetrics(String.raw`'Bob\'s Font' 100 90 22 0`)).toEqual({
+			kind: "manual",
+			fallback: "Bob's Font",
+			sizeAdjust: 100,
+			ascent: 90,
+			descent: 22,
+			lineGap: 0,
+		});
+		expect(readMetrics("100 90 22 0")).toMatchObject({ kind: "manual", sizeAdjust: 100 });
+	});
+
+	it("is null for a value that is none of them", () => {
+		for (const text of ['"Arial" 105 92', '""', "100 90 22 0 Arial"]) {
+			expect(readMetrics(text), text).toBeNull();
+		}
+	});
+
+	it("is what a slot's `metrics:` reads", () => {
+		for (const text of ["none", '"Segoe UI"', '"Arial" 107.64 90.49 22.48 0']) {
+			const { slots, codes } = parseFontBody(
+				`sans { family: "Brand"; face { src: url("/b.woff2"); } metrics: ${text}; }`,
+			);
+			expect(codes, text).toEqual([]);
+			expect(slotOf(slots[0], "local").metrics, text).toEqual(readMetrics(text));
+		}
 	});
 });
 
@@ -138,5 +155,16 @@ describe("a face's source", () => {
 		for (const src of ["a.woff2", "fonts/a.woff2", ""]) {
 			expect(isPathOrURL(src), src).toBe(false);
 		}
+	});
+
+	it("skips a face whose source is neither a path nor a URL, with RI-1201", () => {
+		// Distinct weights, so the two faces are not also duplicates of each other.
+		const { slots, codes } = parseFontBody(
+			'sans { family: "Satoshi"; face { src: url("fonts/a.woff2"); weight: 400; } face { src: url("/fonts/b.woff2"); weight: 700; } }',
+		);
+		expect(codes).toEqual(["RI-1201"]);
+		expect(slotOf(slots[0], "local").faces.map((face) => face.source)).toEqual([
+			{ kind: "file", url: "/fonts/b.woff2" },
+		]);
 	});
 });

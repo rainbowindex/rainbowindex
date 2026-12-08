@@ -2,24 +2,39 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BRAND_THEME } from "./fixture-css.js";
 import { testProject, write } from "./test-project.js";
-import { fakeServer, moduleNode, resolvedConfig, startedPlugin, vitePlugin } from "./vite.js";
+import {
+	answerCode,
+	configuredPlugin,
+	fakeServer,
+	hookHandler,
+	logged,
+	moduleNode,
+	servedEntry,
+	spyLogger,
+	startedPlugin,
+	unpluginSnapshot,
+	vitePlugin,
+	viteSnapshot,
+} from "./vite.js";
 
 const SNAPSHOT_ID = "virtual:rainbowindex/snapshot";
 const RESOLVED_ID = `\0${SNAPSHOT_ID}`;
 
 describe("vitePlugin", () => {
-	it("calls `config` through Vite's hook type and answers the patch", async () => {
+	it("calls `config` through Vite's hook type, answers the patch and keeps it", async () => {
 		const root = testProject();
-		const patch = await vitePlugin().config({ root });
+		const vite = vitePlugin();
+		expect(vite.patch).toBeUndefined();
+		const patch = await vite.config({ root });
 		const postcss = patch?.css?.postcss;
 		expect(typeof postcss === "object" ? postcss.plugins : undefined).toHaveLength(1);
+		expect(vite.patch).toBe(patch);
+		expect(vite.postcss).toHaveLength(1);
 	});
 
 	it("runs `transform` through both plugins of the pair, in order", async () => {
 		const root = testProject();
-		const plugin = vitePlugin();
-		await plugin.config({ root });
-		await plugin.configResolved(resolvedConfig(root));
+		const plugin = await configuredPlugin(root);
 		// The `pre` half expands a stylesheet's groups; the `post` half prepends the snapshot to a module.
 		expect(await plugin.transform(".x { @apply hover:(p-1 m-1); }", join(root, "a.css"))).toContain(
 			"hover:p-1 hover:m-1",
@@ -33,20 +48,18 @@ describe("vitePlugin", () => {
 
 	it("serves the snapshot from `load` and records the files it rests on", async () => {
 		const root = testProject({ "index.css": BRAND_THEME });
-		const plugin = vitePlugin();
-		await plugin.config({ root });
-		await plugin.configResolved(resolvedConfig(root));
+		const plugin = await configuredPlugin(root);
 		expect(await plugin.resolveId(SNAPSHOT_ID)).toBe(RESOLVED_ID);
-		expect(await plugin.load(RESOLVED_ID)).toContain('"brand"');
+		const served = await plugin.load(RESOLVED_ID);
+		expect(served).toContain('"brand"');
 		expect(plugin.watched).toEqual([join(root, "index.css")]);
+		expect(await plugin.snapshot()).toBe(served);
 		expect(await plugin.load("\0virtual:other")).toBeNull();
 	});
 
 	it("answers the tags `transformIndexHtml` adds", async () => {
 		const root = testProject({ "index.css": BRAND_THEME });
-		const plugin = vitePlugin();
-		await plugin.config({ root });
-		await plugin.configResolved(resolvedConfig(root));
+		const plugin = await configuredPlugin(root);
 		const tags = await plugin.transformIndexHtml("", {
 			path: "/index.html",
 			filename: join(root, "index.html"),
@@ -60,10 +73,17 @@ describe("fakeServer and startedPlugin", () => {
 		const root = testProject();
 		const server = fakeServer(root);
 		await startedPlugin(server);
+		expect(server.logger.warn).not.toHaveBeenCalled();
 		server.listen();
 		expect(server.logger.warn).toHaveBeenCalledWith(expect.stringContaining("[RI-1602]"), {
 			timestamp: true,
 		});
+	});
+
+	it("fire `listening` themselves when asked", async () => {
+		const server = fakeServer(testProject());
+		await startedPlugin(server, { listening: true });
+		expect(server.logger.warn).toHaveBeenCalledTimes(1);
 	});
 
 	it("hand the watcher to the plugin, which listens to it", async () => {
@@ -90,5 +110,48 @@ describe("fakeServer and startedPlugin", () => {
 		]);
 		// The same file read again, its classes unchanged: the stylesheet is left alone.
 		expect(await plugin.handleHotUpdate(server.hot(app))).toBeUndefined();
+	});
+});
+
+describe("servedEntry and viteSnapshot", () => {
+	it("leave a listening dev server that has transformed its entry, and serve its snapshot", async () => {
+		const root = testProject({ "index.css": BRAND_THEME });
+		const { server, vite, entry } = await servedEntry(root, BRAND_THEME);
+		expect(entry).toBe(join(root, "index.css"));
+		expect(server.logger.info).toHaveBeenCalled();
+		expect(await vite.snapshot()).toContain('"brand"');
+		expect(await viteSnapshot(root, BRAND_THEME)).toBe(await vite.snapshot());
+	});
+});
+
+describe("unpluginSnapshot", () => {
+	it("loads the adapter's snapshot module, and the files it rests on", async () => {
+		const root = testProject({ "src/index.css": BRAND_THEME });
+		const { code, watched } = await unpluginSnapshot(root);
+		expect(code).toContain('"brand"');
+		expect(watched).toContain(join(root, "src/index.css"));
+	});
+});
+
+describe("hookHandler and answerCode", () => {
+	it("unwrap a hook in either shape, and read the code an answer carries", () => {
+		const load = () => "code";
+		expect(hookHandler(load)).toBe(load);
+		expect(hookHandler({ handler: load })).toBe(load);
+		expect(hookHandler<typeof load>(undefined)).toBeUndefined();
+		expect(answerCode("a")).toBe("a");
+		expect(answerCode({ code: "b", map: null })).toBe("b");
+		expect(answerCode(null)).toBeNull();
+	});
+});
+
+describe("logged", () => {
+	it("reads every warning and error in the order logged, Vite's tags and colors taken off", () => {
+		const logger = spyLogger();
+		logger.warn("\u001b[33m[vite:css][postcss] [RI-1615] first\u001b[39m");
+		logger.error("[vite] second");
+		logger.warnOnce("third");
+		logger.info("not a warning");
+		expect(logged(logger)).toEqual(["[RI-1615] first", "second", "third"]);
 	});
 });

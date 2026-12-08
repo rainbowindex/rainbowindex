@@ -13,13 +13,17 @@
  */
 
 import type { ResolvedConfig } from "vite";
+import { PREFIX } from "../../cli/say.js";
 import { type HeldReading, heldReading } from "../../project/project.js";
 import type { ImportResolver } from "../../project/resolver.js";
 import type { Report } from "../../report.js";
 import type { PreloadContext } from "./preload.js";
 import { type RiStylesheets, riStylesheets } from "./stylesheets.js";
 
-/** What the plugin says on Vite's logger that is no diagnostic, with a timestamp; diagnostics go through {@link PluginState.report}. */
+/**
+ * What the plugin says on Vite's logger that is no diagnostic, under the CLI's
+ * prefix and with a timestamp; diagnostics go through {@link PluginState.report}.
+ */
 export interface PluginLogger {
 	info(message: string): void;
 }
@@ -95,7 +99,7 @@ export function pluginState(
 		reading,
 		stylesheets: riStylesheets(configured.stylesheets, reading.forget),
 		servedSnapshot: undefined,
-		logger: { info: (message) => config.logger.info(message, { timestamp: true }) },
+		logger: { info: (message) => config.logger.info(`${PREFIX}${message}`, { timestamp: true }) },
 		report: { report: (found) => warn(found.message) },
 		injected: configured.injected,
 		unpreloadable: new Set(),

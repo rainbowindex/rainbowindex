@@ -10,14 +10,13 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { analyzeProjectCSS } from "../../src/compile/analyze.js";
 import { extractDirectives, MAX_DIRECTIVE_INPUT_SIZE } from "../../src/directives/extract.js";
 import { stripRIDirectives } from "../../src/directives/strip.js";
-import { DISCARD } from "../../src/report.js";
 import { BRAND_COLOR } from "../helpers/fixture-css.js";
 import { codesOf, hearing, withCode } from "../helpers/diagnostics.js";
 import { readTheme, themeOf } from "../helpers/theme.js";
 import { spanned } from "../helpers/spans.js";
+import { ownEntries } from "./kit.js";
 
 /** What the parser extracts from `css`, and every diagnostic it reported, in order. */
 function extracted(css: string) {
@@ -73,6 +72,19 @@ describe("a directive", () => {
 		).directives;
 		expect(font.type).toBe("font");
 		for (const slot of ["sans:", "serif:", "mono:"]) expect(font.body, slot).toContain(slot);
+	});
+
+	it("hands the editor every directive's body trimmed as CSS", () => {
+		// `ParsedDirective.body` is what the editor API returns. Every body is CSS
+		// text, so each keeps the no-break space CSS reads as part of a token.
+		const { directives, codes } = extracted(
+			"@utility nb {\n\t\u00a0color: red;\u00a0\n}\n@color {\n\t\u00a0brand: 0.5 250;\u00a0\n}",
+		);
+		expect(codes).toEqual([]);
+		expect(directives.map(({ body }) => body)).toEqual([
+			"\u00a0color: red;\u00a0",
+			"\u00a0brand: 0.5 250;\u00a0",
+		]);
 	});
 
 	it("is none of CSS's own at-rules, even one whose name starts with a directive's", () => {
@@ -279,14 +291,16 @@ describe("one reading, whichever layer reads", () => {
 		// The body's end was found by a walker that did not read `//`, so the body
 		// closed at the brace in the note and `card` was lost without a word.
 		const css = "@shadow {\n\t// soft for now }\n\tcard: 0 1px 2px black;\n}";
-		expect(themeOf(css).shadows).toEqual({ card: "0 1px 2px black" });
+		expect(ownEntries(themeOf(css), "shadows")).toEqual({ card: "0 1px 2px black" });
 		expect(stripRIDirectives(css)).toBe("");
 	});
 
 	it("reads `//` in a directive's own text as a comment wherever it stands, outside parentheses", () => {
-		const { theme } = readTheme(
+		const { theme, codes } = readTheme(
 			"@color {\n\tbrand: 0.18 330 // primary\n\tlink: url(//cdn.x/y.png);\n}",
 		);
+		// `link` is read whole, `//` and all, and is no colour.
+		expect(codes).toEqual(["RI-1101"]);
 		expect(theme.colors.brand).toMatchObject({
 			type: "generative",
 			chroma: 0.18,
@@ -298,9 +312,13 @@ describe("one reading, whichever layer reads", () => {
 	it("strips what the parser reads, and nothing it does not", () => {
 		// A directive inside a `//` comment is not one to the parser, so it stays in
 		// the stylesheet the browser reads — as the comment it is — rather than
-		// being cut out of it and leaving a bare `//` to eat the rule after it.
+		// being cut out of it and leaving a bare `//` to eat the rule after it. The
+		// parser says what that comment is to CSS (RI-1011).
 		const css = `// @color { ignored: 0.1 100; }\n.a { color: red; }\n${BRAND_COLOR}`;
-		expect(extractDirectives(css, DISCARD).map((d) => d.body)).toEqual(["brand: 0.18 330;"]);
+		expect(extracted(css)).toMatchObject({
+			directives: [{ body: "brand: 0.18 330;" }],
+			codes: ["RI-1011"],
+		});
 		expect(stripRIDirectives(css)).toBe("// @color { ignored: 0.1 100; }\n.a { color: red; }");
 	});
 
@@ -348,7 +366,7 @@ describe("a directive nested in a block at-rule", () => {
 		const { diagnostics } = extracted(css);
 		expect(codesOf(diagnostics)).toEqual(["RI-1036"]);
 		expect(spanned(css, diagnostics[0].span)).toBe("@spacing");
-		const [nested] = analyzeProjectCSS(css).diagnostics;
+		const [nested] = readTheme(css).diagnostics;
 		expect(nested.code).toBe("RI-1036");
 		expect(spanned(css, nested.span)).toBe("@spacing");
 	});
@@ -362,7 +380,7 @@ describe("a directive nested in a block at-rule", () => {
 		expect(diagnostics).toHaveLength(2);
 		expect(diagnostics[0].message).toBe(diagnostics[1].message);
 		expect(diagnostics[0].span).not.toEqual(diagnostics[1].span);
-		const nested = analyzeProjectCSS(css).diagnostics.filter((d) => d.code === "RI-1036");
+		const nested = readTheme(css).diagnostics.filter((d) => d.code === "RI-1036");
 		expect(nested.map(({ span }) => span)).toEqual(diagnostics.map(({ span }) => span));
 	});
 });

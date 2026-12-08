@@ -12,7 +12,7 @@ import { dirname, relative, resolve } from "node:path";
 import { readImportTargets } from "../css/imports.js";
 import { stop } from "../diagnostics.js";
 import { classifySpecifier, type SpecifierKind } from "../directives/package-imports.js";
-import { staysInside } from "../paths.js";
+import { slashes, staysInside } from "../paths.js";
 import { isLocalSpecifier, isRootRelativeSpecifier, specifierFile } from "../project/specifiers.js";
 import { readImports } from "../js/imports.js";
 
@@ -22,7 +22,7 @@ import { readImports } from "../js/imports.js";
  * since a bare specifier names a package ({@link importedFile}).
  */
 export function toImportPath(fromDir: string, targetFile: string): string {
-	const rel = relative(fromDir, targetFile).replaceAll("\\", "/");
+	const rel = slashes(relative(fromDir, targetFile));
 	return staysInside(rel) ? `./${rel}` : rel;
 }
 
@@ -70,7 +70,10 @@ export function insideProject(cwd: string, path: string, what: string): string {
 	return full;
 }
 
-/** A path the way the CLI prints it: from the project root, with forward slashes. */
+/**
+ * A path the way the CLI and the Vite plugin print it to the author: from the
+ * project root, with forward slashes on every platform; the root itself is `.`.
+ */
 export function displayPath(cwd: string, path: string): string {
-	return relative(cwd, path).replaceAll("\\", "/") || ".";
+	return slashes(relative(cwd, path)) || ".";
 }

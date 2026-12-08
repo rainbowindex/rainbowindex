@@ -19,6 +19,7 @@ import { MASK_SLOTS } from "../utilities/effects/masks.js";
 import { SHADOW_FAMILY_SLOTS } from "../utilities/effects/shadows.js";
 import { GRADIENT_SLOTS } from "../utilities/gradients.js";
 import { TRANSFORM, TRANSFORM_AXIS_SLOTS } from "../utilities/effects/transforms.js";
+import type { SupportRow } from "../utilities/roots/types.js";
 import type { SlotRegistration } from "../utilities/slots.js";
 import { FONT_VARIANT_NUMERIC } from "../utilities/typography.js";
 
@@ -85,13 +86,6 @@ export interface SupportBlock {
 	readonly registrations: readonly SlotRegistration[];
 	/** The `@keyframes` the row emits. Empty but on the animation row. */
 	readonly keyframes: readonly string[];
-}
-
-/** A row as it is written: the slots it registers, and when it is wanted. */
-interface SupportRow {
-	readonly registrations: readonly SlotRegistration[];
-	/** When the row is wanted. Absent: whenever the CSS names a slot it registers. */
-	readonly test?: (css: string) => boolean;
 }
 
 /** A row that registers slots and nothing else, wanted by a class's CSS and the user's alike. */

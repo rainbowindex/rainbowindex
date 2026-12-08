@@ -112,6 +112,31 @@ export function testProject(files: ProjectFiles = {}, options: TestProjectOption
 	return root;
 }
 
+/** Whether the volume under `tmpdir()` opens one file under two cases, once probed. */
+let eitherCase: boolean | undefined;
+
+/**
+ * Whether the volume under `tmpdir()` opens one file under two cases, as macOS
+ * APFS and Windows NTFS do and Linux ext4 does not: a property of the volume,
+ * not of `process.platform`. Probed once per process, on a project of its own,
+ * so it may be asked where a block is collected:
+ *
+ *     describe.runIf(opensEitherCase())("a case-blind disk", () => { … });
+ */
+export function opensEitherCase(): boolean {
+	if (eitherCase === undefined) {
+		const probe = write(testProject(), "probe.css", "");
+		let opened: string;
+		try {
+			opened = realpathSync.native(join(dirname(probe), "Probe.css"));
+		} catch {
+			opened = "";
+		}
+		eitherCase = opened === probe;
+	}
+	return eitherCase;
+}
+
 /**
  * Write `content` to `rel` under `root`, making the folders on the way, and
  * answer the file's absolute path. `rel` stays under `root`: an absolute path
@@ -152,9 +177,16 @@ export const QUIET_PAGE: ProjectFiles = { "index.html": "<main></main>\n" };
 export const quietProject = (options: TestProjectOptions = {}): string =>
 	testProject(QUIET_PAGE, options);
 
-/** The text of `rel` under `root`, as {@link write} left it or a command wrote it. */
+/**
+ * The text of `rel` under `root`, as {@link write} left it or a command wrote
+ * it. `rel` stays under `root`, as it does for `write`.
+ */
 export function read(root: string, rel: string): string {
-	return readFileSync(join(root, rel), "utf8");
+	const path = pathUnder(root, rel);
+	if (path === null) {
+		throw new Error(`read() keeps to its root: "${rel}" is not a file under ${root}.`);
+	}
+	return readFileSync(path, "utf8");
 }
 
 /**

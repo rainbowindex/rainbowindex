@@ -3,10 +3,9 @@
  * names, and how the project and the scan caches follow it.
  */
 
-import { relative, sep } from "node:path";
 import type { HmrContext, ModuleNode } from "vite";
-import { CSS_FILE_RE } from "../../project/css-entry.js";
-import { scanCacheFor } from "../../scanner/scan-cache.js";
+import { CSS_FILE_RE } from "../../project/folders.js";
+import { inIgnoredFolder, scanCacheFor } from "../../scanner/scan-cache.js";
 import { snapshotRestingOn, themeChanged } from "./snapshot.js";
 import type { PluginState } from "./state.js";
 
@@ -72,9 +71,5 @@ export async function sourceFileUpdate(
  * the scanner cannot know, so it checks one itself.
  */
 export function watchedByVite(root: string, path: string): boolean {
-	const segments = relative(root, path).split(sep);
-	return !segments.some(
-		(segment) =>
-			segment.startsWith(".") || segment === "node_modules" || segment === "test-results",
-	);
+	return !inIgnoredFolder(root, path, ["test-results"]);
 }

@@ -3,7 +3,7 @@ import { glob } from "tinyglobby";
 import { stop } from "../diagnostics.js";
 import { compareCodeUnits } from "../text.js";
 import { extractClassesFromSource } from "../scanner/class-extraction.js";
-import { readSource } from "../scanner/scan-cache.js";
+import { readSource } from "../scanner/read-source.js";
 import { collect } from "../report.js";
 import type { CliContext } from "./context.js";
 

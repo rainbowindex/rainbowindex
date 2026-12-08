@@ -9,25 +9,31 @@
  */
 
 import { describe, expect, test } from "vitest";
-import { listVariants } from "../../src/cascade/variants.js";
+import { listVariants } from "../../src/cascade/variants/listing.js";
 import {
 	byValue,
 	candidatesOf,
 	classesOf,
 	DIALECTS,
 	EACH_DIALECT,
+	everyDialect,
 	expectReading,
 	keptAndDropped,
 	pastLineLimit,
+	type Reading,
 	type ReadingRow,
+	read,
 	readFile,
 } from "../helpers/candidates.js";
-import { rows } from "../helpers/rows.js";
+import { rows, type Table } from "../helpers/rows.js";
 import { entry } from "../helpers/test-project.js";
 import { readTheme } from "../helpers/theme.js";
 
-/** The token scan's classes in `source`, which names no file type. */
-const scanned = (source: string): string[] => [...readFile({ content: source }).classes];
+type Values = Readonly<Record<string, Reading>>;
+
+/** One test per row, each read through `expectReading`. */
+const readingRows = (table: Table<ReadingRow>): void =>
+	rows(table, (_name, row) => expectReading(row));
 
 /**
  * Each reader a filter applies under, by the path it reads a file at: the
@@ -39,117 +45,114 @@ const READERS: ReadonlyArray<readonly [reader: string, path: string | undefined]
 	...EACH_DIALECT.map(([name, { path }]) => [`a .${name} file`, path] as const),
 ];
 
-/** A row per reader of `content`, named for `name` and the reader: each of `kept` read, none of `dropped`. */
+/** A row per reader of `content`, named for `name` and the reader, each holding `values`. */
 const everyReader = (
 	name: string,
 	content: string,
-	kept: readonly string[],
-	dropped: readonly string[],
+	values: Values,
 ): Array<readonly [string, ReadingRow]> =>
-	READERS.map(([reader, path]) => [
-		`${name}, read by ${reader}`,
-		{ path, content, values: keptAndDropped(kept, dropped) },
-	]);
+	READERS.map(([reader, path]) => [`${name}, read by ${reader}`, { path, content, values }]);
 
 /**
- * That every dialect, handed the class list `list` where it writes one, reads
- * each of `kept` from it and none of `dropped`.
+ * A row per dialect: each of `kept`, written as one class list, read whole,
+ * and none of the `torn` forms a tear would leave.
  */
-const expectInEveryDialect = (
-	list: string,
-	kept: readonly string[],
-	dropped: readonly string[],
-): void => {
-	for (const [, { path, classList }] of EACH_DIALECT) {
-		expectReading({ path, content: classList(list), values: keptAndDropped(kept, dropped) });
-	}
-};
-
-/**
- * That every dialect reads each of `kept` whole from a class list holding
- * them, and none of the `torn` forms a tear would leave.
- */
-const expectWhole = (kept: readonly string[], torn: readonly string[]): void =>
-	expectInEveryDialect(kept.join(" "), kept, torn);
+const whole = (kept: readonly string[], torn: readonly string[]) =>
+	everyDialect(kept.join(" "), keptAndDropped(kept, torn));
 
 describe("the classes the scan reads", () => {
-	test.each([
-		[
-			"an HTML class attribute",
-			'<div class="flex items-center p-4">',
-			["flex", "items-center", "p-4"],
-		],
-		["a JSX className", '<div className="bg-blue-500 text-white">', ["bg-blue-500", "text-white"]],
-		[
-			"a template literal and its interpolation",
+	/** A row of the token scan, which names no file type: each of `classes` read from `content`. */
+	const scan = (content: string, classes: readonly string[]): ReadingRow => ({
+		content,
+		values: read(...classes),
+	});
+
+	readingRows({
+		"an HTML class attribute": scan('<div class="flex items-center p-4">', [
+			"flex",
+			"items-center",
+			"p-4",
+		]),
+		"a JSX className": scan('<div className="bg-blue-500 text-white">', [
+			"bg-blue-500",
+			"text-white",
+		]),
+		"a template literal and its interpolation": scan(
 			// biome-ignore lint/suspicious/noTemplateCurlyInString: the fixture is source text whose template literal must carry a real ${…} interpolation
 			'const cls = `flex ${isActive ? "bg-blue-500" : "bg-gray-200"}`',
 			["flex", "bg-blue-500", "bg-gray-200"],
-		],
-		[
-			"variant prefixes",
-			'<div class="hover:bg-blue-500 sm:flex dark:text-white">',
-			["hover:bg-blue-500", "sm:flex", "dark:text-white"],
-		],
-		["negative values", '<div class="-translate-x-4 -mt-2">', ["-translate-x-4", "-mt-2"]],
-		[
-			"arbitrary values",
-			'<div class="p-[20px] bg-[#ff0000] w-[calc(100%-2rem)]">',
-			["p-[20px]", "bg-[#ff0000]", "w-[calc(100%-2rem)]"],
-		],
-		["an important suffix", '<div class="font-bold! p-4!">', ["font-bold!", "p-4!"]],
-		["fractions", '<div class="w-1/2 w-2/3">', ["w-1/2", "w-2/3"]],
-		["single quotes", "<div class='flex p-4'>", ["flex", "p-4"]],
-		["past a brace group", '<div class="hover:{bg-blue-500 text-white} flex">', ["flex"]],
-		["container classes", '<div class="@container @md:flex">', ["@container", "@md:flex"]],
-		[
-			"a Vue template",
+		),
+		"variant prefixes": scan('<div class="hover:bg-blue-500 sm:flex dark:text-white">', [
+			"hover:bg-blue-500",
+			"sm:flex",
+			"dark:text-white",
+		]),
+		"negative values": scan('<div class="-translate-x-4 -mt-2">', ["-translate-x-4", "-mt-2"]),
+		"arbitrary values": scan('<div class="p-[20px] bg-[#ff0000] w-[calc(100%-2rem)]">', [
+			"p-[20px]",
+			"bg-[#ff0000]",
+			"w-[calc(100%-2rem)]",
+		]),
+		"an important suffix": scan('<div class="font-bold! p-4!">', ["font-bold!", "p-4!"]),
+		fractions: scan('<div class="w-1/2 w-2/3">', ["w-1/2", "w-2/3"]),
+		"single quotes": scan("<div class='flex p-4'>", ["flex", "p-4"]),
+		"container classes": scan('<div class="@container @md:flex">', ["@container", "@md:flex"]),
+		"a Vue template": scan(
 			`<template>\n  <div :class="['flex', isActive && 'bg-blue-500']">\n    <span class="text-sm text-gray-600">Hello</span>\n  </div>\n</template>`,
 			["flex", "bg-blue-500", "text-sm", "text-gray-600"],
-		],
-		[
-			"a Svelte template",
-			`<div class="flex {isActive ? 'bg-blue-500' : 'bg-gray-200'}">`,
-			["flex", "bg-blue-500", "bg-gray-200"],
-		],
-		[
-			"arbitrary values with a dash in them",
+		),
+		"a Svelte template": scan(`<div class="flex {isActive ? 'bg-blue-500' : 'bg-gray-200'}">`, [
+			"flex",
+			"bg-blue-500",
+			"bg-gray-200",
+		]),
+		"arbitrary values with a dash in them": scan(
 			'<div class="bg-[var(--x)] text-[length:1rem] p-[1px_2px]">',
 			["bg-[var(--x)]", "text-[length:1rem]", "p-[1px_2px]"],
-		],
-		[
-			// The index-access filter rejected anything ending in `[digits]`, which
-			// is JS subscripting and a whole family of real utilities: `z-[60]`
-			// compiled when handed to the compiler and vanished when scanned.
-			"arbitrary values that are a bare integer",
+		),
+		"an arbitrary property with a dash in its name": scan(
+			'<div class="[color:red] [mask-type:luminance]">',
+			["[color:red]", "[mask-type:luminance]"],
+		),
+		"arbitrary variants": scan('<div class="[&_p]:mt-4 [@media(width>=123px)]:flex">', [
+			"[&_p]:mt-4",
+			"[@media(width>=123px)]:flex",
+		]),
+		"a custom property shorthand": scan('<div class="bg-(--my-color)">', ["bg-(--my-color)"]),
+		"a bracket and a custom property modifier": scan(
+			'<div class="bg-error-500/[50%] text-info-500/(--opacity)">',
+			["bg-error-500/[50%]", "text-info-500/(--opacity)"],
+		),
+		// The index-access filter rejected anything ending in `[digits]`, which
+		// is JS subscripting and a whole family of real utilities: `z-[60]`
+		// compiled when handed to the compiler and vanished when scanned.
+		"arbitrary values that are a bare integer": scan(
 			'<div class="z-[60] order-[3] flex-[2] col-span-[7] line-clamp-[8]">',
 			["z-[60]", "order-[3]", "flex-[2]", "col-span-[7]", "line-clamp-[8]"],
-		],
-		[
-			// The bracket is a line-height or alpha modifier, not a subscript: the
-			// character before `[` is `/`.
-			"a numeric modifier",
-			'<div class="text-lg/[6] bg-red-500/[50] border-red-500/[10]">',
-			["text-lg/[6]", "bg-red-500/[50]", "border-red-500/[10]"],
-		],
-		[
-			// `data-[12]` is not valid JavaScript, so nothing in a source file makes
-			// it by accident: it reaches the compiler, which rejects it as an
-			// unknown utility, where unknown utilities belong.
-			"a dashed bracket holding a bare number",
-			'<div class="data-[12] z-[60] p-[20px]">',
-			["data-[12]", "z-[60]", "p-[20px]"],
-		],
-	])("%s", (_case, source, classes) => {
-		expect(scanned(source)).toEqual(expect.arrayContaining(classes));
+		),
+		// The bracket is a line-height or alpha modifier, not a subscript: the
+		// character before `[` is `/`.
+		"a numeric modifier": scan('<div class="text-lg/[6] bg-red-500/[50] border-red-500/[10]">', [
+			"text-lg/[6]",
+			"bg-red-500/[50]",
+			"border-red-500/[10]",
+		]),
+		// `data-[12]` is not valid JavaScript, so nothing in a source file makes
+		// it by accident: it reaches the compiler, which rejects it as an
+		// unknown utility, where unknown utilities belong.
+		"a dashed bracket holding a bare number": scan('<div class="data-[12] z-[60] p-[20px]">', [
+			"data-[12]",
+			"z-[60]",
+			"p-[20px]",
+		]),
 	});
 
 	test("reads a class written twice as one", () => {
-		expect(scanned("flex p-4 flex p-4")).toEqual(["flex", "p-4"]);
+		expect(classesOf({ content: "flex p-4 flex p-4" })).toEqual(["flex", "p-4"]);
 	});
 
 	test("reads nothing from nothing", () => {
-		expect(scanned("")).toEqual([]);
+		expect(classesOf({ content: "" })).toEqual([]);
 	});
 });
 
@@ -157,87 +160,80 @@ describe("the candidate filters", () => {
 	// Every filter only skips, so their order cannot move a value. Each row is
 	// read by every reader: what the token scan rejects, no file type's
 	// collectors bring back.
-	const DROPS: ReadonlyArray<
-		readonly [name: string, source: string, kept: readonly string[], dropped: readonly string[]]
-	> = [
-		[
-			"a JS subscript expression",
-			"const x = lessons[activeIndex - 1];",
-			[],
-			["lessons[activeIndex - 1]"],
-		],
-		[
-			// What rejects these is the tokenizer, not a candidate filter: the
-			// grammar's arbitrary-property branch demands a letter or `-` after the
-			// bracket and a `:` inside. The index-access filter leans on that, and
-			// would need a `^` branch back if it stopped holding.
-			"a bracket holding nothing but a number",
-			'<div class="[0] [12] [] [color:red]">',
-			["[color:red]"],
-			["[0]", "[12]", "[]"],
-		],
-		[
-			"subscripts and TypeScript array types",
-			"const a = items[0];\nconst b = rows[12];\nlet c: string[] = [];\nlet d: Props[] = [];",
-			[],
-			["items[0]", "rows[12]", "string[]", "Props[]"],
-		],
-		[
-			// A typo that would reach the compiler and emit `padding: ;`.
-			"an empty bracket",
-			'<div class="p-[] gap-[] m-[] p-4">',
-			["p-4"],
-			["p-[]", "gap-[]", "m-[]"],
-		],
-		[
-			// A utility's arbitrary value needs a dash right before the bracket; JS
-			// property access never has one, whatever dashes its key holds.
-			"property access with a dashed string key",
-			'const x = rest["aria-invalid"];\nconst y = rest["aria-labelledby"];\nconst z = obj.foo["data-state"];',
-			[],
-			['rest["aria-invalid"]', 'rest["aria-labelledby"]', 'obj.foo["data-state"]'],
-		],
-		[
-			// `ui.state:` reads as no variant to the compiler's grammar (a dot is no
-			// variant-name character), so the name the filter tests is still the
-			// property access.
-			"property access behind a dotted prefix",
-			'const v = ui.state:rest["aria-invalid"];',
-			[],
-			['ui.state:rest["aria-invalid"]'],
-		],
-		[
-			"an uppercase base name",
-			'<div class="text-red-500 FooBar sm:MixedCase">',
-			["text-red-500"],
-			["FooBar", "sm:MixedCase"],
-		],
-		[
-			"whitespace inside an arbitrary value",
-			'<div class="content-[hello world] p-[20px]">',
-			["p-[20px]"],
-			["content-[hello world]"],
-		],
-		[
-			"every rejected shape beside every kept one",
-			`<div className="p-[20px] FooBar content-[hello world] data-[12] z-[60] obj[key] items[0] list[] rest['aria invalid'] -mt-4 w-1/2 [color:red]" />`,
-			["p-[20px]", "-mt-4", "w-1/2", "[color:red]", "data-[12]", "z-[60]"],
-			["FooBar", "content-[hello world]", "obj[key]", "items[0]", "list[]"],
-		],
-	];
 	describe("drop", () => {
-		rows(
-			DROPS.flatMap(([name, source, kept, dropped]) => everyReader(name, source, kept, dropped)),
-			(_name, row) => expectReading(row),
+		readingRows(
+			Object.entries({
+				"a JS subscript expression": {
+					content: "const x = lessons[activeIndex - 1];",
+					values: keptAndDropped([], ["lessons[activeIndex - 1]"]),
+				},
+				// What rejects these is the tokenizer, not a candidate filter: the
+				// grammar's arbitrary-property branch demands a letter or `-` after the
+				// bracket and a `:` inside. The index-access filter leans on that, and
+				// would need a `^` branch back if it stopped holding.
+				"a bracket holding nothing but a number": {
+					content: '<div class="[0] [12] [] [color:red]">',
+					values: keptAndDropped(["[color:red]"], ["[0]", "[12]", "[]"]),
+				},
+				"subscripts and TypeScript array types": {
+					content:
+						"const a = items[0];\nconst b = rows[12];\nlet c: string[] = [];\nlet d: Props[] = [];",
+					values: keptAndDropped([], ["items[0]", "rows[12]", "string[]", "Props[]"]),
+				},
+				// A typo that would reach the compiler and emit `padding: ;`.
+				"an empty bracket": {
+					content: '<div class="p-[] gap-[] m-[] p-4">',
+					values: keptAndDropped(["p-4"], ["p-[]", "gap-[]", "m-[]"]),
+				},
+				// A utility's arbitrary value needs a dash right before the bracket; JS
+				// property access never has one, whatever dashes its key holds.
+				"property access with a dashed string key": {
+					content:
+						'const x = rest["aria-invalid"];\nconst y = rest["aria-labelledby"];\nconst z = obj.foo["data-state"];',
+					values: keptAndDropped(
+						[],
+						['rest["aria-invalid"]', 'rest["aria-labelledby"]', 'obj.foo["data-state"]'],
+					),
+				},
+				// `ui.state:` reads as no variant to the compiler's grammar (a dot is no
+				// variant-name character), so the name the filter tests is still the
+				// property access.
+				"property access behind a dotted prefix": {
+					content: 'const v = ui.state:rest["aria-invalid"];',
+					values: keptAndDropped([], ['ui.state:rest["aria-invalid"]']),
+				},
+				"an uppercase base name": {
+					content: '<div class="text-red-500 FooBar sm:MixedCase">',
+					values: keptAndDropped(["text-red-500"], ["FooBar", "sm:MixedCase"]),
+				},
+				"whitespace inside an arbitrary value": {
+					content: '<div class="content-[hello world] p-[20px]">',
+					values: keptAndDropped(["p-[20px]"], ["content-[hello world]"]),
+				},
+				"every rejected shape beside every kept one": {
+					content: `<div className="p-[20px] FooBar content-[hello world] data-[12] z-[60] obj[key] items[0] list[] rest['aria invalid'] -mt-4 w-1/2 [color:red]" />`,
+					values: keptAndDropped(
+						["p-[20px]", "-mt-4", "w-1/2", "[color:red]", "data-[12]", "z-[60]"],
+						["FooBar", "content-[hello world]", "obj[key]", "items[0]", "list[]"],
+					),
+				},
+			}).flatMap(([name, { content, values }]) => everyReader(name, content, values)),
 		);
 	});
 
-	test("drop a line too long to read, as the one line of a file or among others", () => {
+	describe("drop a line too long to read", () => {
 		const longLine = `class="${pastLineLimit()} p-4"`;
-		expect(scanned(longLine)).toEqual([]);
-		const classes = scanned(`${longLine}\n<div class="m-2">`);
-		expect(classes).toContain("m-2");
-		expect(classes).not.toContain("p-4");
+
+		test("as the one line of a file", () => {
+			expect(classesOf({ content: longLine })).toEqual([]);
+		});
+
+		test("among others", () => {
+			expectReading({
+				content: `${longLine}\n<div class="m-2">`,
+				values: { "m-2": "read", "p-4": "absent" },
+			});
+		});
 	});
 });
 
@@ -247,18 +243,18 @@ describe("the candidate filters", () => {
  * valid utility, so `.underline` got a rule nobody wrote.
  */
 describe("a named group", () => {
-	test("is one token", () => {
-		expectWhole(["group/item", "group-hover/item:underline"], ["underline"]);
+	describe("is one token", () => {
+		readingRows(whole(["group/item", "group-hover/item:underline"], ["underline"]));
 	});
 
-	test("is one token for a named peer and a named container", () => {
-		expectWhole(["peer-checked/sidebar:block", "@sidebar/sm:flex"], ["block"]);
+	describe("is one token for a named peer and a named container", () => {
+		readingRows(whole(["peer-checked/sidebar:block", "@sidebar/sm:flex"], ["block"]));
 	});
 
-	test("leaves a utility's own value modifier alone", () => {
+	describe("leaves a utility's own value modifier alone", () => {
 		// `text-lg/7` and `bg-red-500/50` carry a slash in the value rather than
 		// the variant, and were never affected.
-		expectWhole(["text-lg/7", "bg-red-500/50"], []);
+		readingRows(whole(["text-lg/7", "bg-red-500/50"], []));
 	});
 });
 
@@ -269,38 +265,46 @@ describe("a named group", () => {
  * is not yours.
  */
 describe("a nested bracket", () => {
-	test("keeps its variant one token, and invents no class from the torn tail", () => {
-		expectWhole(["group-[&[href]]:underline", "has-[[data-x]]:flex"], ["underline", "flex"]);
+	describe("keeps its variant one token, and invents no class from the torn tail", () => {
+		readingRows(whole(["group-[&[href]]:underline", "has-[[data-x]]:flex"], ["underline", "flex"]));
 	});
 
 	describe("keeps one token", () => {
-		rows(
+		readingRows(
 			[
 				// Grid line names are the ordinary reason a bracket sits inside a value.
 				["a utility's value", "grid-cols-[[full-start]_1fr_[full-end]]", "grid-cols-[[full-start]"],
 				["an arbitrary property", "[grid-template-columns:[a]_1fr]", "[grid-template-columns:[a]"],
 				["a modifier", "bg-red-500/[[x]]", "bg-red-500/[[x]"],
 			].flatMap(([name, cls, torn]) =>
-				everyReader(name, `<div class="${cls}" className="${cls}">`, [cls], [torn]),
+				everyReader(name, `<div class="${cls}" className="${cls}">`, keptAndDropped([cls], [torn])),
 			),
-			(_name, row) => expectReading(row),
 		);
 	});
 
-	test("reads a value's lone `[` flat, as a quoted character", () => {
-		expectWhole(["before:content-['[']"], []);
+	describe("reads a value's lone `[` flat, as a quoted character", () => {
+		readingRows(whole(["before:content-['[']"], []));
 	});
 
-	test("nests no further than a line, and nowhere over whitespace in a value", () => {
-		// Read nested over whitespace, a JavaScript array became one rejected
-		// token that took every word in it along; read over a line break, a
-		// comment's `[start, end)` reached a `]` lines later.
-		const arrays = scanned(`for (const junk of [null, "nope", [], { a: "no" }]) {}`);
-		expect(arrays).toEqual(expect.arrayContaining(["nope", "no"]));
-		const prose = scanned("// the [start, end) span\n// of [a: b] and more\nconst x = 1;");
-		expect(prose).toEqual(expect.arrayContaining(["span", "more", "const"]));
-		// A variant bracket alone starts no token at an array's `[`.
-		expect(scanned(`["peer-[:open]:flex", "x"]`)).toContain("peer-[:open]:flex");
+	// Read nested over whitespace, a JavaScript array became one rejected
+	// token that took every word in it along; read over a line break, a
+	// comment's `[start, end)` reached a `]` lines later.
+	describe("nests no further than a line, and nowhere over whitespace in a value", () => {
+		readingRows({
+			"an array of literals": {
+				content: `for (const junk of [null, "nope", [], { a: "no" }]) {}`,
+				values: { nope: "read", no: "read" },
+			},
+			"a comment's brackets": {
+				content: "// the [start, end) span\n// of [a: b] and more\nconst x = 1;",
+				values: { span: "read", more: "read", const: "read" },
+			},
+			// A variant bracket alone starts no token at an array's `[`.
+			"an array holding a class with a variant bracket": {
+				content: `["peer-[:open]:flex", "x"]`,
+				values: { "peer-[:open]:flex": "read" },
+			},
+		});
 	});
 
 	test("with whitespace in a variant's own bracket is RI-1412", () => {
@@ -322,54 +326,66 @@ describe("a nested bracket", () => {
  * multiple, `text-fluid-sm/3xl/7` a rule with another line height.
  */
 describe("class shapes the grammar did not know", () => {
-	test("keeps the child variants `*` and `**` on their class", () => {
-		expectWhole(
-			["*:py-2", "**:rounded", "hover:*:underline", "*:hover:p-2", "*:[&_p]:flex"],
-			["py-2", "rounded", "underline", "hover:p-2", "flex"],
+	describe("keeps the child variants `*` and `**` on their class", () => {
+		readingRows(
+			whole(
+				["*:py-2", "**:rounded", "hover:*:underline", "*:hover:p-2", "*:[&_p]:flex"],
+				["py-2", "rounded", "underline", "hover:p-2", "flex"],
+			),
 		);
 	});
 
-	test("keeps a star inside a compound variant name on its class", () => {
+	describe("keeps a star inside a compound variant name on its class", () => {
 		// `not-*` is not a variant the engine accepts, but tearing it left `p-1`,
 		// a real utility, as a class nobody wrote.
-		expectWhole(["not-*:p-1"], ["not-", "p-1"]);
+		readingRows(whole(["not-*:p-1"], ["not-", "p-1"]));
 	});
 
-	test("keeps a percentage value and a percentage modifier", () => {
-		expectWhole(
-			[
-				"from-10%",
-				"via-50%",
-				"to-90%",
-				"mask-t-from-50%",
-				"mask-linear-from-20%",
-				"font-stretch-50%",
-				"bg-red-500/50%",
-			],
-			["from-10", "via-50", "to-90", "mask-t-from-50", "mask-linear-from-20", "bg-red-500/50"],
+	describe("keeps a percentage value and a percentage modifier", () => {
+		readingRows(
+			whole(
+				[
+					"from-10%",
+					"via-50%",
+					"to-90%",
+					"mask-t-from-50%",
+					"mask-linear-from-20%",
+					"font-stretch-50%",
+					"bg-red-500/50%",
+				],
+				["from-10", "via-50", "to-90", "mask-t-from-50", "mask-linear-from-20", "bg-red-500/50"],
+			),
 		);
 	});
 
-	test("keeps a second slash segment", () => {
-		expectWhole(
-			["text-fluid-sm/3xl/7", "text-fluid-sm/3xl/tight", "text-fluid-sm/3xl/[1.3]"],
-			["text-fluid-sm/3xl"],
+	describe("keeps a second slash segment", () => {
+		readingRows(
+			whole(
+				["text-fluid-sm/3xl/7", "text-fluid-sm/3xl/tight", "text-fluid-sm/3xl/[1.3]"],
+				["text-fluid-sm/3xl"],
+			),
 		);
 	});
 
-	test("keeps every variant the engine lists in front of a utility", () => {
+	describe("keeps every variant the engine lists in front of a utility", () => {
 		const { theme, codes } = readTheme(
 			entry("@breakpoint { md: 48rem; }\n@custom hocus { &:is(:hover, :focus) { @slot; } }"),
 		);
-		expect(codes).toEqual([]);
 		// Prefix entries (`data-`, `group-`, `[…]`) are families, not names.
 		const variants = listVariants(theme)
 			.map((variant) => variant.name)
 			.filter((name) => !name.endsWith("-") && !name.startsWith("["));
-		expect(variants).toEqual(expect.arrayContaining(["*", "**", "md", "@md", "hocus"]));
-		expectWhole(
-			variants.map((variant) => `${variant}:flex`),
-			["flex"],
+
+		test("which are the engine's, the child, container and custom ones among them", () => {
+			expect(codes).toEqual([]);
+			expect(variants).toEqual(expect.arrayContaining(["*", "**", "md", "@md", "hocus"]));
+		});
+
+		readingRows(
+			whole(
+				variants.map((variant) => `${variant}:flex`),
+				["flex"],
+			),
 		);
 	});
 });
@@ -381,25 +397,27 @@ describe("class shapes the grammar did not know", () => {
  * valid — took its class out of the build.
  */
 describe("a mixed-case custom property name", () => {
-	test("keeps its paren shorthand through the case filter", () => {
-		expectWhole(
-			[
-				"w-(--sidebarWidth)",
-				"bg-(--Brand)",
-				"bg-red-500/(--myAlpha)",
-				"bg-(color:--Brand)",
-				"h-[var(--headerHeight)]",
-			],
-			[],
+	describe("keeps its paren shorthand through the case filter", () => {
+		readingRows(
+			whole(
+				[
+					"w-(--sidebarWidth)",
+					"bg-(--Brand)",
+					"bg-red-500/(--myAlpha)",
+					"bg-(color:--Brand)",
+					"h-[var(--headerHeight)]",
+				],
+				[],
+			),
 		);
 	});
 
-	test("is no excuse for a mixed-case name outside the property span", () => {
-		expectWhole(["p-4"], []);
-		expectInEveryDialect(
-			"FooBar sm:MixedCase Bg-(--brand) w-(Foo) p-4",
-			["p-4"],
-			["FooBar", "sm:MixedCase", "Bg-(--brand)", "w-(Foo)"],
+	describe("is no excuse for a mixed-case name outside the property span", () => {
+		readingRows(
+			everyDialect(
+				"FooBar sm:MixedCase Bg-(--brand) w-(Foo) p-4",
+				keptAndDropped(["p-4"], ["FooBar", "sm:MixedCase", "Bg-(--brand)", "w-(Foo)"]),
+			),
 		);
 	});
 });
@@ -413,23 +431,37 @@ describe("a mixed-case custom property name", () => {
  * reported as unknown.
  */
 describe("a non-ASCII name", () => {
-	test("is one class in every dialect, a helper call's argument included", () => {
+	describe("is one class in every dialect, a helper call's arguments included", () => {
 		// The truncated form is what the ASCII grammar produced: it reaches the
 		// compiler as an unknown class while the real one is missing.
-		expectWhole(["animate-ふわっ", "p-4"], ["animate-"]);
-		expect(classesOf(DIALECTS.ts.path, `cn("animate-ふわっ", "p-4")`)).toEqual(
-			expect.arrayContaining(["animate-ふわっ", "p-4"]),
-		);
+		readingRows([
+			...whole(["animate-ふわっ", "p-4"], ["animate-"]),
+			[
+				"in a helper call's two arguments",
+				{
+					path: DIALECTS.ts.path,
+					content: `cn("animate-ふわっ", "p-4")`,
+					values: { "animate-ふわっ": "read", "p-4": "read" },
+				},
+			],
+		]);
 	});
 
-	test("is one class in every part of a token", () => {
+	describe("is one class in every part of a token", () => {
 		// Variant, important marker, value modifier and named group: one grammar,
 		// so a name character is one everywhere.
-		expectWhole(
-			["hover:animate-ふわっ!", "bg-red-500/ふわっ", "group-hover/ふわっ:underline"],
-			["animate-"],
+		readingRows(
+			whole(
+				[
+					"hover:animate-ふわっ!",
+					"bg-red-500/ふわっ",
+					"group-hover/ふわっ:underline",
+					"sm:animate-ふわっ",
+					"underline",
+				],
+				["animate-"],
+			),
 		);
-		expectInEveryDialect("sm:animate-ふわっ underline", ["sm:animate-ふわっ", "underline"], []);
 	});
 
 	test.each(EACH_DIALECT)("is reported at the span the author can see in %s", (_name, dialect) => {
@@ -446,7 +478,10 @@ describe("a non-ASCII name", () => {
 		// CSS's own ident set runs from U+3001, which makes `、` and `。` name
 		// characters and a page of Japanese prose one enormous token. The grammar
 		// takes the categories instead, so a sentence still splits into words.
-		const classes = classesOf(DIALECTS.md.path, "これは文章です。クラスは p-4 です。");
+		const classes = classesOf({
+			path: DIALECTS.md.path,
+			content: "これは文章です。クラスは p-4 です。",
+		});
 		expect(classes).toContain("これは文章です");
 		expect(classes).toContain("p-4");
 		for (const cls of classes) expect(cls).not.toMatch(/[。、]/);
@@ -455,8 +490,10 @@ describe("a non-ASCII name", () => {
 	test("is no excuse for a JS property access", () => {
 		// The pruning reads the same name characters, so `対象[0]` is rejected as a
 		// subscript exactly as `items[0]` is — a utility's bracket always follows `-`.
-		const classes = classesOf(DIALECTS.tsx.path, `const v = 対象[0] + データ["キー"];`);
-		expect(classes).not.toContain("対象[0]");
-		expect(classes).not.toContain(`データ["キー"]`);
+		expectReading({
+			path: DIALECTS.tsx.path,
+			content: `const v = 対象[0] + データ["キー"];`,
+			values: { "対象[0]": "absent", 'データ["キー"]': "absent" },
+		});
 	});
 });

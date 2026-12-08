@@ -1,0 +1,218 @@
+/*
+ * The primitives a control is built from: the focus rings, the native reset and
+ * the box, the ink of a refusal, the edges, fills and chosen pair of forced
+ * colours, the paint transition and the give of a press, the icon and its edge,
+ * the words of a control and the shape of a button. A composed control applies
+ * them, and so can a skin, wherever it needs one.
+ */
+
+/* Keyboard focus is a 2px accent outline on the control's own edge. An
+   outline takes no room and composes with every shadow, so focus never moves
+   the box or replaces its elevation. Forced colours keep the system
+   Highlight. */
+@utility focus-ring {
+	outline: 2px solid var(--color-accent-border-focus);
+	outline-offset: 0;
+
+	@media (forced-colors: active) {
+		outline-color: Highlight;
+	}
+}
+
+/* A native element's own paint, reset: the border, fill, padding, font and
+   focus edge a browser draws on a button, a field or a list, gone, and the
+   box measured from its border. A skin applies it to its parts inside its own
+   `@layer base`, where an applied utility's declarations land, so every class
+   an app puts on a part still wins over it:
+
+     @layer base { [data-ui="kbd"] { @a native-reset; } }
+
+   It is not part of `control-base`, which a skin applies among its own
+   rules, above the base layer: a reset there would undo an app's classes. */
+@utility native-reset {
+	all: unset;
+	box-sizing: border-box;
+	border-width: 0;
+	border-style: solid;
+}
+
+/* The box geometry of a control, which composes with every size. A part that
+   no native paint resets, such as a span, takes it alone. */
+@utility control-base {
+	box-sizing: border-box;
+}
+
+/* A control that refuses a press. The component refuses it; this greys its
+   ink and lets the cursor say so. A skin sets the disabled fill itself,
+   because a control with no fill of its own keeps none. Forced colours give
+   every word the one colour of text, so the ink there is the palette's own
+   grey for a refusal. */
+@utility control-disabled {
+	color: var(--color-disabled-foreground);
+	cursor: not-allowed;
+
+	@media (forced-colors: active) {
+		color: GrayText;
+	}
+}
+
+/* The edge of a part that only a fill or a lift sets apart from what is around
+   it, such as a chip or a card. Forced colours drop both, so the part keeps a
+   1px edge in the colour of text, inside its box, where it moves nothing.
+   Apply it to the part. */
+@utility forced-edge {
+	@media (forced-colors: active) {
+		outline: 1px solid CanvasText;
+		outline-offset: -1px;
+	}
+}
+
+/* The same edge on a button, in the colour of a button's text. A look that
+   draws a box applies it, a fill or a lift: `primary-control`,
+   `tertiary-control` and `trigger-control`. `transparent-control` draws no
+   box, so it keeps none. */
+@utility forced-button-edge {
+	@media (forced-colors: active) {
+		outline: 1px solid ButtonText;
+		outline-offset: -1px;
+	}
+}
+
+/* A line or a bar drawn as a fill, such as a divider, the bar of a meter or
+   the line of a handle. Forced colours paint a fill as the page, which would
+   erase it, so it keeps its fill in the colour of text. Apply it to the
+   part. */
+@utility forced-fill {
+	@media (forced-colors: active) {
+		forced-color-adjust: none;
+		background-color: CanvasText;
+	}
+}
+
+/* Keyboard focus on a part whose edge is the edge of something else, such as
+   a panel, a row or a handle: the accent ring 2px inside the edge, where
+   nothing around the part can cut it. `focus-ring-inset` carries its own
+   `:focus-visible`; `focus-ring-inside` is the ring alone, for a skin that
+   says when it shows, such as on a row that a key marks while focus stays in
+   a field. */
+@utility focus-ring-inside {
+	@a focus-ring;
+	outline-offset: -2px;
+}
+
+@utility focus-ring-inset {
+	@a focus-visible:focus-ring-inside;
+}
+
+/* Keyboard focus on a control's own edge (`focus-ring`), carrying its own
+   `:focus-visible`, as `focus-ring-inset` carries the ring inside. */
+@utility focus-ring-outer {
+	@a focus-visible:focus-ring;
+}
+
+/* An icon in a control: 16px, and its own size however the row it sits in
+   shrinks. */
+@utility control-icon {
+	@a size-4 flex-none;
+}
+
+/* An icon at an edge of a box sits closer to that edge than words do, so the
+   box looks evenly inset either way, and an icon alone sits that close to
+   both. The box states the room its words keep from each edge,
+   `--edge-inset`, and how much closer an icon comes, `--icon-offset`. A box
+   that squares itself round a lone icon says so in a rule after this one.
+
+   It sees an icon as an `svg` child of the box, so the words beside one are
+   wrapped in an element of their own. `data-icon="start"`, `"end"` or
+   `"only"` says where an icon is outright, for one it cannot see, and
+   outranks what it sees. What it sees weighs no more than the box, under
+   `:where()`, so a rule the skin writes for the box after it still wins. */
+@utility icon-edge {
+	&[data-icon="start"],
+	&:where(:not([data-icon]):has(> svg:first-child:not(:last-child))) {
+		padding-inline-start: calc(var(--edge-inset) - var(--icon-offset));
+	}
+
+	&[data-icon="end"],
+	&:where(:not([data-icon]):has(> svg:last-child:not(:first-child))) {
+		padding-inline-end: calc(var(--edge-inset) - var(--icon-offset));
+	}
+
+	&[data-icon="only"],
+	&:where(:not([data-icon]):has(> svg:only-child)) {
+		padding-inline: calc(var(--edge-inset) - var(--icon-offset));
+	}
+}
+
+/* The words of a control: the medium weight of the small body, the type of a
+   button, a tab, a row of a menu or a field's label. Every control speaks in
+   it, so a second theme that sets its controls' words differently sets them
+   here. */
+@utility control-label {
+	@a font-sans text-body-sm font-medium;
+}
+
+/* The current page, tab, day or row in forced colours, which paint every
+   fill as the page: the palette's own pair for a chosen thing, which they
+   keep as named. Apply it to the part; it carries its own media query.
+
+   The pair holds under the pointer and under a press as well, on a part that
+   takes one (`hover:pressable:`, `active:pressable:`), where it weighs two
+   pseudo-classes more than the part. A skin's hover or press rule for the
+   part, such as `:hover:not([data-disabled])` on a tab, would otherwise
+   outweigh the pair and take it off while the pointer rests on the part. A
+   part that refuses a press keeps whatever its refusal draws
+   (`forced-chosen-disabled`). */
+@utility forced-chosen {
+	@a hover:pressable:forced-colors:([background-color:Highlight] [color:HighlightText]);
+	@a active:pressable:forced-colors:([background-color:Highlight] [color:HighlightText]);
+
+	@media (forced-colors: active) {
+		background-color: Highlight;
+		color: HighlightText;
+	}
+}
+
+/* A chosen thing that refuses a press, in forced colours: the page under it,
+   its words in the grey of a refusal, and a 1px edge inside it in that grey,
+   which tells it from the things beside it that are not chosen. It reads the
+   edge from a shadow, so a part that takes it keeps its own colours there
+   (`forced-color-adjust: none`), as one that takes `forced-chosen` does. */
+@utility forced-chosen-disabled {
+	@media (forced-colors: active) {
+		background-color: Canvas;
+		color: GrayText;
+		@a inset-ring inset-ring-[GrayText];
+	}
+}
+
+/* How a control changes: its ink, its fill and its shadow fast, on the curve
+   for a change in place, and the give of a press (`press-give`) on the curve
+   of something that arrives. The list is `--paint-transition` as well, so a
+   part that also moves something else writes a transition of its own, in a
+   declaration after the `@a`, with that list first. */
+@utility paint-transition {
+	--paint-transition:
+		color var(--duration-fast) var(--ease-standard),
+		background-color var(--duration-fast) var(--ease-standard),
+		box-shadow var(--duration-fast) var(--ease-standard),
+		scale var(--duration-normal) var(--ease-out);
+	transition: var(--paint-transition);
+}
+
+/* The design's press: a control gives a little under the finger, to 97% of its
+   size, timed by `paint-transition`. A person who asked for less motion,
+   through the system or the app, gets no give: the reduced-motion rules
+   every theme imports (`page.css`) set `--press-scale` to 1. */
+@utility press-give {
+	@a active:pressable:[scale:var(--press-scale,_0.97)];
+}
+
+/* The shape of a button, for a control another item draws: its words and its
+   mark side by side in the middle of it, 6px apart, in the words of a control
+   (`control-label`), and no selection when a press lands on it. A look
+   (`primary-control` and the rest) and a size (`control-md` and the rest)
+   complete it. */
+@utility button-shape {
+	@a control-base inline-flex items-center justify-center gap-1.5 control-label select-none;
+}

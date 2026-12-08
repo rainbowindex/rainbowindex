@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Candidate sinks — one extraction core, two consumers
+// Candidate sinks — what the collectors write candidates through
 // ---------------------------------------------------------------------------
 // The collectors and the per-filetype extractors all write through these
 // sinks, so the extraction core stays a DAG: this module reads only the

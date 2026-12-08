@@ -1,3 +1,9 @@
+/**
+ * The `browser` condition's entry (src/entries/browser.ts): the client-safe
+ * surface, a default export that refuses to stand for the PostCSS plugin, and
+ * the snapshot functions a client publishes a build's theme through.
+ */
+
 import { describe, expect, it, test } from "vitest";
 import browserDefault, {
 	hydrateSnapshot,
@@ -7,10 +13,9 @@ import browserDefault, {
 	safelist,
 	serializeSnapshot,
 } from "../../src/entries/browser.js";
-import { createThemeSnapshot } from "../../src/engine/theme-snapshot.js";
-import { analyzeProjectCSS } from "../../src/compile/analyze.js";
 import { consoleFromHere } from "../helpers/console.js";
 import { throwsDiagnostic } from "../helpers/diagnostics.js";
+import { publishEmptyAfterEach, snapshotOf } from "../helpers/merge.js";
 
 describe("rainbowindex/browser entry", () => {
 	test("re-exports the client-safe surface", () => {
@@ -46,22 +51,21 @@ describe("rainbowindex/browser entry", () => {
  * one from the browser entry fails here, at typecheck and at import.
  */
 describe("client-side ri() honors a published theme snapshot", () => {
+	// Module-level state: the empty default is put back after each test, so the
+	// tests above stay independent of the order this file runs in.
+	publishEmptyAfterEach();
+
 	it("client ri() keeps a project text size", () => {
 		// The build side: a theme with one project-defined text size.
-		const built = createThemeSnapshot(analyzeProjectCSS("@text { lg: 1.125rem, 1.5; }").theme);
+		const built = snapshotOf("@text { lg: 1.125rem, 1.5; }");
 
-		try {
-			// Over the wire, then published by the client before the first ri() call.
-			const wire = JSON.parse(JSON.stringify(serializeSnapshot(built))) as SerializedSnapshot;
-			publishSnapshot(hydrateSnapshot(wire));
+		// Over the wire, through the entry's own functions, then published by the
+		// client before the first ri() call.
+		const wire = JSON.parse(JSON.stringify(serializeSnapshot(built))) as SerializedSnapshot;
+		publishSnapshot(hydrateSnapshot(wire));
 
-			// `text-lg` is a size and `text-white` a color: different properties, so
-			// neither wins and both survive.
-			expect(ri("text-lg text-white")).toBe("text-lg text-white");
-		} finally {
-			// Module-level state: restore the empty default so the tests above stay
-			// independent of the order this file runs in.
-			publishSnapshot(createThemeSnapshot(analyzeProjectCSS("").theme));
-		}
+		// `text-lg` is a size and `text-white` a color: different properties, so
+		// neither wins and both survive.
+		expect(ri("text-lg text-white")).toBe("text-lg text-white");
 	});
 });

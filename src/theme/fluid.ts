@@ -1,10 +1,10 @@
 /**
- * The fluid bounds — their variables, the families that fall back to them, the numeric
- * range `utilities/fluid.ts` ramps across, and the `rem` literal `@fluid` and
- * the type scale read a size as.
+ * The fluid bounds — their variables, the families that fall back to them, the
+ * numeric range a fluid utility ramps across, and the `rem` literal `@fluid`
+ * and the type scale read a size as.
  */
 
-import { trimCSSWhitespace } from "../chars.js";
+import { trimCSSWhitespace } from "../css/whitespace.js";
 import { readDimension } from "../css/numbers.js";
 import type { ResolvedTheme } from "./resolved-theme.js";
 
@@ -27,33 +27,58 @@ export interface FluidConfig extends FluidRange {
 	multiplier?: number;
 }
 
+/** One end of a fluid range. */
+export type FluidEnd = "min" | "max";
+
 /**
- * The fluid bound variables `:root` declares, variable → value, in the order
- * it writes them: the global range, the text and spacing overrides, then each
- * named range. Only a bound `@fluid` states is here. No range ships, and a
- * family override nobody wrote declares nothing: its utilities fall back to
- * `--fluid-min` through {@link fluidBoundExpr}.
- *
- * `--theme()` checks a name against this same table, so it accepts every bound
- * `:root` writes and none it does not.
+ * Whose range a fluid bound belongs to: the global `@fluid`'s (null), a
+ * family's or a named range's (`text`, `card`), or the scope a `fluid-<name>`
+ * class sets for its descendants (`scope`).
  */
-export function fluidBoundVariables(theme: ResolvedTheme): Readonly<Record<string, string>> {
-	const bounds: Record<string, string> = {};
-	const add = (prefix: string, range: Readonly<FluidRange> | undefined): void => {
-		if (range?.min !== undefined) bounds[`${prefix}-min`] = range.min;
-		if (range?.max !== undefined) bounds[`${prefix}-max`] = range.max;
+type FluidScope = string | null;
+
+/** A bound's name under `--fluid-`: `min`, `text-min`, `scope-max`. */
+const fluidKey = (scope: FluidScope, end: FluidEnd): string =>
+	scope === null ? end : `${scope}-${end}`;
+
+/** The custom property one end of a fluid range is written to: `--fluid-min`, `--fluid-text-min`. */
+export function fluidProperty(scope: FluidScope, end: FluidEnd): string {
+	return `--fluid-${fluidKey(scope, end)}`;
+}
+
+/** One fluid bound `:root` declares: its name under `--fluid-`, its custom property and its value. */
+export interface FluidBound {
+	readonly key: string;
+	readonly name: string;
+	readonly value: string;
+}
+
+/**
+ * The fluid bounds `:root` declares, in the order it writes them: the global
+ * range, the text and spacing overrides, then each named range. Only a bound
+ * `@fluid` states is here. No range ships, and a family override nobody wrote
+ * declares nothing: its utilities fall back to `--fluid-min` through
+ * {@link fluidBoundExpr}.
+ */
+export function fluidBounds(theme: ResolvedTheme): FluidBound[] {
+	const bounds: FluidBound[] = [];
+	const add = (scope: FluidScope, range: Readonly<FluidRange> | undefined): void => {
+		for (const end of ["min", "max"] as const) {
+			const value = range?.[end];
+			if (value !== undefined) {
+				bounds.push({ key: fluidKey(scope, end), name: fluidProperty(scope, end), value });
+			}
+		}
 	};
-	add("--fluid", theme.fluid);
-	for (const family of FLUID_FAMILIES) add(`--fluid-${family}`, theme.familyFluid[family]);
-	for (const [name, range] of Object.entries(theme.fluidRanges)) add(`--fluid-${name}`, range);
+	add(null, theme.fluid);
+	for (const family of FLUID_FAMILIES) add(family, theme.familyFluid[family]);
+	for (const [name, range] of Object.entries(theme.fluidRanges)) add(name, range);
 	return bounds;
 }
 
 /**
  * The families a fluid utility ramps, each with a bound override of its own
- * that falls back to the global bound ({@link fluidBoundExpr}) — which is how
- * `--theme()` answers a family bound `@fluid` states none for
- * (theme/variables.ts).
+ * that falls back to the global bound ({@link fluidBoundExpr}).
  */
 export type FluidFamily = "text" | "spacing";
 export const FLUID_FAMILIES: readonly FluidFamily[] = ["text", "spacing"];
@@ -74,8 +99,13 @@ export const FLUID_FAMILIES: readonly FluidFamily[] = ["text", "spacing"];
  * ancestor retargets every fluid ramp underneath — winning over the family
  * override, since scope is the more local intent.
  */
-export function fluidBoundExpr(family: FluidFamily, end: "min" | "max"): string {
-	return `var(--fluid-scope-${end}, var(--fluid-${family}-${end}, var(--fluid-${end})))`;
+export function fluidBoundExpr(family: FluidFamily, end: FluidEnd): string {
+	const [scope, own, global] = [
+		fluidProperty("scope", end),
+		fluidProperty(family, end),
+		fluidProperty(null, end),
+	];
+	return `var(${scope}, var(${own}, var(${global})))`;
 }
 
 /** A fluid family's lower bound and the width of its range, as CSS. */

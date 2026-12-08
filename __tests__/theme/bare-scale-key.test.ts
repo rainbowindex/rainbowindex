@@ -16,7 +16,7 @@ import * as prettier from "prettier";
 import { describe, expect, it } from "vitest";
 import { scaleRecord } from "../../src/theme/scales.js";
 import { compileStylesheet } from "../helpers/stylesheet.js";
-import { ACTIVATE } from "../helpers/test-project.js";
+import { entry } from "../helpers/test-project.js";
 import { themeOf } from "../helpers/theme.js";
 
 /** Each scale with a bare class, and a value its utility takes. */
@@ -36,7 +36,7 @@ describe("a scale's bare key", () => {
 		async (directive, value) => {
 			for (const key of ["--DEFAULT", "DEFAULT"]) {
 				const { css, codes } = await compileStylesheet(
-					`${ACTIVATE}@${directive} { ${key}: ${value}; }\n`,
+					entry(`@${directive} { ${key}: ${value}; }\n`),
 					[directive],
 				);
 				expect({ key, codes, rule: ruleFor(css, directive) }).toEqual({
@@ -58,7 +58,7 @@ describe("a scale's bare key", () => {
 
 	it.each(BARE)("is removed by `--DEFAULT: initial` in @%s", async (directive, value) => {
 		const { css, codes } = await compileStylesheet(
-			`${ACTIVATE}@${directive} { DEFAULT: ${value}; }\n@${directive} { --DEFAULT: initial; }\n`,
+			entry(`@${directive} { DEFAULT: ${value}; }\n@${directive} { --DEFAULT: initial; }\n`),
 			[directive],
 		);
 		expect({ codes, rule: ruleFor(css, directive) }).toEqual({ codes: [], rule: false });
@@ -78,7 +78,7 @@ describe("a scale's bare key", () => {
 	it("leaves `@rounded`'s own `--` option to the option", async () => {
 		// `--corner-scale` is the shape's compensation; only `--DEFAULT` is a radius.
 		const { codes } = await compileStylesheet(
-			`${ACTIVATE}@rounded squircle { --DEFAULT: 4px; --corner-scale: 1.2; }\n`,
+			entry("@rounded squircle { --DEFAULT: 4px; --corner-scale: 1.2; }\n"),
 			["rounded"],
 		);
 		expect(codes).toEqual([]);

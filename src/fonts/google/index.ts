@@ -1,12 +1,11 @@
 /**
- * Google Fonts metadata as a value: the policy the environment states, the
- * one load that follows it (cache, network, stale cache), the narrowing of a
- * Google slot's defaults to what its family ships, and the resolver that holds
- * the metadata once loaded.
+ * Google Fonts metadata as a value: the policy the process's environment
+ * states, the one load that follows it (cache, network, stale cache), and the
+ * resolver that holds the metadata once loaded and narrows each Google slot's
+ * defaults by it (google/narrow.ts).
  *
- * Nothing here is a place that I/O writes into. The metadata is a map the load
- * returns and the resolver keeps in a closure; the narrowing takes it as a
- * parameter, so a test hands it a map rather than poking at module state.
+ * Nothing here is a place that I/O writes into: the metadata is a map the load
+ * returns and the resolver keeps in a closure.
  */
 
 import { type Diagnostic, diagnostic } from "../../diagnostics.js";
@@ -15,25 +14,18 @@ import { climbsOut, isAbsolutePath } from "../../paths.js";
 import { consoleLine, envFlag, isOffline, isRIDebug } from "../../runtime.js";
 import { collect, type Report } from "../../report.js";
 import {
-	type FaceStyle,
-	type SpannedWeight,
 	type FontSlot,
-	type GoogleSlot,
-	faceStyle,
 	faceStyleText,
-	keywordStyle,
-	faceWeight,
 	GOOGLE_DEFAULT_STYLE,
 	GOOGLE_DEFAULT_WEIGHT,
-	weightOf,
 } from "../model.js";
 import { type FontCacheFile, fontCacheFile, readFontCache, saveFontCache } from "./cache.js";
 import {
 	type FetchedMetadata,
 	fetchGoogleFontMetadata,
-	type GoogleFontMeta,
 	type GoogleFontMetadata,
 } from "./client.js";
+import { narrowGoogleSlots } from "./narrow.js";
 
 // ---------------------------------------------------------------------------
 // Policy
@@ -53,17 +45,8 @@ export interface FontPolicy {
 	readonly cacheFile: FontCacheFile | null;
 	/** How old the cache may be and still answer an online build, from `RI_FONT_CACHE_TTL`. */
 	readonly ttlMs: number;
-}
-
-/**
- * Where a load runs: the variables the policy is read from and the working
- * directory the cache is found in, the process's own unless given, and how the
- * metadata is fetched, {@link fetchGoogleFontMetadata} unless given.
- */
-export interface FontLoadContext {
-	readonly env?: Readonly<Record<string, string | undefined>>;
-	readonly cwd?: string;
-	readonly fetchMetadata?: () => Promise<FetchedMetadata>;
+	/** `RI_DEBUG`: say on the console when the network is asked. */
+	readonly debug: boolean;
 }
 
 /**
@@ -113,22 +96,22 @@ function readCacheTTL(value: string | undefined, report: Report): number {
 }
 
 /**
- * The font-metadata policy the environment states: the one reading of
- * `RI_OFFLINE`, `RI_FETCH_FONTS`, `RI_CACHE_DIR` and `RI_FONT_CACHE_TTL`
+ * The font-metadata policy the process's environment states, the cache found
+ * under its working directory: the one reading of `RI_OFFLINE`,
+ * `RI_FETCH_FONTS`, `RI_CACHE_DIR`, `RI_FONT_CACHE_TTL` and `RI_DEBUG`
  * (docs/environment-variables.md). A value that cannot be used is reported
  * here — RI-1208 and RI-1209 for a cache directory that is absolute or climbs
  * out, RI-1211 for a lifetime past the maximum — and the policy carries what
  * the build does instead: the cache off, the lifetime clamped.
  */
-function readFontPolicy(
-	report: Report,
-	{ env = process.env, cwd = process.cwd() }: FontLoadContext = {},
-): FontPolicy {
+function readFontPolicy(report: Report): FontPolicy {
+	const { env } = process;
 	return {
 		offline: isOffline(env),
 		fetchEnabled: envFlag(env, "RI_FETCH_FONTS") !== false,
-		cacheFile: readCacheFile(env.RI_CACHE_DIR || DEFAULT_CACHE_DIR, cwd, report),
+		cacheFile: readCacheFile(env.RI_CACHE_DIR || DEFAULT_CACHE_DIR, process.cwd(), report),
 		ttlMs: readCacheTTL(env.RI_FONT_CACHE_TTL, report),
+		debug: isRIDebug(env),
 	};
 }
 
@@ -136,20 +119,27 @@ function readFontPolicy(
 // Loading
 // ---------------------------------------------------------------------------
 
+/** What asking the network came to: its answer, or `skipped` where the policy forbids asking. */
+type Fetched = FetchedMetadata | { readonly kind: "skipped" };
+
+/** The network's answer, where the policy lets it be asked. */
+async function fetchUnlessForbidden(policy: FontPolicy): Promise<Fetched> {
+	if (!policy.fetchEnabled) return { kind: "skipped" };
+	if (policy.debug) console.warn(consoleLine("RI-DEBUG", "Fetching Google Fonts metadata..."));
+	return fetchGoogleFontMetadata();
+}
+
 /**
- * The metadata, from wherever the policy `context` states lets it come: a cache
- * that is fresh — or, offline, of any age — then the network when it may be
- * asked, then a stale cache, which beats the defaults. Null when none of them
- * answers, and what is reported says why: RI-1206 offline with nothing cached,
- * RI-1207 for a response that is not the metadata, RI-1205 for a fetch that
- * failed with nothing stale to fall back on. A fetch that succeeds writes the
- * cache for the next build. Never rejects.
+ * The metadata, from wherever the policy lets it come: a cache that is fresh —
+ * or, offline, of any age — then the network when it may be asked, then a
+ * stale cache, which beats the defaults. Null when none of them answers, and
+ * what is reported says why: RI-1206 offline with nothing cached, RI-1207 for a
+ * response that is not the metadata, RI-1205 for a fetch that failed with
+ * nothing stale to fall back on. A fetch that succeeds writes the cache for the
+ * next build. Never rejects.
  */
-async function loadGoogleFontList(
-	context: FontLoadContext,
-	report: Report,
-): Promise<GoogleFontMetadata | null> {
-	const policy = readFontPolicy(report, context);
+async function loadGoogleFontList(report: Report): Promise<GoogleFontMetadata | null> {
+	const policy = readFontPolicy(report);
 	const { cacheFile } = policy;
 	const cached = cacheFile ? await readFontCache(cacheFile) : null;
 	// Offline, any age will do: there is nothing newer to be had.
@@ -166,22 +156,17 @@ async function loadGoogleFontList(
 		return null;
 	}
 
-	let fetched: FetchedMetadata | null = null;
-	if (policy.fetchEnabled) {
-		if (isRIDebug(context.env))
-			console.warn(consoleLine("RI-DEBUG", "Fetching Google Fonts metadata..."));
-		fetched = await (context.fetchMetadata ?? fetchGoogleFontMetadata)();
-		if (fetched.kind === "ok") {
-			if (cacheFile) await saveFontCache(cacheFile, fetched.metadata, report);
-			return fetched.metadata;
-		}
-		if (fetched.kind === "unusable") {
-			report.report(diagnostic("RI-1207", `${fetched.detail} Retry, or pin explicit weights.`));
-		}
+	const fetched = await fetchUnlessForbidden(policy);
+	if (fetched.kind === "ok") {
+		if (cacheFile) await saveFontCache(cacheFile, fetched.metadata, report);
+		return fetched.metadata;
+	}
+	if (fetched.kind === "unusable") {
+		report.report(diagnostic("RI-1207", `${fetched.detail} Retry, or pin explicit weights.`));
 	}
 
 	if (cached) return cached.metadata;
-	if (fetched?.kind === "failed") {
+	if (fetched.kind === "failed") {
 		report.report(
 			diagnostic(
 				"RI-1205",
@@ -190,81 +175,6 @@ async function loadGoogleFontList(
 		);
 	}
 	return null;
-}
-
-// ---------------------------------------------------------------------------
-// Narrowing
-// ---------------------------------------------------------------------------
-
-/**
- * The weights a family can be asked for, built from the metadata's numbers
- * ({@link weightOf}): the `wght` axis as a range when the family is variable,
- * and otherwise the weights of its files as a list. Google rejects a range on a
- * static family, and serves only the listed weights that exist.
- */
-function availableWeight(meta: GoogleFontMeta): SpannedWeight | null {
-	const wght = meta.axes?.find((a) => a.tag === "wght");
-	if (wght && wght.start !== wght.end) {
-		return weightOf({ min: Math.min(wght.start, wght.end), max: Math.max(wght.start, wght.end) });
-	}
-	const weights = [...new Set([...meta.uprightWeights, ...meta.italicWeights])].sort(
-		(a, b) => a - b,
-	);
-	const [first, ...rest] = weights.map((weight) => ({ min: weight, max: weight }));
-	// A family that lists no file has no weight to narrow to: the default stands.
-	return first === undefined ? null : weightOf(first, ...rest);
-}
-
-/** The styles a family ships files in, as a Google face's `style`. */
-function availableStyle(meta: GoogleFontMeta): FaceStyle {
-	if (meta.italicWeights.length === 0) return keywordStyle("normal");
-	return meta.uprightWeights.length === 0
-		? keywordStyle("italic")
-		: keywordStyle("normal", "italic");
-}
-
-/**
- * `slot` with its face's unset weight and style narrowed to what `meta` says
- * the family ships, or `slot` itself when that changes nothing. A weight or style
- * the author wrote is set on the face and is never touched.
- */
-function narrowedSlot(slot: GoogleSlot, meta: GoogleFontMeta): GoogleSlot {
-	const { face } = slot;
-	const weight = availableWeight(meta);
-	const style = availableStyle(meta);
-	const narrowsWeight =
-		weight !== null && face.weight === undefined && faceWeight(face).text !== weight.text;
-	const narrowsStyle =
-		face.style === undefined && faceStyleText(faceStyle(face)) !== faceStyleText(style);
-	if (!narrowsWeight && !narrowsStyle) return slot;
-	return {
-		...slot,
-		face: {
-			...face,
-			...(narrowsWeight ? { weight } : {}),
-			...(narrowsStyle ? { style } : {}),
-		},
-	};
-}
-
-/**
- * Narrow optimistic Google font defaults (weight "100 900", style "normal italic")
- * on each google slot to what `metadata` says the family ships. A family the
- * metadata does not list keeps its defaults.
- *
- * Identity contract: when no slot changes, the ORIGINAL array is returned, which
- * is what `effectiveThemeOf` (compile/pipeline.ts) keeps a theme by.
- */
-function refreshFontWeightDefaults(
-	fonts: readonly FontSlot[],
-	metadata: GoogleFontMetadata,
-): readonly FontSlot[] {
-	const refreshed = fonts.map((slot) => {
-		if (slot.kind !== "google") return slot;
-		const meta = metadata.get(slot.family);
-		return meta === undefined ? slot : narrowedSlot(slot, meta);
-	});
-	return refreshed.every((slot, i) => slot === fonts[i]) ? fonts : refreshed;
 }
 
 // ---------------------------------------------------------------------------
@@ -298,7 +208,7 @@ type LoadState =
 function loadedState(metadata: GoogleFontMetadata): LoadState {
 	return {
 		state: "loaded",
-		narrow: weakMemo((fonts: readonly FontSlot[]) => refreshFontWeightDefaults(fonts, metadata)),
+		narrow: weakMemo((fonts: readonly FontSlot[]) => narrowGoogleSlots(fonts, metadata)),
 	};
 }
 
@@ -306,8 +216,8 @@ function loadedState(metadata: GoogleFontMetadata): LoadState {
 const NOTHING: Promise<readonly Diagnostic[]> = Promise.resolve([]);
 
 /**
- * A font resolver that loads the metadata once, in `context`, and narrows each
- * Google slot's defaults to what its family ships.
+ * A font resolver that loads the metadata once and narrows each Google slot's
+ * defaults to what its family ships.
  *
  * The first call loads; callers that arrive while the load is in flight share
  * it, and what it reported; once the metadata is there, a call does no work and
@@ -324,7 +234,7 @@ const NOTHING: Promise<readonly Diagnostic[]> = Promise.resolve([]);
  * theme-identity-keyed cache — alive. Until the metadata is there an input is its
  * own output.
  */
-function createGoogleFontResolver(context: FontLoadContext = {}): GoogleFontResolver {
+function createGoogleFontResolver(): GoogleFontResolver {
 	let load: LoadState = { state: "idle" };
 
 	function loadOnce(): Promise<readonly Diagnostic[]> {
@@ -333,7 +243,7 @@ function createGoogleFontResolver(context: FontLoadContext = {}): GoogleFontReso
 		if (load.state === "failed" && Date.now() - load.at < FETCH_RETRY_COOLDOWN_MS) return NOTHING;
 		const attempt = (async () => {
 			const heard = collect();
-			const metadata = await loadGoogleFontList(context, heard);
+			const metadata = await loadGoogleFontList(heard);
 			load = metadata === null ? { state: "failed", at: Date.now() } : loadedState(metadata);
 			return heard.found;
 		})();

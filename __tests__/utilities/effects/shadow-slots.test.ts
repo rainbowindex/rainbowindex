@@ -4,16 +4,13 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { mixColorAlpha } from "../../../src/theme/color/color-mix.js";
+import { alphaSlotOf, withSlotAlpha } from "../../../src/utilities/color-slots.js";
 import {
-	alphaSlotOf,
+	MULTIPLIED_COLOR_SLOTS,
 	withAlphaSlotFactor,
-	withShadowSlotAlpha,
 } from "../../../src/utilities/effects/shadow-slots.js";
-import { withShadowColorSlotLayers } from "../../../src/utilities/effects/shadow-layer.js";
-
-const SLOT = "--ri-shadow-color";
-/** How every family but drop-shadow joins the layers back together. */
-const slot = (value: string) => withShadowColorSlotLayers(value, SLOT).join(", ");
+import { bakedAlpha } from "../../helpers/emitted.js";
 
 /** The alpha slot a colour class multiplies `--ri-shadow-color` by. */
 const SHADOW_ALPHA = ["--ri-shadow-alpha"];
@@ -39,11 +36,10 @@ const RETINTS: ReadonlyArray<
 > = [
 	[
 		"every colour slot's fallback is tinted, not just the first",
-		slot("0 1px 2px #f00, 0 2px 4px #00f"),
+		"0 1px 2px var(--ri-shadow-color, #f00), 0 2px 4px var(--ri-shadow-color, #00f)",
 		"50%",
 		{
-			value:
-				"0 1px 2px var(--ri-shadow-color, oklab(from #f00 l a b / 50%)), 0 2px 4px var(--ri-shadow-color, oklab(from #00f l a b / 50%))",
+			value: `0 1px 2px ${bakedAlpha("#f00", "50%")}, 0 2px 4px ${bakedAlpha("#00f", "50%")}`,
 			alphaSlots: SHADOW_ALPHA,
 		},
 	],
@@ -56,7 +52,7 @@ const RETINTS: ReadonlyArray<
 		"0 1px 2px var(--ri-shadow-color, red)",
 		"var(--o)",
 		{
-			value: "0 1px 2px var(--ri-shadow-color, oklab(from red l a b / var(--o)))",
+			value: `0 1px 2px ${bakedAlpha("red", "var(--o)")}`,
 			alphaSlots: SHADOW_ALPHA,
 		},
 	],
@@ -73,7 +69,7 @@ const RETINTS: ReadonlyArray<
 		"0 1px 2px var(--a, var(--ri-shadow-color, red))",
 		"50%",
 		{
-			value: "0 1px 2px var(--a, var(--ri-shadow-color, oklab(from red l a b / 50%)))",
+			value: `0 1px 2px var(--a, ${bakedAlpha("red", "50%")})`,
 			alphaSlots: SHADOW_ALPHA,
 		},
 	],
@@ -103,9 +99,9 @@ const RETINTS: ReadonlyArray<
 	["an unclosed var() is no slot", "0 1px 2px var(--ri-shadow-color", "50%", null],
 ];
 
-describe("withShadowSlotAlpha", () => {
+describe("a `/alpha` on the engine's slots", () => {
 	it.each(RETINTS)("%s: %s", (_why, value, alpha, retinted) => {
-		expect(withShadowSlotAlpha(value, alpha)).toEqual(retinted);
+		expect(withSlotAlpha(value, alpha, MULTIPLIED_COLOR_SLOTS)).toEqual(retinted);
 	});
 });
 
@@ -122,6 +118,10 @@ describe("alphaSlotOf / withAlphaSlotFactor", () => {
 	it("multiplies a colour by the slot, defaulting the slot to 100%", () => {
 		expect(withAlphaSlotFactor("var(--color-red-500)", "--ri-shadow-alpha")).toBe(
 			"color-mix(in oklab, var(--color-red-500) var(--ri-shadow-alpha, 100%), transparent)",
+		);
+		// The theme's one mix of a colour with an alpha, which every reader writes.
+		expect(withAlphaSlotFactor("red", "--ri-shadow-alpha")).toBe(
+			mixColorAlpha("red", "var(--ri-shadow-alpha, 100%)"),
 		);
 	});
 

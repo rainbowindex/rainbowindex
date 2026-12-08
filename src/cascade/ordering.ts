@@ -16,7 +16,7 @@
  */
 
 import { compareCodeUnits } from "../text.js";
-import { PROPERTY_GROUPS } from "./property-groups.js";
+import { GROUPED_PROPERTIES, PROPERTY_GROUPS } from "./property-groups.js";
 import type { DeclarationTree } from "../utilities/result.js";
 import { forEachDeclaration } from "./tree.js";
 import type { WidthCondition } from "./width.js";
@@ -47,12 +47,11 @@ import type { WidthCondition } from "./width.js";
  *   Custom/unknown variants:             900
  *
  * The numbers are *weights*: a weight divided by 100 and floored is the tier,
- * and what is left is the rank inside it ({@link weightOrder}). The fixed
- * variants carry theirs next to their selectors (`FIXED_VARIANTS` in
- * cascade/variants/fixed.ts), and the prefix families theirs on their rows
- * (`PrefixFamily.weights`, cascade/variants/families.ts). Either way a variant is placed by the code
- * that resolves it: the order is part of what resolving a variant returns,
- * never re-derived from its name afterwards.
+ * and what is left is the rank inside it ({@link weightOrder}). A fixed
+ * variant carries its weight next to its selector, and a prefix family its own
+ * where it resolves. Either way a variant is placed by the code that resolves
+ * it: the order is part of what resolving a variant returns, never re-derived
+ * from its name afterwards.
  *
  * The two media tiers are one thing split in two, and the split is Tailwind's
  * registration order rather than a meaning: `motion-safe` below the widths,
@@ -110,10 +109,10 @@ const RETARGET_RANKS = 2;
 const RELATIONAL_BLOCKS = ["not", "group", "peer"] as const;
 
 /** One of the {@link RELATIONAL_BLOCKS}. */
-type RelationalBlock = (typeof RELATIONAL_BLOCKS)[number];
+export type RelationalBlock = (typeof RELATIONAL_BLOCKS)[number];
 
 /** Negative when `a` emits before `b`, positive after, 0 when they take one place. */
-function compareVariantOrders(a: VariantOrder, b: VariantOrder): number {
+export function compareVariantOrders(a: VariantOrder, b: VariantOrder): number {
 	return compareSequences(a, b, (x, y) => x - y);
 }
 
@@ -196,11 +195,11 @@ export function relationalOrder(block: RelationalBlock, innerOrder: VariantOrder
 
 /**
  * The group of a property the table does not name — an arbitrary property's,
- * or a custom utility's own — above every group it does, so such a rule sorts
+ * or a custom utility's own — after every group it does, so such a rule sorts
  * after the built-in utilities. No built-in utility lands here: the table names
  * every property one emits (cascade/property-groups.ts).
  */
-const DEFAULT_PROPERTY_GROUP = 500;
+const DEFAULT_PROPERTY_GROUP = GROUPED_PROPERTIES.length;
 
 /**
  * Where a rule sits in the cascade: the fields {@link compareCascadeKeys}

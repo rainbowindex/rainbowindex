@@ -15,11 +15,11 @@
 
 import { createServer, type ViteDevServer } from "vite";
 import { afterEach, describe, expect, it, type TestOptions } from "vitest";
-import { ACTIVATE, read, write } from "../helpers/test-project.js";
+import { entry, read, write } from "../helpers/test-project.js";
 import { eventually } from "../helpers/eventually.js";
 import rainbowindex from "../../src/integrations/vite.js";
 import { describeOnBuild } from "../helpers/dist.js";
-import { linkedViteApp } from "../helpers/vite-app.js";
+import { linkedViteApp } from "./vite-app.js";
 import { SNAPSHOT_URL } from "../helpers/vite.js";
 
 interface HotUpdate {
@@ -108,10 +108,10 @@ const describeServed =
 
 describeServed("vite dev — a theme edit", { timeout: 30_000 }, () => {
 	it("sends the snapshot module with the stylesheet's hot update", async () => {
-		const root = app(`${ACTIVATE}@text { hero: 3rem; }\n`);
+		const root = app(entry(`@text { hero: 3rem; }\n`));
 		const messages = await serve(root);
 
-		write(root, "src/styles.css", `${ACTIVATE}@text { hero: 3rem; jumbo: 5rem; }\n`);
+		write(root, "src/styles.css", entry(`@text { hero: 3rem; jumbo: 5rem; }\n`));
 		const paths = await updatedPaths(messages, SNAPSHOT_URL);
 
 		expect(paths).toContain("/src/styles.css");
@@ -119,7 +119,7 @@ describeServed("vite dev — a theme edit", { timeout: 30_000 }, () => {
 	});
 
 	it("sends no snapshot for an edit to a stylesheet that is not a Rainbow Index entry", async () => {
-		const root = app(`${ACTIVATE}@text { hero: 3rem; }\n`);
+		const root = app(entry(`@text { hero: 3rem; }\n`));
 		write(root, "src/page.css", ".page { color: red; }\n");
 		write(root, "src/main.ts", `import "./page.css";\n${read(root, "src/main.ts")}`);
 		const messages = await serve(root, "/src/page.css");

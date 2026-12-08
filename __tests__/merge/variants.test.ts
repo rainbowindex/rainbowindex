@@ -5,12 +5,13 @@
  */
 
 import { expect, test } from "vitest";
-import { listVariants, resolveVariant } from "../../src/cascade/variants.js";
+import { resolveVariant } from "../../src/cascade/variants.js";
+import { listVariants } from "../../src/cascade/variants/listing.js";
 import { applyVariantWrappers } from "../../src/cascade/wrappers.js";
 import { FIXED_VARIANTS } from "../../src/cascade/variants/fixed.js";
 import { PSEUDO_ELEMENT_VARIANT_NAMES } from "../../src/vocabulary/pseudo-elements.js";
 import { type Merge, merges, overTheWire, riFor, snapshotOf } from "../helpers/merge.js";
-import { defaultTheme } from "../helpers/theme.js";
+import { shippedDefaults } from "../helpers/theme.js";
 
 const ri = riFor();
 
@@ -97,10 +98,35 @@ const STACKS: readonly (readonly [rule: string, merges: readonly Merge[]])[] = [
 	],
 ];
 
-merges(Object.fromEntries(STACKS), ri);
+/** `@custom` variants: three that move the rule off the element, and one list of states on it. */
+const CUSTOM_VARIANTS = `
+	@custom kids (& > *);
+	@custom glyph (&::before);
+	@custom hocus (&:hover, &:focus);
+	@custom wide { @media (width >= 90rem) { & > * { @slot; } } }
+`;
+
+merges(
+	{
+		...Object.fromEntries(STACKS),
+		"a @custom variant that moves the rule keeps its place, as `*` does": {
+			theme: CUSTOM_VARIANTS,
+			rows: [
+				...["kids", "glyph", "wide"].map(
+					(moving): Merge => [
+						[`${moving}:hover:p-2`, `hover:${moving}:p-4`],
+						`${moving}:hover:p-2 hover:${moving}:p-4`,
+					],
+				),
+				[["hocus:sm:p-2", "sm:hocus:p-4"], "sm:hocus:p-4"],
+			],
+		},
+	},
+	ri,
+);
 
 test("two orders share a namespace only where the engine styles the same element", () => {
-	const theme = defaultTheme();
+	const theme = shippedDefaults();
 	const variants = [
 		...listVariants(theme)
 			.filter((v) => v.kind !== "pattern")
@@ -173,22 +199,9 @@ test("the merge's pseudo-element list is the engine's", () => {
 	expect([...PSEUDO_ELEMENT_VARIANT_NAMES]).toEqual(engine);
 });
 
-test("a @custom variant that moves the rule keeps its place, as `*` does", () => {
-	const theme = `
-		@custom kids (& > *);
-		@custom glyph (&::before);
-		@custom hocus (&:hover, &:focus);
-		@custom wide { @media (width >= 90rem) { & > * { @slot; } } }
-	`;
-	const custom = riFor(theme);
-	for (const moving of ["kids", "glyph", "wide"]) {
-		expect(custom(`${moving}:hover:p-2`, `hover:${moving}:p-4`), moving).toBe(
-			`${moving}:hover:p-2 hover:${moving}:p-4`,
-		);
-	}
-	expect(custom("hocus:sm:p-2", "sm:hocus:p-4")).toBe("sm:hocus:p-4");
-	// The names survive the wire, or a client merges them as if they commuted.
-	expect([...overTheWire(snapshotOf(theme)).movingVariants].sort()).toEqual([
+test("the names of the @custom variants that move the rule survive the wire", () => {
+	// Or a client merges them as if they commuted.
+	expect([...overTheWire(snapshotOf(CUSTOM_VARIANTS)).movingVariants].sort()).toEqual([
 		"glyph",
 		"kids",
 		"wide",

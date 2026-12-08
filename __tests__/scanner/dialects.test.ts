@@ -14,22 +14,28 @@
  */
 
 import { describe, expect, test } from "vitest";
-import { authoredCandidates } from "../../src/scanner/candidates.js";
-import { DIALECTS, readFile } from "../helpers/candidates.js";
-import { holdRule } from "../helpers/policy.js";
+import {
+	DIALECTS,
+	expectReading,
+	type Reading,
+	type ReadingRow,
+	readFile,
+} from "../helpers/candidates.js";
+import { rows } from "../helpers/rows.js";
 
 /** A variant config whose key is a class name elsewhere: the prune drops a key nothing else quotes. */
 const CVA = 'const b = cva("p-2", { variants: { rounded: { true: "border" } } });';
-/** A class list past the minified-line guard. */
-const LONG = Array.from({ length: 2000 }, (_, i) => `p-${i}`).join(" ");
 
+/** A region of one dialect's file, and what reading the file gives the values it names. */
 interface Row {
 	readonly dialect: keyof typeof DIALECTS;
 	readonly region: string;
 	readonly content: string;
-	/** `rounded` is found, or, for a comment, no class is taken from it as written by an author. */
-	readonly finds: "rounded" | "nothing authored";
+	readonly values: Readonly<Record<string, Reading>>;
 }
+
+/** What a row whose region holds `rounded` reads: the class, with any origin. */
+const ROUNDED = { rounded: "read" } as const;
 
 const MARKUP = ["vue", "svelte", "astro", "html"] as const;
 /** A markup dialect's file holding `markup` where its markup goes: a Vue file's in its template. */
@@ -42,19 +48,19 @@ const ROWS: readonly Row[] = [
 		dialect,
 		region: "a class attribute",
 		content: `${CVA}\nexport const V = () => <div className="rounded" />;\n`,
-		finds: "rounded" as const,
+		values: ROUNDED,
 	})),
 	...(["ts", "js"] as const).map((dialect) => ({
 		dialect,
 		region: "a string literal",
 		content: `${CVA}\nconst k = "rounded";\n`,
-		finds: "rounded" as const,
+		values: ROUNDED,
 	})),
 	...([...MARKUP, "md"] as const).map((dialect) => ({
 		dialect,
 		region: "a class attribute",
 		content: DIALECTS[dialect].classList("rounded"),
-		finds: "rounded" as const,
+		values: ROUNDED,
 	})),
 
 	// An apostrophe in text is no quote: what follows is read as before.
@@ -62,25 +68,25 @@ const ROWS: readonly Row[] = [
 		dialect,
 		region: "a class after an apostrophe in JSX text",
 		content: `${CVA}\nexport const V = () => (<><p>Don't</p><div className="rounded" /></>);\n`,
-		finds: "rounded" as const,
+		values: ROUNDED,
 	})),
 	{
 		dialect: "mdx",
 		region: "a class after an apostrophe in prose",
 		content: `${CVA}\n\nDon't.\n\n<div className="rounded" />\n`,
-		finds: "rounded",
+		values: ROUNDED,
 	},
 	{
 		dialect: "md",
 		region: "a class after an apostrophe in prose",
 		content: `\`\`\`js\n${CVA}\n\`\`\`\n\nDon't.\n\n<div class="rounded"></div>\n`,
-		finds: "rounded",
+		values: ROUNDED,
 	},
 	...MARKUP.map((dialect) => ({
 		dialect,
 		region: "a class after an apostrophe in text",
 		content: wrapped(dialect, `<p>Don't</p><div class="rounded"></div>\n`),
-		finds: "rounded" as const,
+		values: ROUNDED,
 	})),
 
 	// A regex literal's quote is no quote either.
@@ -88,7 +94,7 @@ const ROWS: readonly Row[] = [
 		dialect,
 		region: "a string after a regex literal holding a quote",
 		content: `${CVA}\nconst r = /'/;\nconst k = "rounded";\n`,
-		finds: "rounded" as const,
+		values: ROUNDED,
 	})),
 
 	// The frontmatter is its own script; its config does not delete the markup's class.
@@ -96,37 +102,24 @@ const ROWS: readonly Row[] = [
 		dialect: "astro",
 		region: "a class beside a frontmatter variant config",
 		content: `---\n${CVA}\n---\n<div class="rounded"></div>\n`,
-		finds: "rounded",
+		values: ROUNDED,
 	},
 
-	// A class list longer than the minified-line guard is still a class list (RI-1411's collectors).
-	{
-		dialect: "tsx",
-		region: "a class list past the long-line guard",
-		content: `export const V = () => <div className="${LONG} rounded" />;\n`,
-		finds: "rounded",
-	},
-
-	// A site quoted in a comment is not a site.
+	// A site quoted in a comment is not a site: its literal's words are read as
+	// a literal of code is, and no author wrote them as classes.
 	{
 		dialect: "tsx",
 		region: "a helper call in a line comment",
 		content: '// prefer cn("p-2 flex") here\nexport const x = 1;\n',
-		finds: "nothing authored",
+		values: { "p-2": "expression", flex: "expression" },
 	},
 	{
 		dialect: "tsx",
 		region: "a class attribute in a block comment",
 		content: '/* old: <div className="p-2 flex"> */\nexport const x = 1;\n',
-		finds: "nothing authored",
+		values: { "p-2": "expression", flex: "expression" },
 	},
 ];
-
-function holds(row: Row): boolean {
-	const input = { path: DIALECTS[row.dialect].path, content: row.content };
-	if (row.finds === "rounded") return readFile(input).classes.has("rounded");
-	return authoredCandidates(input).length === 0;
-}
 
 /**
  * The dialect each extension reads in, by a file only that dialect reads as
@@ -152,11 +145,14 @@ describe("a file's dialect, by its extension", () => {
 });
 
 describe("the scanner, dialect by dialect", () => {
-	test("reads each region as its dialect does", () => {
-		const wrong = ROWS.filter((row) => !holds(row)).map((row) => ({
-			where: `${row.dialect}: ${row.region}`,
-		}));
-		holdRule(wrong, {}, "read the region as its dialect reads it");
+	describe("reads each region as its dialect does", () => {
+		rows<ReadingRow>(
+			ROWS.map(({ dialect, region, content, values }): [string, ReadingRow] => [
+				`${dialect}: ${region}`,
+				{ path: DIALECTS[dialect].path, content, values },
+			]),
+			(_name, row) => expectReading(row),
+		);
 	});
 
 	test("asks every dialect it scans", () => {
@@ -164,6 +160,5 @@ describe("the scanner, dialect by dialect", () => {
 		expect([...new Set(ROWS.map(({ dialect }) => dialect))].sort()).toEqual(
 			Object.keys(DIALECTS).sort(),
 		);
-		expect(new Set(ROWS.map((row) => `${row.dialect}: ${row.region}`)).size).toBe(ROWS.length);
 	});
 });

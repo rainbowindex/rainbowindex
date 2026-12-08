@@ -7,7 +7,7 @@
  * which order the blocks follow it, and how the carried-through CSS is spliced.
  */
 
-import { trimCSSWhitespace } from "../chars.js";
+import { trimCSSWhitespace } from "../css/whitespace.js";
 import { HEADER } from "./imports.js";
 import type { DarkVariant, MigrationModel, SettledVariant, Splice, Theme } from "./model.js";
 import { printBucket, printDarkBlock, printShadowUtility } from "./print.js";

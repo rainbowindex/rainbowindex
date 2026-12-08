@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { compareCascadeKeys } from "../../src/cascade/ordering.js";
-import { compileClassMemo } from "../../src/engine/class-entry.js";
-import { cascadeKeyOf } from "./cascade.js";
-import { compileClasses, ruleText, rulesOf } from "./rules.js";
-import { defaultTheme, themeOf } from "./theme.js";
+import {
+	compileClasses,
+	compiledRuleText,
+	expectRefused,
+	ruleShape,
+	rulesOf,
+	selectorOf,
+} from "./rules.js";
+import { shippedDefaults } from "./theme.js";
 
 describe("compileClasses", () => {
 	it("compiles markup's way — variants and `!` applied — with the rules as one text", () => {
@@ -15,9 +19,16 @@ describe("compileClasses", () => {
 		expect(result.codes).toEqual([]);
 	});
 
-	it("takes the theme as the CSS that declares it", () => {
+	it("lists each rule's selector, in emission order", () => {
+		const result = compileClasses(["hover:px-4", "px-4"]);
+		expect(result.selectors).toEqual(result.rules.map((rule) => rule.selector));
+		expect(result.selectors).toEqual([".px-4", ".hover\\:px-4:hover"]);
+	});
+
+	it("takes the theme as the CSS that declares it, or the shipped defaults for none", () => {
 		const { css } = compileClasses(["tablet:px-4"], "@breakpoint { tablet: 50rem; }");
 		expect(css).toContain("50rem");
+		expect(compileClasses(["px-4"], "").css).toBe(compileClasses(["px-4"], shippedDefaults()).css);
 	});
 
 	it("returns the warnings a compile raised, with their codes", () => {
@@ -27,32 +38,46 @@ describe("compileClasses", () => {
 	});
 });
 
-describe("ruleText", () => {
+describe("compiledRuleText", () => {
 	it("is the one rule a class compiles to", () => {
-		expect(ruleText("px-4")).toBe(compileClasses(["px-4"]).rules[0].css);
+		expect(compiledRuleText("px-4")).toBe(compileClasses(["px-4"]).rules[0].css);
 	});
 
 	it("is null for a class that compiles to nothing", () => {
-		expect(ruleText("not-a-utility")).toBeNull();
+		expect(compiledRuleText("not-a-utility")).toBeNull();
 	});
 
 	it("throws for a class that warns", () => {
-		expect(() => ruleText("foo-[3px]")).toThrow(/compileClasses\(\)[\s\S]*RI-1002/);
+		expect(() => compiledRuleText("foo-[3px]")).toThrow(/compileClasses\(\)[\s\S]*RI-1002/);
 	});
 });
 
-describe("cascadeKeyOf", () => {
-	const theme = themeOf("@breakpoint { md: 48rem; }");
-
-	it("places a rule under its variants, as a compile places it", () => {
-		const base = cascadeKeyOf(["padding"]);
-		const hover = cascadeKeyOf(["padding"], ["hover"]);
-		expect(compareCascadeKeys(base, hover)).toBeLessThan(0);
-		expect(compareCascadeKeys(cascadeKeyOf(["padding"], ["md"], theme), base)).toBeGreaterThan(0);
-		expect(compileClassMemo("hover:p-4", defaultTheme())).toMatchObject({ order: hover });
+describe("ruleShape and selectorOf", () => {
+	it("read the one rule a class compiles to, its at-rules apart", () => {
+		const shape = ruleShape("md:px-4", "@breakpoint { md: 48rem; }");
+		expect(shape.wrappers).toHaveLength(1);
+		expect(shape.wrappers[0]).toContain("48rem");
+		expect(shape.selector).toBe(".md\\:px-4");
+		expect(selectorOf("md:px-4", "@breakpoint { md: 48rem; }")).toBe(shape.selector);
 	});
 
-	it("throws for a variant nothing answers, naming it", () => {
-		expect(() => cascadeKeyOf(["padding"], ["hovr"])).toThrow(/"hovr"/);
+	it("take the shipped defaults for no theme, and the theme itself as given", () => {
+		expect(selectorOf("hover:px-4")).toBe(selectorOf("hover:px-4", shippedDefaults()));
+	});
+
+	it("throw for a class that compiles to no rule", () => {
+		expect(() => selectorOf("not-a-utility")).toThrow(/read 0 rules/);
+	});
+});
+
+describe("expectRefused", () => {
+	it("holds for a class that compiles to nothing and says so", () => {
+		expectRefused("hovr:px-4");
+		expectRefused("foo-[3px]", ["RI-1002"]);
+		expectRefused("not-a-utility", []);
+	});
+
+	it("fails for a class that compiles", () => {
+		expect(() => expectRefused("px-4")).toThrow();
 	});
 });

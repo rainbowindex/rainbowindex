@@ -1,27 +1,27 @@
 // ---------------------------------------------------------------------------
 // Import statements — the static imports of a module
 // ---------------------------------------------------------------------------
-// The one reader of a module's `import` statements, which the CLI asks when it
-// adds an import to an app's entry or its Vite config (cli/source-edit.ts,
-// cli/vite-setup.ts). Written on the JavaScript walkers (js-scan.ts), so an
-// `import` in a comment or a string is none.
+// A module's static `import` statements, read as code on the JavaScript lexer
+// (cursor.ts' `CodeCursor`): an `import` keyword is one of its words, so an
+// `import` in a comment, a string or a property name (`meta.import`) is none.
 
-import { CC_SEMICOLON, isJSIdentifierCode, isLineSpaceCode, skipWhile } from "../chars.js";
-import { closingQuote, findMatchingBracket, skipTrivia, walkCode } from "./scan.js";
+import {
+	CC_BRACE_OPEN,
+	CC_COMMA,
+	CC_DOT,
+	CC_HASH,
+	CC_SEMICOLON,
+	CC_STAR,
+	isQuoteCode,
+	skipWhile,
+} from "../chars.js";
+import { isJSIdentifierCode, isLineSpaceCode, wordEnd } from "./chars.js";
+import { CodeCursor } from "./cursor.js";
+import { closingQuote, findMatchingBracket, skipTrivia } from "./scan.js";
 
-/**
- * Whether the word at `at` is `word` standing alone: no identifier character on
- * either side, and no `.` or `#` before it, which would make it a property name
- * (`meta.import`) rather than a keyword.
- */
-function isWordAt(source: string, at: number, word: string): boolean {
-	if (!source.startsWith(word, at)) return false;
-	const before = source.charCodeAt(at - 1);
-	if (at > 0 && (isJSIdentifierCode(before) || source[at - 1] === "." || source[at - 1] === "#")) {
-		return false;
-	}
-	const after = at + word.length;
-	return after >= source.length || !isJSIdentifierCode(source.charCodeAt(after));
+/** The word that starts at `at`, or "" when none does ({@link wordEnd}). */
+function wordAt(source: string, at: number): string {
+	return source.slice(at, wordEnd(source, at));
 }
 
 /** One static `import` statement. */
@@ -44,10 +44,11 @@ function importAt(source: string, start: number): ImportStatement | null {
 	if (close === -1) return null;
 	let end = close + 1;
 	const attributes = skipTrivia(source, end);
-	const keyword = ["with", "assert"].find((word) => isWordAt(source, attributes, word));
-	if (keyword !== undefined) {
+	const keyword = wordAt(source, attributes);
+	if (keyword === "with" || keyword === "assert") {
 		const brace = skipTrivia(source, attributes + keyword.length);
-		const braceEnd = source[brace] === "{" ? findMatchingBracket(source, brace) : -1;
+		const braceEnd =
+			source.charCodeAt(brace) === CC_BRACE_OPEN ? findMatchingBracket(source, brace) : -1;
 		if (braceEnd !== -1) end = braceEnd + 1;
 	}
 	const semicolon = skipWhile(source, end, isLineSpaceCode);
@@ -59,9 +60,6 @@ function importAt(source: string, start: number): ImportStatement | null {
 	return { specifier: source.slice(open + 1, close), clause, start, end };
 }
 
-/** `'` or `"`: the quotes a module specifier is written in. */
-const isSpecifierQuote = (ch: string | undefined): boolean => ch === "'" || ch === '"';
-
 /**
  * Where the specifier of the import clause starting at `clause` opens: at once
  * for `import "x"`, or after the clause's `from` — or -1 when the clause is not
@@ -69,21 +67,26 @@ const isSpecifierQuote = (ch: string | undefined): boolean => ch === "'" || ch =
  * read: `import(…)`, `import.meta`, a string where a name should be.
  */
 function specifierAt(source: string, clause: number): number {
-	if (isSpecifierQuote(source[clause])) return clause;
+	if (isQuoteCode(source.charCodeAt(clause))) return clause;
 	let i = clause;
 	while (i < source.length) {
-		const ch = source[i];
-		if (ch === "{") {
+		const code = source.charCodeAt(i);
+		if (code === CC_BRACE_OPEN) {
 			const close = findMatchingBracket(source, i);
 			if (close === -1) return -1;
 			i = skipTrivia(source, close + 1);
 			continue;
 		}
-		if (isWordAt(source, i, "from")) {
-			const quote = skipTrivia(source, i + "from".length);
-			if (isSpecifierQuote(source[quote])) return quote;
+		if (isJSIdentifierCode(code)) {
+			const word = wordAt(source, i);
+			if (word === "from") {
+				const quote = skipTrivia(source, i + word.length);
+				if (isQuoteCode(source.charCodeAt(quote))) return quote;
+			}
+			i = skipTrivia(source, i + word.length);
+			continue;
 		}
-		if (!isJSIdentifierCode(source.charCodeAt(i)) && ch !== "*" && ch !== ",") return -1;
+		if (code !== CC_STAR && code !== CC_COMMA) return -1;
 		i = skipTrivia(source, i + 1);
 	}
 	return -1;
@@ -91,25 +94,21 @@ function specifierAt(source: string, clause: number): number {
 
 /**
  * Every static `import` statement in a module, in source order — `import x
- * from "y"`, `import { a,\n b } from "y"`, `import "y"` — read as code by
- * `walkCode`, so an `import` in a comment or a string is none, and one written
- * over several lines ends where its `from "…"` does.
+ * from "y"`, `import { a,\n b } from "y"`, `import "y"` — its keyword a word of
+ * code that follows no `.` or `#`, which would make it a property name. One
+ * written over several lines ends where its `from "…"` does.
  */
 export function readImports(source: string): ImportStatement[] {
-	const keywords: number[] = [];
-	let next = source.indexOf("import");
-	if (next === -1) return [];
-	walkCode(source, {
-		code(start, end) {
-			while (next !== -1 && next < start) next = source.indexOf("import", next + 1);
-			while (next !== -1 && next + "import".length <= end) {
-				if (isWordAt(source, next, "import")) keywords.push(next);
-				next = source.indexOf("import", next + 1);
-			}
-		},
-	});
 	const statements: ImportStatement[] = [];
-	for (const start of keywords) {
+	if (!source.includes("import")) return statements;
+	const cursor = new CodeCursor(source);
+	while (cursor.next()) {
+		const { kind, start, end, before } = cursor;
+		if (kind !== "word" || end - start !== "import".length || !source.startsWith("import", start)) {
+			continue;
+		}
+		const previous = before < 0 ? -1 : source.charCodeAt(before);
+		if (previous === CC_DOT || previous === CC_HASH) continue;
 		const last = statements.at(-1);
 		if (last !== undefined && start < last.end) continue;
 		const statement = importAt(source, start);

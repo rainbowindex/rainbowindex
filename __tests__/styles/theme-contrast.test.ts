@@ -12,30 +12,29 @@
  * well a code card draws, and on the tint inline code sits on.
  *
  * Which role is measured how, and why the others are not, is the role table's
- * (`helpers/theme-roles.ts`); this file holds the ratios and the grounds.
+ * (`theme-roles.ts`); this file holds the ratios and the grounds.
  * Translucent roles are composited the way the page paints them: a fill over
  * its surface, a surface over the page. Colours are read with the compiler's
  * own parser, the one behind RI-1106 and the editor's swatches, and measured
  * with WCAG arithmetic (`helpers/wcag.ts`).
  */
 
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { analyzeProjectCSS } from "../../src/compile/analyze.js";
-import { cssColorToSrgba, type Srgba } from "../../src/theme/color-text.js";
-import { resolveColorSwatch } from "../../src/theme/swatch.js";
-import { measuredAs, measuredFamilies, rolesMeasuredAs } from "../helpers/theme-roles.js";
+import { cssColorToSrgba, type Srgba } from "../../src/theme/color/color-text.js";
+import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
+import { resolveColorSwatch } from "../../src/theme/color/swatch.js";
 import { type Allowed, holdRule } from "../helpers/policy.js";
-import { readShippedTheme } from "../helpers/theme-sheet.js";
+import { shippedThemes, themeText } from "../helpers/shipped-styles.js";
+import { themeOf } from "../helpers/theme.js";
 import { compositeOver, wcagContrast } from "../helpers/wcag.js";
-import { shippedThemes, THEMES } from "../helpers/workspace.js";
+import { measuredAs, measuredFamilies, rolesMeasuredAs } from "./theme-roles.js";
 
 type Mode = "light" | "dark";
-type Theme = ReturnType<typeof analyzeProjectCSS>["theme"];
 
 const MODES: readonly Mode[] = ["light", "dark"];
+/** Each shipped theme in each mode, the theme read as a build reads it; one that warns throws. */
 const CASES = shippedThemes().flatMap((file) => {
-	const theme = readShippedTheme(join(THEMES, file)).theme;
+	const theme = themeOf(themeText(file));
 	return MODES.map((mode) => ({ file, mode, theme }));
 });
 
@@ -59,7 +58,7 @@ const TONES = measuredFamilies("tone-tint");
 const SOLIDS = measuredFamilies("solid");
 
 /** A role's colour in `mode`, with the alpha it is painted at. */
-function role(theme: Theme, name: string, mode: Mode): Srgba {
+function role(theme: ResolvedTheme, name: string, mode: Mode): Srgba {
 	const swatch = resolveColorSwatch(theme, name);
 	if (!swatch) throw new Error(`The theme defines no \`${name}\`.`);
 	const css = (mode === "dark" && swatch.dark ? swatch.dark : swatch.light).css;

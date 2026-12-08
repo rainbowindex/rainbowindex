@@ -1,21 +1,18 @@
 /**
- * css/keywords.ts is the one list of colour functions and the one list of
- * math functions, and the one comparison of a keyword. The vocabulary's colour
- * predicate builds its arbitrary-value grammar from the first: a function the
+ * css/keywords.ts is the one list of the CSS-wide keywords, of colour functions
+ * and of math functions, each in lower case, looked up after the one fold of a
+ * keyword, `asciiLowercase` (src/chars.ts). The vocabulary's colour
+ * predicate builds its arbitrary-value grammar from the colour functions: a function the
  * shadow grammar and `@color` know is one `ri()` reads as a colour too. The
- * shadow grammar takes its offset functions from the second, so a math
+ * shadow grammar takes its offset functions from the math functions, so a math
  * function that returns a length is one the shadow position count knows.
  * Where a value calls a math function is css/calls.ts' question, and its
  * suite's table (calls.test.ts).
  */
 
 import { describe, expect, it } from "vitest";
-import {
-	COLOR_FUNCTIONS,
-	isCSSWideKeyword,
-	keyword,
-	MATH_FUNCTIONS,
-} from "../../src/css/keywords.js";
+import { asciiLowercase } from "../../src/chars.js";
+import { COLOR_FUNCTIONS, isCSSWideKeyword, MATH_FUNCTIONS } from "../../src/css/keywords.js";
 import { readDimension, readFontWeight } from "../../src/css/numbers.js";
 import { addWhitespaceAroundMathOperators } from "../../src/vocabulary/math-operators.js";
 import { arbitraryParts } from "../../src/vocabulary/arbitrary.js";
@@ -62,20 +59,20 @@ describe("MATH_FUNCTIONS is the one math list", () => {
 /** The Kelvin sign, U+212A: `String#toLowerCase` folds it to `k`, and CSS does not. */
 const KELVIN = "\u212a";
 
-describe("keyword compares as CSS does: ASCII case-insensitively", () => {
+describe("a keyword compares as CSS does: folded ASCII case-insensitively", () => {
 	it("lowers the ASCII capitals and nothing else", () => {
-		expect(keyword("LINEAR")).toBe("linear");
-		expect(keyword("Ease-In-Out")).toBe("ease-in-out");
-		expect(keyword("linear")).toBe("linear");
+		expect(asciiLowercase("LINEAR")).toBe("linear");
+		expect(asciiLowercase("Ease-In-Out")).toBe("ease-in-out");
+		expect(asciiLowercase("linear")).toBe("linear");
 		// Past ASCII nothing is folded, so a word stays the length it was.
-		expect(keyword("\u0130NHERIT")).toBe("\u0130nherit");
-		expect(keyword(`BAC${KELVIN}WARDS`)).toBe(`bac${KELVIN}wards`);
+		expect(asciiLowercase("\u0130NHERIT")).toBe("\u0130nherit");
+		expect(asciiLowercase(`BAC${KELVIN}WARDS`)).toBe(`bac${KELVIN}wards`);
 	});
 
 	it("reads a word written with the Kelvin sign as no keyword", () => {
 		// `bacKwards` with the Kelvin sign: `toLowerCase` made it `backwards`.
-		expect(keyword(`bac${KELVIN}wards`)).not.toBe("backwards");
-		expect(keyword("BACKWARDS")).toBe("backwards");
+		expect(asciiLowercase(`bac${KELVIN}wards`)).not.toBe("backwards");
+		expect(asciiLowercase("BACKWARDS")).toBe("backwards");
 		expect(isCSSWideKeyword("INHERIT")).toBe(true);
 		expect(isCSSWideKeyword("Revert-Layer")).toBe(true);
 	});

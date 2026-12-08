@@ -14,7 +14,7 @@
 import { atRulePrelude, atRules } from "../css/at-rules.js";
 import { readImportTargets } from "../css/imports.js";
 import { STYLESHEET } from "../css/lexer.js";
-import { DOCS_ORIGIN } from "../diagnostics.js";
+import { docsUrl } from "../diagnostics.js";
 import { classifySpecifier } from "../directives/package-imports.js";
 import type { PackageManifest } from "../json-file.js";
 
@@ -25,6 +25,8 @@ export interface TailwindDetection {
 	projectSignals: string[];
 	/** A v3-era JS config beside it, which this migrator does not read. */
 	legacyConfig: string | null;
+	/** Whether the entry holds the v3 `@tailwind` directives, which v4 replaced. */
+	legacyDirectives: boolean;
 }
 
 const TAILWIND_PACKAGES = [
@@ -67,7 +69,8 @@ export function detectTailwind(options: {
 	packageJson?: Pick<PackageManifest, "dependencies" | "devDependencies">;
 	files?: readonly string[];
 }): TailwindDetection {
-	const entrySignals = tailwindEntrySignals(options.css);
+	const rules = atRulesOf(options.css);
+	const entrySignals = tailwindEntrySignals(options.css, rules);
 	const deps = {
 		...(options.packageJson?.dependencies ?? {}),
 		...(options.packageJson?.devDependencies ?? {}),
@@ -76,13 +79,19 @@ export function detectTailwind(options: {
 		(name) => `${name} in package.json`,
 	);
 	const legacyConfig = (options.files ?? []).find((f) => LEGACY_CONFIG_FILES.includes(f)) ?? null;
-	return { entrySignals, projectSignals, legacyConfig };
+	const legacyDirectives = rules.some(
+		({ name, prelude }) => name === "tailwind" && V3_LAYERS.has(prelude),
+	);
+	return { entrySignals, projectSignals, legacyConfig, legacyDirectives };
 }
 
-/** What a stylesheet's own text says about Tailwind v4, in the order the report lists it. */
-function tailwindEntrySignals(css: string): string[] {
+/**
+ * What a stylesheet's own text `css`, whose at-rules are `rules`, says about
+ * Tailwind v4, in the order the report lists it.
+ */
+function tailwindEntrySignals(css: string, rules: ReturnType<typeof atRulesOf>): string[] {
 	const signals: string[] = [];
-	const names = new Set(atRulesOf(css).map(({ name }) => name));
+	const names = new Set(rules.map(({ name }) => name));
 	// The package, or one of its files: `tailwindcss/theme.css` is how a
 	// project leaves out the preflight.
 	if (readImportTargets(css).some((target) => classifySpecifier(target) === "tailwind"))
@@ -94,7 +103,7 @@ function tailwindEntrySignals(css: string): string[] {
 
 /** Whether a stylesheet is a Tailwind v4 entry: what `migrate` looks for, in place of activation. */
 export function isTailwindEntry(css: string): boolean {
-	return tailwindEntrySignals(css).length > 0;
+	return tailwindEntrySignals(css, atRulesOf(css)).length > 0;
 }
 
 /**
@@ -102,11 +111,9 @@ export function isTailwindEntry(css: string): boolean {
  * `@tailwind` directives in it, a `tailwind.config.*` beside it, or both — or
  * null when neither is there.
  */
-function legacySignals(css: string, legacyConfig: string | null): string | null {
+function legacySignals({ legacyConfig, legacyDirectives }: TailwindDetection): string | null {
 	const signals: string[] = [];
-	if (atRulesOf(css).some(({ name, prelude }) => name === "tailwind" && V3_LAYERS.has(prelude))) {
-		signals.push("`@tailwind` directives");
-	}
+	if (legacyDirectives) signals.push("`@tailwind` directives");
 	if (legacyConfig !== null) signals.push(`\`${legacyConfig}\``);
 	return signals.length === 0 ? null : signals.join(" and ");
 }
@@ -122,16 +129,12 @@ function legacySignals(css: string, legacyConfig: string | null): string | null 
  * it gets its own reason: telling someone on v3 that their file looks
  * already-migrated sends them exactly the wrong way.
  */
-export function notAV4Entry(
-	shown: string,
-	css: string,
-	detection: TailwindDetection,
-): string | null {
+export function notAV4Entry(shown: string, detection: TailwindDetection): string | null {
 	if (detection.entrySignals.length > 0) return null;
-	const legacy = legacySignals(css, detection.legacyConfig);
+	const legacy = legacySignals(detection);
 	return legacy === null
 		? `${shown} doesn't look like a Tailwind v4 entry: it has no \`@import "tailwindcss"\`, \`@theme\` or \`@custom-variant\`. An entry this command has already migrated looks like this too.`
 		: `${shown} is a Tailwind v3 entry (${legacy}). This command migrates from v4, whose theme lives in the CSS.\n` +
 				"Upgrade the project to Tailwind v4 first. Tailwind v4 reads a v3 JavaScript config, so move the theme into the CSS entry under Tailwind. Then run this again.\n" +
-				`See ${DOCS_ORIGIN}/docs/migrating.md.`;
+				`See ${docsUrl("migrating")}.`;
 }

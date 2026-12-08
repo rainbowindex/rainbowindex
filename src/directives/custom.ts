@@ -9,22 +9,16 @@
  * ```
  *
  * This module reads the shape — a name, an optional at-rule, a selector list.
- * Whether the selector itself is one a variant can apply is the engine's
- * question, answered once where variants are compiled; see
- * {@link customVariant}. Whether the name is one a built-in variant already
- * answers is asked once the theme is finished
- * ({@link dropShadowedCustomVariants}).
+ * Whether the selector itself is one a variant can apply is the variant
+ * compiler's question, answered once; see {@link customVariant}. Whether the
+ * name is one a built-in variant already answers is asked once the theme is
+ * finished ({@link dropShadowedCustomVariants}).
  */
 
 import { compileCustomVariant } from "../cascade/variants/custom.js";
 import { isBuiltInVariant } from "../cascade/variants.js";
-import {
-	CSS_WHITESPACE_CLASS,
-	isCSSWhitespace,
-	oneLine,
-	skipWhile,
-	trimCSSWhitespace,
-} from "../chars.js";
+import { isCSSWhitespace, skipWhile } from "../chars.js";
+import { CSS_WHITESPACE_CLASS, oneLine, trimCSSWhitespace } from "../css/whitespace.js";
 // A body is comment-stripped before it is read, so it is read as a value is:
 // with no comments left, and `//` in it text.
 import { stripDirectiveComments } from "../css/comments.js";
@@ -33,7 +27,7 @@ import { CSS_NAME_CLASS } from "../css/names.js";
 import { diagnostic } from "../diagnostics.js";
 import type { Report } from "../report.js";
 import type { CustomVariant, ResolvedTheme, WritableTheme } from "../theme/resolved-theme.js";
-import type { ReportAbout } from "./foundation.js";
+import type { PreludeName, ReportAbout } from "./foundation.js";
 
 /**
  * A `@custom` variant's name: a lowercase ASCII letter, then ASCII letters,
@@ -54,6 +48,27 @@ const INLINE_FORM_RE = new RegExp(
 	String.raw`^(${CSS_NAME_CLASS}+)${CSS_WHITESPACE_CLASS}*\((.+)\)$`,
 	"su",
 );
+
+/**
+ * A `@custom` prelude: the variant's name, and — in the inline form,
+ * `hocus (&:hover, &:focus)` — what it states in parentheses after it, or null
+ * in the block form, where the prelude is the name alone.
+ */
+function readPrelude(modifier: string): { readonly name: string; readonly inline: string | null } {
+	const inline = INLINE_FORM_RE.exec(modifier);
+	return inline === null
+		? { name: modifier, inline: null }
+		: { name: inline[1], inline: inline[2] };
+}
+
+/** What a `@custom` prelude names: the variant, by the name the theme holds it by. */
+export const CUSTOM_VARIANT_NAME: PreludeName = {
+	kind: "variant",
+	nameOf: (prelude) => {
+		const { name } = readPrelude(prelude);
+		return CUSTOM_VARIANT_NAME_RE.test(name) ? name : null;
+	},
+};
 
 /** `@slot`, with or without its semicolon, and nothing else. */
 const SLOT_ONLY_RE = new RegExp(`^@slot${CSS_WHITESPACE_CLASS}*;?$`);
@@ -124,10 +139,11 @@ function parseCustomVariantBlock(body: string): { atRule?: string; selector: str
 }
 
 /**
- * The variant a `@custom` states, once its shape has been read: where a `@custom`
- * selector is accepted or refused, whichever form it was written in. The engine's variant compiler is the selector's single validator, so a
- * declaration it cannot use is reported once, here, rather than as an unknown
- * variant at every class that names it.
+ * The variant a `@custom` states, once its shape has been read: where a
+ * `@custom` selector is accepted or refused, whichever form it was written in.
+ * The variant compiler is the selector's one validator, so a declaration it
+ * cannot use is reported once, here, rather than as an unknown variant at every
+ * class that names it.
  */
 function customVariant(
 	name: string,
@@ -181,20 +197,17 @@ export function parseCustomVariantDirective(
 	// and the body says where the rule goes.
 	// An empty selector, in either form — `hocus ( )`, or `hocus` with no body —
 	// is the compiler's to refuse, as every selector is (RI-1052).
-	const inline = INLINE_FORM_RE.exec(modifier);
-	if (inline) {
-		if (!isValidCustomVariantName(inline[1])) return null;
+	const { name, inline } = readPrelude(modifier);
+	if (!isValidCustomVariantName(name)) return null;
+	if (inline !== null) {
 		// The inline form spells an at-rule in the selector's place.
-		const stated = trimCSSWhitespace(inline[2]);
+		const stated = trimCSSWhitespace(inline);
 		return customVariant(
-			inline[1],
+			name,
 			stated.startsWith("@") ? { atRule: stated, selector: "" } : { selector: stated },
 			report,
 		);
 	}
-
-	const name = modifier;
-	if (!isValidCustomVariantName(name)) return null;
 	const normalizedBody = trimCSSWhitespace(stripDirectiveComments(body));
 	if (!normalizedBody) return customVariant(name, { selector: "" }, report);
 	const block = parseCustomVariantBlock(normalizedBody);
@@ -211,11 +224,12 @@ export function parseCustomVariantDirective(
 }
 
 /**
- * RI-1017 for a `@custom` whose name a built-in variant answers, which the
- * resolver asks first (cascade/variants.ts), so the declaration never applies:
- * `@custom open (…)` leaves `open:` the built-in. Run on the finished theme, because only the whole theme can say
- * whether a built-in answers: `md` is one where `@breakpoint` declares it, and
- * `group-thing` the `group-` test of a `@custom thing` wherever that stands.
+ * RI-1017 for a `@custom` whose name a built-in variant answers, which is
+ * asked first, so the declaration never applies: `@custom open (…)` leaves
+ * `open:` the built-in. The `@custom` row's `settled`, on the finished theme,
+ * because only the whole theme can say whether a built-in answers: `md` is one
+ * where `@breakpoint` declares it, and `group-thing` the `group-` test of a
+ * `@custom thing` wherever that stands.
  *
  * The declaration is reported under the directive that declared it, and taken
  * out of the theme, as every other `@custom` the theme cannot use is, so no
@@ -223,8 +237,8 @@ export function parseCustomVariantDirective(
  */
 export function dropShadowedCustomVariants(theme: WritableTheme, about: ReportAbout): void {
 	if (theme.customVariants.length === 0) return;
-	// A copy is asked, not the theme: the resolver keeps what it compiles per
-	// theme object, and the theme's list is about to change.
+	// A copy is asked, not the theme: what is compiled is kept per theme
+	// object, and the theme's list is about to change.
 	const probe: ResolvedTheme = { ...theme };
 	const shadowed = new Set(
 		theme.customVariants.map(({ name }) => name).filter((name) => isBuiltInVariant(name, probe)),

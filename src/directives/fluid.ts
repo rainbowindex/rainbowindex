@@ -13,27 +13,34 @@
  * its bounds. An option a body does not take is reported under the code that
  * has always named it — `unit` on a range is RI-1039, `multiplier` off the
  * spacing family is RI-1026 — by the schema, rather than by a second pass
- * over what a permissive schema let through.
+ * over what a permissive schema let through. Each body is read over its range
+ * as a copy, so `finishFluid` fills the copies the theme holds.
  */
 
 import { readNumber } from "../css/numbers.js";
 import { diagnostic } from "../diagnostics.js";
 import type { Report } from "../report.js";
+import { proseList } from "../text.js";
 import {
+	FLUID_FAMILIES,
 	FLUID_UNITS,
 	type FluidConfig,
+	type FluidFamily,
 	type FluidRange,
-	type FluidUnit,
 	parseRemValue,
 } from "../theme/fluid.js";
 import type { WritableTheme } from "../theme/resolved-theme.js";
-import { type ScannedEntry as Entry, FLAT_ENTRIES } from "./entries/scan.js";
-import type { DirectiveVariant, ReportAbout, ResolveContext } from "./foundation.js";
-import { anyValue, listed, type OptionSchema, oneOf, option, readBodyOptions } from "./options.js";
-import { type BodyReport, checkName } from "./report.js";
-
-/** A unit the ramp can be written in. */
-const aUnit = oneOf<FluidUnit>(...FLUID_UNITS);
+import type { DirectiveVariant, ReportAbout, Resolve } from "./foundation.js";
+import {
+	anyValue,
+	type OptionMessage,
+	type OptionSchema,
+	oneOf,
+	option,
+	unknownOption,
+} from "./options.js";
+import { checkName } from "./report.js";
+import { configures, OPTIONS_BODY, type ThemeSlot } from "./rows.js";
 
 /** A spacing multiplier: a number above 1. */
 const aMultiplier = (value: string): number | undefined => {
@@ -41,26 +48,14 @@ const aMultiplier = (value: string): number | undefined => {
 	return n !== null && n > 1 ? n : undefined;
 };
 
-/**
- * The two bounds every body takes: each checked where it is written (RI-1022,
- * RI-1023), the range they make once every block is in (RI-1024).
- */
-interface FluidBounds {
-	min?: string;
-	max?: string;
-}
-
 // The options of the `@fluid` bodies. `about` in their messages is the
 // directive as the author wrote it — `@fluid text`, `@fluid compact` — so each
 // names the body the option was found in.
 
 const bound = option(anyValue);
 
-const unit = option(aUnit, (_key, value, about) =>
-	diagnostic(
-		"RI-1025",
-		`Invalid ${about} unit "${value}". Use ${FLUID_UNITS.slice(0, -1).join(", ")} or ${FLUID_UNITS.at(-1)}.`,
-	),
+const unit = option(oneOf(...FLUID_UNITS), (_key, value, about) =>
+	diagnostic("RI-1025", `Invalid ${about} unit "${value}". Use ${proseList(FLUID_UNITS, "or")}.`),
 );
 
 const multiplier = option(aMultiplier, (_key, value, about) =>
@@ -69,74 +64,71 @@ const multiplier = option(aMultiplier, (_key, value, about) =>
 
 /**
  * What every `@fluid` body says of a key it does not take: the unit and the
- * multiplier each say where they belong, and any other key is unknown.
- *
- * @param options The options of the body, which the unknown key's message lists.
+ * multiplier each say where they belong, and any other key is unknown
+ * ({@link unknownOption}).
  */
-function fluidSchema<O extends object>(options: OptionSchema<O>["options"]): OptionSchema<O> {
-	return {
-		options,
-		unknown: (key, _value, about) =>
-			diagnostic(
-				"RI-1054",
-				`Unknown ${about} option "${key}". ${about} takes ${listed(options)}. The entry was ignored.`,
-			),
-		misplaced: {
-			unit: (_key, value, about) =>
-				diagnostic(
-					"RI-1039",
-					`Invalid ${about} unit "${value}". A named range has no unit. Set it on @fluid, @fluid text or @fluid spacing.`,
-				),
-			multiplier: (_key, value, about) =>
-				diagnostic(
-					"RI-1026",
-					`Invalid ${about} multiplier "${value}". A multiplier applies only to spacing fluid utilities.`,
-				),
-		},
-	};
-}
+const MISPLACED: Readonly<Record<string, OptionMessage>> = {
+	unit: (_key, value, about) =>
+		diagnostic(
+			"RI-1039",
+			`Invalid ${about} unit "${value}". A named range has no unit. Set it on @fluid, @fluid text or @fluid spacing.`,
+		),
+	multiplier: (_key, value, about) =>
+		diagnostic(
+			"RI-1026",
+			`Invalid ${about} multiplier "${value}". A multiplier applies only to spacing fluid utilities.`,
+		),
+};
 
 /** `@fluid` and `@fluid spacing`: bounds, unit and multiplier. */
-const FLUID_FAMILY = fluidSchema<FluidBounds & { unit?: FluidUnit; multiplier?: number }>({
-	min: bound,
-	max: bound,
-	unit,
-	multiplier,
-});
+const FLUID_FAMILY: OptionSchema<FluidConfig> = {
+	options: { min: bound, max: bound, unit, multiplier },
+	unknown: unknownOption,
+	misplaced: MISPLACED,
+};
 
 /** `@fluid text`: bounds and unit — a multiplier is the spacing family's alone. */
-const FLUID_TEXT = fluidSchema<FluidBounds & { unit?: FluidUnit }>({
-	min: bound,
-	max: bound,
-	unit,
-});
+const FLUID_TEXT: OptionSchema<Omit<FluidConfig, "multiplier">> = {
+	options: { min: bound, max: bound, unit },
+	unknown: unknownOption,
+	misplaced: MISPLACED,
+};
 
 /** A named range: bounds only — the ramp unit is baked per family. */
-const FLUID_RANGE = fluidSchema<FluidBounds>({ min: bound, max: bound });
+const FLUID_RANGE: OptionSchema<FluidRange> = {
+	options: { min: bound, max: bound },
+	unknown: unknownOption,
+	misplaced: MISPLACED,
+};
+
+/** Each bound, the code that says it is no rem length, and the length it shows. */
+const BOUNDS = [
+	["min", "RI-1022", "20rem"],
+	["max", "RI-1023", "80rem"],
+] as const;
 
 /**
  * The bounds a body states, each held to the rem length it has to be
  * (RI-1022, RI-1023), where it is written: one value, one report, however many
  * ranges read it. Whether a range's bounds are in order is a question for the
- * range once every block is in ({@link finishFluid}).
+ * range once every block is in ({@link finishFluid}). Returns the name a range
+ * goes by in {@link finishFluid} when the body states a bound of it, which is
+ * what its check is filed under.
  */
-function checkBounds(stated: FluidBounds, about: string, report: Report): void {
-	if (stated.min !== undefined && parseRemValue(stated.min) === null) {
-		report.report(
-			diagnostic(
-				"RI-1022",
-				`Invalid ${about} min "${stated.min}". Use a rem length such as "20rem".`,
-			),
-		);
-	}
-	if (stated.max !== undefined && parseRemValue(stated.max) === null) {
-		report.report(
-			diagnostic(
-				"RI-1023",
-				`Invalid ${about} max "${stated.max}". Use a rem length such as "80rem".`,
-			),
-		);
-	}
+function checkBounds(key: string): (stated: FluidRange, report: Report, about: string) => string[] {
+	return (stated, report, about) => {
+		for (const [side, code, example] of BOUNDS) {
+			const value = stated[side];
+			if (value === undefined || parseRemValue(value) !== null) continue;
+			report.report(
+				diagnostic(
+					code,
+					`Invalid ${about} ${side} "${value}". Use a rem length such as "${example}".`,
+				),
+			);
+		}
+		return stated.min !== undefined || stated.max !== undefined ? [key] : [];
+	};
 }
 
 // A bound that is absent is not yet configured, not invalid: a later @fluid
@@ -155,104 +147,104 @@ function checkRange(config: FluidConfig, about: string, report: Report): void {
 	}
 }
 
-/**
- * Read one body's options onto `target` through `schema`: what the body
- * states, and nothing else — the bounds it leaves out are filled once every
- * block is in ({@link finishFluid}), so a global `@fluid` written after an
- * override still reaches it. Returns the name a range goes by in {@link finishFluid}
- * when the body states a bound of it, which is what its check is filed under.
- */
-function applyFluidBody<O extends FluidConfig>(
-	target: FluidConfig,
-	schema: OptionSchema<O>,
-	entries: Iterable<Entry>,
-	key: string,
-	report: BodyReport,
-): readonly string[] {
-	const about = labelOf(key);
-	const read: FluidConfig = readBodyOptions(schema, entries, report, about);
-	Object.assign(target, read);
-	checkBounds(read, about, report);
-	return read.min !== undefined || read.max !== undefined ? [key] : [];
-}
-
 /** What a warning calls the range `key`: `@fluid`, `@fluid text`, `@fluid compact`. */
 const labelOf = (key: string): string => (key === "" ? "@fluid" : `@fluid ${key}`);
 
 /**
- * Read a `@fluid` directive's global range onto the theme. The two families'
- * ranges are the bodies `@fluid text` and `@fluid spacing` name
- * ({@link FLUID_PRELUDES}), and any other prelude names a range of its own
- * ({@link NAMED_FLUID_RANGE}).
+ * One `@fluid` body: the options `schema` reads, over the range `slot` holds —
+ * what the body states, and nothing else: the bounds it leaves out are filled
+ * once every block is in ({@link finishFluid}), so a global `@fluid` written
+ * after an override still reaches it. Consecutive bodies for one range
+ * accumulate onto it.
  */
-export function resolveFluid({ theme, entries, report }: ResolveContext): readonly string[] {
-	const global: FluidConfig = { ...theme.fluid };
-	theme.fluid = global;
-	return applyFluidBody(global, FLUID_FAMILY, entries, "", report);
-}
+const fluidBody = <T extends FluidConfig, O extends Partial<T>>(
+	slot: ThemeSlot<T>,
+	schema: OptionSchema<O>,
+	key: string,
+): Resolve => configures(slot, schema, { about: labelOf(key), check: checkBounds(key) });
+
+/**
+ * `@fluid { … }`: the global range. The two families' ranges are the bodies
+ * `@fluid text` and `@fluid spacing` name ({@link FLUID_PRELUDES}), and any
+ * other prelude names a range of its own ({@link NAMED_FLUID_RANGE}).
+ */
+export const resolveFluid = fluidBody(
+	{
+		get: (theme) => theme.fluid,
+		set: (theme, range) => {
+			theme.fluid = range;
+		},
+	},
+	FLUID_FAMILY,
+	"",
+);
 
 /**
  * `@fluid compact { … }`: a range of its own, the scope class `fluid-<name>`
  * and the tokens `--fluid-<name>-{min,max}`. The name makes a class like any
  * other token, so it answers the name check an entry key does, under the code
  * the docs give a range name. Bounds only: a range has no unit or multiplier of
- * its own. Consecutive bodies for one range accumulate onto it.
+ * its own.
  */
 export const NAMED_FLUID_RANGE: DirectiveVariant = {
 	about: "fluid",
-	body: { grammar: FLAT_ENTRIES, removals: false, utilityBlocks: null },
+	body: OPTIONS_BODY,
 	keys: "options",
-	resolve: ({ theme, prelude: name = "", entries, report }) => {
+	resolve: (context) => {
+		const { prelude: name = "", report } = context;
 		const named = checkName(report, name, {
 			subject: "@fluid range name",
 			classBase: true,
 			dropped: "range",
-			refused: (refused) =>
-				diagnostic(
-					"RI-1027",
-					`Invalid @fluid range name "${refused}". Use "text", "spacing" or a name of letters, digits, hyphens and underscores.`,
-				),
+			also: ' "text" and "spacing" configure the built-in ranges.',
+			code: "RI-1027",
 		});
 		if (!named) return [];
-		const range: FluidRange = { ...theme.fluidRanges[name] };
-		theme.fluidRanges = { ...theme.fluidRanges, [name]: range };
-		return applyFluidBody(range, FLUID_RANGE, entries, name, report);
+		const range: ThemeSlot<FluidRange> = {
+			get: (theme) => theme.fluidRanges[name],
+			set: (theme, value) => {
+				theme.fluidRanges = { ...theme.fluidRanges, [name]: value };
+			},
+		};
+		return fluidBody(range, FLUID_RANGE, name)(context);
 	},
 };
 
-/** A family's own range, `@fluid <family> { … }`: its body read through `schema`, accumulating onto it. */
-function fluidFamily<O extends FluidConfig>(
-	family: "text" | "spacing",
-	schema: OptionSchema<O>,
-): DirectiveVariant {
-	return {
-		about: `fluid ${family}`,
-		body: { grammar: FLAT_ENTRIES, removals: false, utilityBlocks: null },
-		keys: "options",
-		resolve: ({ theme, entries, report }) => {
-			const target: FluidConfig = { ...theme.familyFluid[family] };
-			theme.familyFluid = { ...theme.familyFluid, [family]: target };
-			return applyFluidBody(target, schema, entries, family, report);
-		},
-	};
-}
+/** A family's own range, as the theme holds it. */
+const familyRange = (family: FluidFamily): ThemeSlot<FluidConfig> => ({
+	get: (theme) => theme.familyFluid[family],
+	set: (theme, range) => {
+		theme.familyFluid = { ...theme.familyFluid, [family]: range };
+	},
+});
+
+/** Each family's body: the text family takes no multiplier. */
+const FAMILY_BODY: Readonly<Record<FluidFamily, Resolve>> = {
+	text: fluidBody(familyRange("text"), FLUID_TEXT, "text"),
+	spacing: fluidBody(familyRange("spacing"), FLUID_FAMILY, "spacing"),
+};
 
 /**
- * The prelude keywords of `@fluid`: the families with a range of their own.
- * Any other prelude names a range ({@link resolveFluid}).
+ * The prelude keywords of `@fluid`: the families with a range of their own,
+ * `@fluid <family> { … }`. Any other prelude names a range
+ * ({@link NAMED_FLUID_RANGE}).
  */
-export const FLUID_PRELUDES = {
-	text: fluidFamily("text", FLUID_TEXT),
-	spacing: fluidFamily("spacing", FLUID_FAMILY),
-} as const satisfies Readonly<Record<string, DirectiveVariant>>;
+export const FLUID_PRELUDES: Readonly<Record<string, DirectiveVariant>> = Object.fromEntries(
+	FLUID_FAMILIES.map((family): [string, DirectiveVariant] => [
+		family,
+		{ about: `fluid ${family}`, body: OPTIONS_BODY, keys: "options", resolve: FAMILY_BODY[family] },
+	]),
+);
 
 /** Every range a theme holds, by the name {@link labelOf} reads: the global one first. */
 function* fluidRanges(
 	theme: Pick<WritableTheme, "fluid" | "familyFluid" | "fluidRanges">,
 ): Generator<readonly [string, FluidConfig]> {
 	yield ["", theme.fluid];
-	if (theme.familyFluid.text !== undefined) yield ["text", theme.familyFluid.text];
-	if (theme.familyFluid.spacing !== undefined) yield ["spacing", theme.familyFluid.spacing];
+	for (const family of FLUID_FAMILIES) {
+		const range = theme.familyFluid[family];
+		if (range !== undefined) yield [family, range];
+	}
 	yield* Object.entries(theme.fluidRanges);
 }
 

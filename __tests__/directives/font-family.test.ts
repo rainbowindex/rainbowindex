@@ -10,20 +10,20 @@
 
 import { describe, expect, it } from "vitest";
 import { withCode } from "../helpers/diagnostics.js";
-import { nestedSlot, readFontSlots } from "../helpers/directive-bodies.js";
+import { nestedSlot, parseFontBody } from "../helpers/directive-bodies.js";
 
 describe("an @font slot", () => {
 	it("holds the system stack", () => {
-		expect(nestedSlot("system")).toMatchObject({
+		expect(nestedSlot("system", "", "system")).toMatchObject({
 			slot: { kind: "system", slot: "sans" },
 			codes: [],
 		});
 	});
 
 	it("loads a family from a provider", () => {
-		const { slot, codes } = nestedSlot('"Inter" from google');
+		const { slot, codes } = nestedSlot('"Inter" from google', "", "google");
 		expect(codes).toEqual([]);
-		expect(slot).toMatchObject({ slot: "sans", family: "Inter", kind: "google" });
+		expect(slot).toMatchObject({ slot: "sans", family: "Inter" });
 		expect(slot.face.source).toEqual({ kind: "google" });
 	});
 
@@ -31,10 +31,10 @@ describe("an @font slot", () => {
 		const { slot, codes } = nestedSlot(
 			'"Inter", ui-sans-serif, sans-serif from google',
 			"weight: 400 700;",
+			"google",
 		);
 		expect(codes).toEqual([]);
 		expect(slot).toMatchObject({
-			kind: "google",
 			family: "Inter",
 			fallback: ["ui-sans-serif", "sans-serif"],
 		});
@@ -42,13 +42,9 @@ describe("an @font slot", () => {
 	});
 
 	it("is a stack the OS loads when it names no source", () => {
-		const { slot, codes } = nestedSlot('"Inter", ui-sans-serif, sans-serif');
+		const { slot, codes } = nestedSlot('"Inter", ui-sans-serif, sans-serif', "", "manual");
 		expect(codes).toEqual([]);
-		expect(slot).toMatchObject({
-			kind: "manual",
-			family: "Inter",
-			fallback: ["ui-sans-serif", "sans-serif"],
-		});
+		expect([slot.family, slot.fallback]).toEqual(["Inter", ["ui-sans-serif", "sans-serif"]]);
 	});
 });
 
@@ -60,7 +56,7 @@ describe("an @font slot's keywords", () => {
 		['"Inter" FROM google;', { kind: "google", family: "Inter" }],
 		["SYSTEM;", { kind: "system" }],
 	])("reads family: %s", (declarations, slot) => {
-		const read = readFontSlots(`sans { family: ${declarations} }`);
+		const read = parseFontBody(`sans { family: ${declarations} }`);
 		expect(read.codes).toEqual([]);
 		expect(read.slots[0]).toMatchObject(slot);
 	});
@@ -70,8 +66,12 @@ describe("an @font slot's declarations", () => {
 	it("reports a `from <path>` source (RI-1217) and reads the slot as a stack", () => {
 		// The pre-0.5 spelling: a local file is a face entry. The source is
 		// ignored, not guessed at.
-		const { slot, warnings, codes } = nestedSlot('"Satoshi" from "/fonts/satoshi.woff2"');
-		expect(slot).toMatchObject({ family: "Satoshi", kind: "manual" });
+		const { slot, warnings, codes } = nestedSlot(
+			'"Satoshi" from "/fonts/satoshi.woff2"',
+			"",
+			"manual",
+		);
+		expect(slot.family).toBe("Satoshi");
 		expect(codes).toEqual(["RI-1217"]);
 		expect(withCode(warnings, "RI-1217")).toEqual([
 			expect.stringContaining('@font slot "sans" loads from "/fonts/satoshi.woff2"'),
@@ -82,28 +82,28 @@ describe("an @font slot's declarations", () => {
 		// The source is the last top-level word `from`. One inside a `var()`
 		// fallback cut the reference in two: "loads from \"Thing)\"" (RI-1217),
 		// and the family sanitized to `var--f Some`.
-		const { slot, codes } = nestedSlot("var(--f, Some from Thing)");
+		const { slot, codes } = nestedSlot("var(--f, Some from Thing)", "", "reference");
 		expect(codes).toEqual([]);
-		expect(slot).toMatchObject({ kind: "reference", family: "var(--f, Some from Thing)" });
+		expect(slot.family).toBe("var(--f, Some from Thing)");
 	});
 
 	it("reads a quoted `var()` as a family name, which the trust boundary reduces (RI-1217)", () => {
 		// A string is a name in CSS: `"var(--x)"` names a font called var(--x),
 		// and a reference is written bare.
-		const { slot, codes } = nestedSlot('"var(--x)", serif');
+		const { slot, codes } = nestedSlot('"var(--x)", serif', "", "manual");
 		expect(codes).toEqual(["RI-1217"]);
-		expect(slot).toMatchObject({ kind: "manual", family: "var--x", fallback: ["serif"] });
+		expect([slot.family, slot.fallback]).toEqual(["var--x", ["serif"]]);
 	});
 
 	it("says a reduced family is reduced before what its body says (RI-1217)", () => {
-		const { warnings } = nestedSlot('"My Font!!"', "weight: heavy;");
+		const { warnings } = nestedSlot('"My Font!!"', "weight: heavy;", "manual");
 		expect(warnings).toHaveLength(2);
 		expect(warnings[0]).toContain('"My Font!!"');
 		expect(warnings[1]).toContain("heavy");
 	});
 
 	it("reports a family that is nothing a family name can hold (RI-1217)", () => {
-		const { slot, warnings, codes } = nestedSlot('"!!!"', "weight: 400;");
+		const { slot, warnings, codes } = nestedSlot('"!!!"', "weight: 400;", "manual");
 		expect(slot.family).toBe("");
 		expect(codes).toEqual(["RI-1217"]);
 		expect(withCode(warnings, "RI-1217")).toEqual([expect.stringContaining("no font family")]);
@@ -112,7 +112,11 @@ describe("an @font slot's declarations", () => {
 	it("drops a features value that would break out of its declaration (RI-1217)", () => {
 		// An unbalanced quote is the one way a `}` survives brace pairing into a
 		// value: the string runs to its line's end, `}` and all.
-		const { slot, codes } = nestedSlot('"Inter" from google', 'features: "cv11; } :root{--x:y}\n');
+		const { slot, codes } = nestedSlot(
+			'"Inter" from google',
+			'features: "cv11; } :root{--x:y}\n',
+			"google",
+		);
 		expect(slot.features).toBeNull();
 		expect(codes).toEqual(["RI-1217"]);
 	});
@@ -121,14 +125,14 @@ describe("an @font slot's declarations", () => {
 		const { slot, codes } = nestedSlot(
 			'"Satoshi"',
 			'face: url("/f.woff2"); unicode-range: "U+0-FF} .evil{color:red; }\n',
+			"local",
 		);
 		expect(slot.faces[0].unicodeRange).toBeUndefined();
 		expect(codes).toEqual(["RI-1217"]);
 	});
 
 	it("passes a fallback through the family trust boundary", () => {
-		const { slot } = nestedSlot('"Inter", "foo;} .evil { color: red } " from google');
-		expect(slot.kind).toBe("google");
+		const { slot } = nestedSlot('"Inter", "foo;} .evil { color: red } " from google', "", "google");
 		for (const fallback of slot.fallback) expect(fallback).not.toMatch(/[;{}]/);
 	});
 });

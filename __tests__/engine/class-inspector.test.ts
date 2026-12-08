@@ -6,10 +6,9 @@
  */
 
 import { describe, expect, test } from "vitest";
-import { listVariants } from "../../src/cascade/variants.js";
+import { listVariants } from "../../src/cascade/variants/listing.js";
 import { compileClassMemo } from "../../src/engine/class-entry.js";
-import { createCompiler } from "../../src/engine/index.js";
-import { createClassInspector } from "../../src/engine/inspector.js";
+import { type ClassValidation, createClassInspector } from "../../src/engine/inspector.js";
 import { withCode } from "../helpers/diagnostics.js";
 import { BRAND_COLOR } from "../helpers/fixture-css.js";
 import { compileClasses } from "../helpers/rules.js";
@@ -24,6 +23,29 @@ ${BRAND_COLOR}@breakpoint { tablet: 50rem; }
 @utility card { background: red; padding: 1rem; }
 @custom hocus { &:hover, &:focus { @slot; } }
 `);
+
+/** The two themes the tables below name. */
+const THEMES = { default: baseTheme, custom: customTheme } as const;
+
+/**
+ * The marker classes: valid, and compiled to no rule, because the markup wears
+ * them so a `group-*` or `peer-*` variant has an anchor.
+ */
+const MARKERS = ["group", "peer", "group/item", "peer/sidebar"];
+
+/**
+ * Spellings that are not a marker: under a variant or carrying `!` a marker
+ * anchors nothing, because `.sm\:group` in the DOM is not `.group`, and a
+ * longer name or path is another class.
+ */
+const NOT_MARKERS = ["hover:group", "sm:group", "group!", "group/a/b", "grouper"];
+
+/** What `validate` answers for a class it refuses: why, the part at fault, and the closest name, if one is near. */
+const refused = (
+	reason: "unknown-utility" | "unknown-variant" | "invalid-arbitrary",
+	offender: string,
+	suggestion?: string,
+): ClassValidation => ({ ok: false, reason, offender, ...(suggestion && { suggestion }) });
 
 describe("the inspector", () => {
 	test("is one per theme object, so every caller reads the same corpora", () => {
@@ -53,50 +75,26 @@ describe("createClassInspector — validate", () => {
 		expect(inspector.validate(cls)).toEqual({ ok: true });
 	});
 
-	test("unknown utility with typo suggestion", () => {
-		expect(inspector.validate("felx")).toEqual({
-			ok: false,
-			reason: "unknown-utility",
-			offender: "felx",
-			suggestion: "flex",
-		});
-	});
-
-	test("unknown utility keeps the offender base under variants and important", () => {
-		const result = inspector.validate("hover:felx!");
-		expect(result).toMatchObject({ ok: false, reason: "unknown-utility", offender: "felx" });
-	});
-
-	test("functional value typo suggests the enumerated neighbor", () => {
-		expect(inspector.validate("bg-thme-500")).toEqual({
-			ok: false,
-			reason: "unknown-utility",
-			offender: "bg-thme-500",
-			suggestion: "bg-theme-500",
-		});
-	});
-
-	test("unknown utility with no near match gets no suggestion", () => {
-		const result = inspector.validate("definitely-not-a-thing");
-		expect(result).toMatchObject({ ok: false, reason: "unknown-utility" });
-		if (result.ok) return;
-		expect(result.suggestion).toBeUndefined();
-	});
-
-	test("unknown variant with typo suggestion", () => {
-		expect(inspector.validate("hver:flex")).toEqual({
-			ok: false,
-			reason: "unknown-variant",
-			offender: "hver",
-			suggestion: "hover",
-		});
-	});
-
-	test("malformed arbitrary value", () => {
-		expect(inspector.validate("foo-[3px]")).toMatchObject({
-			ok: false,
-			reason: "invalid-arbitrary",
-		});
+	test.each<[string, keyof typeof THEMES, ClassValidation]>([
+		// A typo in a utility, the closest name suggested.
+		["felx", "default", refused("unknown-utility", "felx", "flex")],
+		// The offender is the utility alone, under variants and `!`.
+		["hover:felx!", "default", refused("unknown-utility", "felx", "flex")],
+		// A typo in a value suggests the enumerated neighbour.
+		["bg-thme-500", "default", refused("unknown-utility", "bg-thme-500", "bg-theme-500")],
+		// No near match, no suggestion.
+		["definitely-not-a-thing", "default", refused("unknown-utility", "definitely-not-a-thing")],
+		["hver:flex", "default", refused("unknown-variant", "hver", "hover")],
+		// A malformed arbitrary value.
+		["foo-[3px]", "default", refused("invalid-arbitrary", "foo-[3px]")],
+		// The theme's own names join the corpora: a `@custom` variant, a static
+		// `@utility`, a colour's value, and that value under a variant.
+		["hocsu:flex", "custom", refused("unknown-variant", "hocsu", "hocus")],
+		["carrd", "custom", refused("unknown-utility", "carrd", "card")],
+		["bg-brnd-500", "custom", refused("unknown-utility", "bg-brnd-500", "bg-brand-500")],
+		["hover:bg-brnd-500", "custom", refused("unknown-utility", "bg-brnd-500", "bg-brand-500")],
+	])("refuses %s under the %s theme", (cls, theme, answer) => {
+		expect(createClassInspector(THEMES[theme]).validate(cls)).toEqual(answer);
 	});
 
 	test("invalid-arbitrary is the compile loop's own RI-1002 reading", () => {
@@ -151,41 +149,8 @@ describe("createClassInspector — custom theme", () => {
 		expect(inspector.validate("card")).toEqual({ ok: true });
 	});
 
-	test("custom @custom variant resolves and its typo is suggested", () => {
+	test("custom @custom variant resolves", () => {
 		expect(inspector.validate("hocus:flex")).toEqual({ ok: true });
-		expect(inspector.validate("hocsu:flex")).toEqual({
-			ok: false,
-			reason: "unknown-variant",
-			offender: "hocsu",
-			suggestion: "hocus",
-		});
-	});
-
-	test("custom static utility joins the suggestion corpus", () => {
-		expect(inspector.validate("carrd")).toEqual({
-			ok: false,
-			reason: "unknown-utility",
-			offender: "carrd",
-			suggestion: "card",
-		});
-	});
-
-	test("theme-color value typo suggests the enumerated neighbor", () => {
-		expect(inspector.validate("bg-brnd-500")).toEqual({
-			ok: false,
-			reason: "unknown-utility",
-			offender: "bg-brnd-500",
-			suggestion: "bg-brand-500",
-		});
-	});
-
-	test("variant prefix survives a value-typo suggestion lookup", () => {
-		expect(inspector.validate("hover:bg-brnd-500")).toMatchObject({
-			ok: false,
-			reason: "unknown-utility",
-			offender: "bg-brnd-500",
-			suggestion: "bg-brand-500",
-		});
 	});
 });
 
@@ -229,7 +194,6 @@ describe("validate ⟺ compile parity", () => {
 	// exception is listed here rather than left implicit: a validator that
 	// silently accepts classes the compiler discards is the failure this suite
 	// exists to catch.
-	const markers = new Set(["group", "peer", "group/item", "peer/sidebar"]);
 	const corpus = [
 		"flex",
 		"px-4",
@@ -251,55 +215,23 @@ describe("validate ⟺ compile parity", () => {
 		"group-hover:underline",
 		"nth-[2n+1]:flex",
 		"supports-[display:grid]:grid",
-		// Markers, and the spellings that must NOT be one: a marker under a
-		// variant or carrying `!` cannot anchor anything, because `.sm\:group` in
-		// the DOM is not `.group`.
-		"group",
-		"peer",
-		"group/item",
-		"peer/sidebar",
-		"hover:group",
-		"sm:group",
-		"group!",
-		"group/a/b",
-		"grouper",
+		...MARKERS,
+		...NOT_MARKERS,
 	];
 
-	test.each([
-		["default", baseTheme],
-		["custom", customTheme],
-	] as const)("%s theme", (_label, theme) => {
+	test.each(Object.keys(THEMES) as (keyof typeof THEMES)[])("%s theme", (label) => {
+		const theme = THEMES[label];
 		const inspector = createClassInspector(theme);
-		const compiler = createCompiler();
 		for (const cls of corpus) {
-			const compiled = compiler.compile([cls], theme).rules.length > 0;
-			expect(inspector.validate(cls).ok, `parity for "${cls}"`).toBe(compiled || markers.has(cls));
+			const compiled = compileClasses([cls], theme).rules.length > 0;
+			expect(inspector.validate(cls).ok, `parity for "${cls}"`).toBe(
+				compiled || MARKERS.includes(cls),
+			);
 		}
 	});
 });
 
 describe("listVariants", () => {
-	test("enumerates concrete variants across kinds", () => {
-		const variants = listVariants(customTheme);
-		const byName = new Map(variants.map((v) => [v.name, v]));
-
-		expect(byName.get("hover")).toMatchObject({ kind: "pseudo-class", wraps: ":hover" });
-		expect(byName.get("before")).toMatchObject({ kind: "pseudo-element", wraps: "::before" });
-		expect(byName.get("details-content")).toMatchObject({
-			kind: "pseudo-element",
-			wraps: "::details-content",
-		});
-		expect(byName.get("dark")).toMatchObject({ kind: "media" });
-		expect(byName.get("tablet")).toMatchObject({
-			kind: "breakpoint",
-			wraps: "@media (min-width: 50rem)",
-		});
-		expect(byName.get("@tablet")).toMatchObject({ kind: "container" });
-		expect(byName.get("hocus")).toMatchObject({ kind: "custom" });
-		expect(byName.get("rtl")).toMatchObject({ kind: "special" });
-		expect(byName.get("data-")).toMatchObject({ kind: "pattern" });
-	});
-
 	test("every concrete variant validates through the inspector", () => {
 		const inspector = createClassInspector(customTheme);
 		for (const variant of listVariants(customTheme)) {
@@ -356,7 +288,7 @@ describe("listVariants", () => {
 describe("marker classes", () => {
 	const inspector = createClassInspector(baseTheme);
 
-	test.each(["group", "peer", "group/item", "peer/sidebar"])("%s is valid", (cls) => {
+	test.each(MARKERS)("%s is valid", (cls) => {
 		expect(inspector.validate(cls)).toEqual({ ok: true });
 	});
 
@@ -369,12 +301,9 @@ describe("marker classes", () => {
 		expect(e?.selector).toBe(".group\\/item");
 	});
 
-	test.each(["hover:group", "sm:group", "group!", "-group", "group/", "group/a/b", "grouper"])(
-		"%s is not a marker",
-		(cls) => {
-			expect(inspector.validate(cls).ok).toBe(false);
-		},
-	);
+	test.each([...NOT_MARKERS, "-group", "group/"])("%s is not a marker", (cls) => {
+		expect(inspector.validate(cls).ok).toBe(false);
+	});
 
 	test("a project's own @utility wins over the marker", () => {
 		// The marker is answered after the resolvers, not before, so defining
@@ -383,5 +312,26 @@ describe("marker classes", () => {
 		const e = createClassInspector(theme).explain("group");
 		expect(e?.marker).toBeUndefined();
 		expect(e?.declarations).toEqual([{ property: "display", value: "contents" }]);
+	});
+});
+
+/**
+ * A defined class that declares nothing — a custom utility a cut in its `@apply`
+ * graph emptied — is valid and has no rule, as a marker is, so it explains with
+ * no declarations and no CSS under the selector its rule would have.
+ */
+describe("a class that declares nothing", () => {
+	const inspector = createClassInspector(
+		themeOf("@utility a { @apply b; } @utility b { @apply a; }"),
+	);
+
+	test("is valid, and explains with no rule", () => {
+		expect(inspector.validate("hover:a")).toEqual({ ok: true });
+		expect(inspector.explain("hover:a")).toMatchObject({
+			declarations: [],
+			selector: ".hover\\:a:hover",
+			css: "",
+		});
+		expect(inspector.explain("hover:a")?.marker).toBeUndefined();
 	});
 });

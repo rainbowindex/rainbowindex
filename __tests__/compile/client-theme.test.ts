@@ -9,24 +9,21 @@
  * themes depending on the bundler. These hold all three to the entry's.
  */
 
-import { runPlan } from "../../src/cli/plan.js";
 import { chmodSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { UnpluginBuildContext, UnpluginContext } from "unplugin";
 import { beforeEach, describe, expect, it } from "vitest";
 import { cliContext } from "../../src/cli/context.js";
+import { applyPlan } from "../../src/cli/plan.js";
 import { planSnapshot } from "../../src/cli/generate-snapshot.js";
-import { clientTheme } from "../../src/compile/client-theme.js";
-import { SNAPSHOT_IDS } from "../../src/integrations/snapshot-module.js";
-import { unpluginFactory } from "../../src/integrations/unplugin.js";
+import { clientTheme, readProjectEntry } from "../../src/compile/client-theme.js";
 import { forgetProjects, nodeReading } from "../../src/project/project.js";
 import { captureTerminal } from "../helpers/console.js";
 import { BRAND_COLOR } from "../helpers/fixture-css.js";
 import { dependency } from "../helpers/package-layout.js";
-import { ACTIVATE, entry, testProject, write } from "../helpers/test-project.js";
-import { resolvedConfig, vitePlugin } from "../helpers/vite.js";
+import { entry, testProject, write } from "../helpers/test-project.js";
 import { throwsDiagnostic } from "../helpers/diagnostics.js";
+import { configuredPlugin, unpluginSnapshot } from "../helpers/vite.js";
 
 let dir: string;
 
@@ -54,36 +51,6 @@ async function published(files: readonly string[]): Promise<unknown[]> {
 	for (const file of files) await import(pathToFileURL(file).href);
 	const { published } = (await import(pathToFileURL(stub).href)) as { published: unknown[] };
 	return published;
-}
-
-/** The unplugin adapter's virtual module, loaded as a bundler loads it, with what it declares heard. */
-async function unpluginSnapshot(watched: string[] = []): Promise<string> {
-	const adapter = unpluginFactory({ cwd: dir }, { framework: "esbuild", versions: {} });
-	if (Array.isArray(adapter)) throw new Error("the adapter is one plugin");
-	const hook = adapter.load;
-	const load = typeof hook === "function" ? hook : hook?.handler;
-	if (load === undefined) throw new Error("the adapter has no load hook");
-	// The bundler's plugin context, as far as the hook may reach into it.
-	const context: UnpluginBuildContext & UnpluginContext = {
-		addWatchFile: (file) => {
-			watched.push(file);
-		},
-		getWatchFiles: () => watched,
-		emitFile: () => {
-			throw new Error("the snapshot module emits no file");
-		},
-		parse: () => {
-			throw new Error("the snapshot module parses nothing");
-		},
-		error: (message) => {
-			throw new Error(String(message));
-		},
-		warn: () => {},
-	};
-	const loaded = await load.call(context, SNAPSHOT_IDS.unplugin.resolvedId);
-	const code = typeof loaded === "string" ? loaded : loaded?.code;
-	if (code === undefined) throw new Error("the adapter loaded no snapshot module");
-	return code;
 }
 
 const out = captureTerminal();
@@ -115,18 +82,10 @@ describe("the client theme", () => {
 	});
 
 	it("is what generate-snapshot writes, and what both bundler integrations publish", async () => {
-		await runPlan(
-			planSnapshot,
-			{ output: "snapshot.ts", dryRun: false },
-			cliContext(dir, { stdio: out }),
-		);
-		const unplugin = await unpluginSnapshot();
-		// Vite's own order: the config, then its resolution, before any other hook.
-		const vite = vitePlugin();
-		await vite.config({ root: dir });
-		await vite.configResolved(resolvedConfig(dir));
-		const fromVite = await vite.load(SNAPSHOT_IDS.vite.resolvedId);
-		if (fromVite === null) throw new Error("the Vite plugin loaded no snapshot module");
+		const context = cliContext(dir, { stdio: out });
+		await applyPlan(await planSnapshot({ output: "snapshot.ts" }, context), context);
+		const { code: unplugin } = await unpluginSnapshot(dir);
+		const fromVite = await (await configuredPlugin(dir)).snapshot();
 
 		const [cli, ...others] = await published([
 			join(dir, "snapshot.ts"),
@@ -152,11 +111,11 @@ describe("the client theme", () => {
 	it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
 		"stops with RI-1605 when the entry it names is there and is not readable",
 		() => {
-			write(dir, "src/locked.css", ACTIVATE);
+			write(dir, "src/locked.css", entry());
 			chmodSync(join(dir, "src/locked.css"), 0o000);
 			try {
 				expect(() => clientTheme(nodeReading(dir, { named: "src/locked.css" }))).toThrow(
-					throwsDiagnostic("RI-1605", "couldn't be read"),
+					throwsDiagnostic("RI-1605", "is there and couldn't be opened"),
 				);
 			} finally {
 				chmodSync(join(dir, "src/locked.css"), 0o644);
@@ -167,10 +126,17 @@ describe("the client theme", () => {
 	it("declares the files it rests on to a bundler that watches only what it is told", async () => {
 		write(dir, "src/tokens.css", "@text { xl: 1.25rem, 1.5; }\n");
 		write(dir, "src/index.css", entry(`@import "./tokens.css";\n${BRAND_COLOR}`));
-		const watched: string[] = [];
-		await unpluginSnapshot(watched);
+		const { watched } = await unpluginSnapshot(dir);
 		expect(watched).toContain(join(dir, "src/index.css"));
 		expect(watched).toContain(join(dir, "src/tokens.css"));
 		expect(watched).not.toContain(join(dir, "src/legacy.css"));
+	});
+
+	it("rests on the files its entry read, before the entry is analyzed", () => {
+		write(dir, "src/tokens.css", "@text { xl: 1.25rem, 1.5; }\n");
+		write(dir, "src/index.css", entry(`@import "./tokens.css";\n${BRAND_COLOR}`));
+		const { files } = readProjectEntry(nodeReading(dir));
+		expect(files).toEqual([join(dir, "src/index.css"), join(dir, "src/tokens.css")]);
+		expect(clientTheme(nodeReading(dir)).files).toEqual(files);
 	});
 });

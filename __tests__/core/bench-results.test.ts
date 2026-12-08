@@ -1,44 +1,33 @@
 /**
- * The results the bench records: rows that each say what they were measured
- * under, in the files `bench/src/results.mjs` names, and the table rendered from
- * them (`bench/src/table.mjs`).
+ * What the bench makes of what it measured: the cold sample a run keeps
+ * (`bench/src/run.mjs`), the rows it records, each saying what it was measured
+ * under, in the files `bench/src/results.mjs` names, the table rendered from
+ * them (`bench/src/table.mjs`), and a profile's self times
+ * (`bench/src/profile.mjs`).
  */
 
+import type { Profiler } from "node:inspector";
 import { describe, expect, it } from "vitest";
-import type { BenchRow } from "../../bench/src/protocol.mjs";
-import { phaseTasks, rowTasks, SCENARIOS, TIMED_PHASES } from "../../bench/src/protocol.mjs";
-import { staleTables } from "../../bench/src/record.mjs";
-import {
-	asJson,
-	cliRowsFile,
-	isTable,
-	LATEST,
-	latestRows,
-	renderedTables,
-	rowDays,
-	rowsFile,
-	tableFile,
-} from "../../bench/src/results.mjs";
-import { renderMarkdown } from "../../bench/src/table.mjs";
+import { ENGINES } from "../../bench/src/engines/index.mjs";
+import { asJson } from "../../bench/src/format.mjs";
+import { selfTimes } from "../../bench/src/profile.mjs";
+import type { BenchRow, ColdResult } from "../../bench/src/protocol.mjs";
+import { rowTasks, SCENARIOS } from "../../bench/src/protocol.mjs";
+import { cliRowsFile, latestRows, rowsFile, tableFile } from "../../bench/src/results.mjs";
+import { fastestCold } from "../../bench/src/run.mjs";
+import { renderMarkdown, SCENARIO_COLUMNS } from "../../bench/src/table.mjs";
 
 const LATENCY = { meanMs: 12, medianMs: 12, p99Ms: 12, samples: 1, rmeMs: 0 };
 
-/** A results row, as `run.mjs` folds a cold sample and its timed phases into one. */
-function row(
-	engine: BenchRow["engine"],
-	size: BenchRow["size"],
-	coldMs: number,
-	overrides: Partial<BenchRow> = {},
-): BenchRow {
+/** One cold sample as a measurement reports it: `overrides` over a 1k tree's. */
+function coldResult(overrides: Partial<ColdResult> = {}): ColdResult {
 	return {
-		date: "2026-10-30",
-		coldRuns: 3,
-		env: { node: "22.12.0", platform: "darwin", arch: "arm64", cpu: "M1", cpus: 8 },
-		engine,
-		label: engine,
+		engine: "unocss",
+		label: "UnoCSS",
 		version: "1.0.0",
-		size,
-		coldMs,
+		size: "1k",
+		phase: "cold",
+		coldMs: 90,
 		files: 1000,
 		sourceBytes: 2048,
 		cssBytes: 1,
@@ -46,10 +35,40 @@ function row(
 		covered: 10,
 		coverageOf: 10,
 		maxRssKb: 2048,
+		...overrides,
+	};
+}
+
+/** A results row, as `run.mjs` folds a cold sample and its tiers' scenarios into one. */
+function row(
+	engine: BenchRow["engine"],
+	size: BenchRow["size"],
+	coldMs: number,
+	overrides: Partial<BenchRow> = {},
+): BenchRow {
+	const { phase: _phase, ...cold } = coldResult({ engine, label: engine, size, coldMs });
+	return {
+		...cold,
+		date: "2026-10-30",
+		coldRuns: 3,
+		env: { node: "22.12.0", platform: "darwin", arch: "arm64", cpu: "M1", cpus: 8 },
 		tasks: Object.fromEntries(SCENARIOS.map(({ task }) => [task, LATENCY])) as BenchRow["tasks"],
 		...overrides,
 	};
 }
+
+describe("a run's cold sample", () => {
+	it("is the fastest of the runs, without its phase", () => {
+		const { phase: _phase, ...fastest } = coldResult({ coldMs: 80, maxRssKb: 3 });
+		expect(
+			fastestCold([
+				coldResult({ coldMs: 90, maxRssKb: 1 }),
+				coldResult({ coldMs: 80, maxRssKb: 3 }),
+				coldResult({ coldMs: 85, maxRssKb: 2 }),
+			]),
+		).toEqual(fastest);
+	});
+});
 
 describe("the bench's rows", () => {
 	it("keep the last measurement of each pair, smallest size first and engines in table order", () => {
@@ -101,17 +120,11 @@ describe("the bench's rows", () => {
 		expect(markdown).toContain("70.0%");
 	});
 
-	it("hold every scenario's task, each measured by its own phase", () => {
+	it("hold exactly every scenario's task", () => {
 		const all = Object.fromEntries(SCENARIOS.map(({ task }) => [task, LATENCY]));
-		for (const phase of TIMED_PHASES) {
-			const own = SCENARIOS.filter((scenario) => scenario.phase === phase);
-			expect(() =>
-				phaseTasks(phase, Object.fromEntries(own.map(({ task }) => [task, LATENCY]))),
-			).not.toThrow();
-			expect(() => phaseTasks(phase, all), phase).toThrow(`the ${phase} phase ran`);
-		}
 		expect(rowTasks(all)).toEqual(all);
 		expect(() => rowTasks({ scan: LATENCY })).toThrow("rebuild-watched");
+		expect(() => rowTasks({ ...all, extra: LATENCY })).toThrow("extra");
 	});
 
 	it("fail to render a task they lack, rather than showing an empty cell", () => {
@@ -131,18 +144,21 @@ describe("the bench's table", () => {
 		expect(columns).toContain("Coverage");
 		for (const column of columns) expect(markdown).toContain(`- **${column}** `);
 	});
+
+	it("names every engine in how the watched column is measured", () => {
+		for (const { label, watchedPath } of Object.values(ENGINES)) {
+			expect(SCENARIO_COLUMNS["rebuild-watched"].method).toContain(
+				`${label} through ${watchedPath}`,
+			);
+		}
+	});
 });
 
 describe("a results file", () => {
-	it("is named for what it holds: a day's rows, its CLI rows, its table, or the newest table", () => {
+	it("is named for what it holds: a day's rows, its CLI rows, or its table", () => {
 		expect(rowsFile("2026-10-30")).toBe("2026-10-30.jsonl");
 		expect(cliRowsFile("2026-10-30")).toBe("2026-10-30.cli.jsonl");
 		expect(tableFile("2026-10-30")).toBe("2026-10-30.md");
-		expect(isTable(LATEST)).toBe(true);
-		expect(isTable(tableFile("2026-10-30"))).toBe(true);
-		// Prose that cites a table, and rows, are not tables.
-		expect(isTable("2026-09-07.scanner-decision.md")).toBe(false);
-		expect(isTable(rowsFile("2026-10-30"))).toBe(false);
 	});
 
 	it("is plain JSON with a final newline", () => {
@@ -152,19 +168,26 @@ describe("a results file", () => {
 	});
 });
 
-describe("the committed record", () => {
-	it("renders a table for each day with rows, and the newest again as latest.md", async () => {
-		const days = await rowDays();
-		const tables = await renderedTables();
-		// A checkout with no recorded run has no rows, and so no tables at all.
-		const latest = days.length > 0 ? [LATEST] : [];
-		expect(Object.keys(tables).sort()).toEqual([...days.map(tableFile), ...latest].sort());
-		if (days.length > 0) expect(tables[LATEST]).toBe(tables[tableFile(days.at(-1) ?? "")]);
-	});
-
-	it("holds only tables its rows render to", async () => {
-		// A table edited by hand, or left behind when its rows changed, reads as
-		// a measurement nobody made (`pnpm --filter @rainbowindex/bench bench:record`).
-		expect(await staleTables()).toEqual([]);
+describe("a profile's self times", () => {
+	it("count self time per function, per rebuild, slowest first", () => {
+		const frame = (id: number, functionName: string, url: string): Profiler.ProfileNode => ({
+			id,
+			callFrame: { functionName, url, scriptId: String(id), lineNumber: id, columnNumber: 0 },
+		});
+		const profile: Profiler.Profile = {
+			nodes: [
+				frame(1, "parse", "file:///repo/node_modules/postcss/parse.js"),
+				frame(2, "", "file:///repo/dist/index.mjs"),
+				frame(3, "stop", "node:inspector"),
+			],
+			startTime: 0,
+			endTime: 1000,
+			samples: [1, 2, 1, 3],
+			timeDeltas: [100, 300, 500, 900],
+		};
+		expect(selfTimes([profile, profile], 2)).toEqual([
+			{ name: "parse  node_modules/postcss/parse.js:2", ms: 0.6, samples: 4 },
+			{ name: "(anonymous)  dist/index.mjs:3", ms: 0.3, samples: 2 },
+		]);
 	});
 });

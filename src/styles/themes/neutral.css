@@ -1,11 +1,11 @@
 /*
  * rainbowindex/themes/neutral.css — a complete semantic theme.
  *
- * Rainbow Index ships no scales of its own, on purpose: a token you did not
- * define is a token nobody has to reason about. `rainbowindex/tailwind.css` is
- * one opt-in opposite — Tailwind's names, for a project arriving from there.
- * This is the other, and a different kind of thing: not a scale of literal
- * values (`gray-500`, `text-lg`) but a set of **roles**.
+ * A theme is opt-in: a token you did not define is a token nobody has to
+ * reason about. `rainbowindex/tailwind.css` is one set of scales to opt into —
+ * Tailwind's names, for a project arriving from there. This is another, and a
+ * different kind of thing: not a scale of literal values (`gray-500`,
+ * `text-lg`) but a set of **roles**.
  *
  *   @import "rainbowindex";
  *   @import "rainbowindex/themes/neutral.css";

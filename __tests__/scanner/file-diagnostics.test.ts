@@ -11,14 +11,13 @@
 import { describe, expect, test } from "vitest";
 import { extractClassesFromSource } from "../../src/scanner/class-extraction.js";
 import { MAX_FILE_SIZE } from "../../src/scanner/scan-cache.js";
-import { collectProjectClasses } from "../../src/scanner/sources.js";
 import { MAX_LINE_LENGTH } from "../../src/scanner/token-grammar.js";
-import { collect } from "../../src/report.js";
 import { DiagnosticSink } from "../../src/sink.js";
 import { pastLineLimit, readFile } from "../helpers/candidates.js";
-import { codesOf, messagesOf } from "../helpers/diagnostics.js";
+import { codesOf } from "../helpers/diagnostics.js";
 import { spanText } from "../helpers/spans.js";
 import { testProject, write } from "../helpers/test-project.js";
+import { scanProject } from "./project-scan.js";
 
 describe("a file's diagnostics", () => {
 	test("a problem written twice in a file is reported at each place", () => {
@@ -85,27 +84,25 @@ describe("a file's diagnostics", () => {
 
 		test("is an offset in the file it names, in what a build reports too", () => {
 			// A span with a file is an offset in that file, never in the CSS, so no
-			// `ri-disable-next-line` in the stylesheet reaches it (directives/suppress.ts).
+			// `ri-disable-next-line` in the stylesheet reaches it. `readFile` holds
+			// the build's diagnostics, places included, to the editor's.
 			const content = `\n<i class="${group}"></i>`;
-			const heard = collect();
-			extractClassesFromSource({ path: "/p/a.html", content }, heard);
-			expect(codesOf(heard)).toEqual(["RI-1413"]);
-			const [{ file, span }] = heard.found;
-			expect(file).toBe("/p/a.html");
-			expect(span && content.slice(span[0], span[1])).toBe(group);
+			const { codes, found } = readFile({ path: "/p/a.html", content });
+			expect(codes).toEqual(["RI-1413"]);
+			expect(found[0].file).toBe("/p/a.html");
+			expect(spanText(content, found[0])).toBe(group);
 		});
 	});
 
 	test("are diagnostics made where they were found, for a caller that hands a sink", () => {
+		const input = { path: "/p/src/App.tsx", content: `<div className="bg-[url('a b')] p-2" />` };
 		const sink = new DiagnosticSink();
-		extractClassesFromSource(
-			{ path: "/p/src/App.tsx", content: `<div className="bg-[url('a b')] p-2" />` },
-			sink,
-		);
+		extractClassesFromSource(input, sink);
 		expect(codesOf(sink)).toEqual(["RI-1412"]);
 		// The file each is about is a field: the scan that found it knew it.
 		expect(sink.diagnostics.map(({ file }) => file)).toEqual(["/p/src/App.tsx"]);
-		expect(messagesOf(sink)).toEqual(sink.diagnostics.map(({ message }) => message));
+		// What the sink holds is what a reading of the same file hears, whole.
+		expect(sink.diagnostics).toEqual(readFile(input).found);
 	});
 
 	test("say the dropped long lines first, as the file is read", () => {
@@ -136,13 +133,11 @@ describe("a project scan", () => {
 		const root = testProject({ "package.json": "{}" }, { perTest: true });
 		write(root, "src/App.tsx", `<div className="flex" />`);
 		write(root, "src/Huge.tsx", `"${"x".repeat(MAX_FILE_SIZE + 1)}"`);
-		const silenced = new DiagnosticSink(({ code }) => code === "RI-1405");
-		const { classes } = await collectProjectClasses([], [], root, silenced);
-		expect(classes).toContain("flex");
-		expect(silenced.diagnostics).toEqual([]);
+		const sink = new DiagnosticSink(({ code }) => code === "RI-1405");
+		const silenced = await scanProject(root, [], { sink });
+		expect(silenced.classes).toContain("flex");
+		expect(silenced.codes).toEqual([]);
 
-		const heard = new DiagnosticSink();
-		await collectProjectClasses([], [], root, heard);
-		expect(codesOf(heard)).toEqual(["RI-1405"]);
+		expect((await scanProject(root)).codes).toEqual(["RI-1405"]);
 	});
 });

@@ -12,12 +12,13 @@ import { parseUtility } from "../../src/utilities/parser.js";
 import { TYPOGRAPHY } from "../../src/utilities/typography.js";
 import { DISCARD } from "../../src/report.js";
 import { consoleFromHere } from "../helpers/console.js";
+import { spacing } from "../helpers/emitted.js";
 import { systemSlot } from "../helpers/fonts.js";
 import { riFor } from "../helpers/merge.js";
 import { declsOf, resolveClass } from "../helpers/resolve.js";
 import { emits, everyStatic } from "../helpers/rows.js";
 import { readTheme, themeOf, withFixtures } from "../helpers/theme.js";
-import { STATIC_MONO, VARIABLE_SANS, withFonts } from "../helpers/weight-fonts.js";
+import { STATIC_MONO, VARIABLE_SANS, withFonts } from "./weight-fonts.js";
 
 const theme = withFixtures(["scales", "typography"]);
 
@@ -119,7 +120,7 @@ describe("leading, tracking and indent", () => {
 			["leading-[1.2]", { "line-height": "1.2" }],
 			["tracking-wide", { "letter-spacing": "0.025em" }],
 			["tracking-[0.02em]", { "letter-spacing": "0.02em" }],
-			["indent-4", { "text-indent": "calc(4 * var(--spacing))" }],
+			["indent-4", { "text-indent": spacing("4") }],
 			["indent-px", { "text-indent": "1px" }],
 			["indent-[2ch]", { "text-indent": "2ch" }],
 		],
@@ -303,9 +304,9 @@ describe("the line-height modifier", () => {
 
 		emits(
 			[
-				["leading-6", { "line-height": "calc(6 * var(--spacing))" }],
-				["text-sm/6", { "font-size": "var(--text-sm)", "line-height": "calc(6 * var(--spacing))" }],
-				["text-[20px]/7", { "font-size": "20px", "line-height": "calc(7 * var(--spacing))" }],
+				["leading-6", { "line-height": spacing("6") }],
+				["text-sm/6", { "font-size": "var(--text-sm)", "line-height": spacing("6") }],
+				["text-[20px]/7", { "font-size": "20px", "line-height": spacing("7") }],
 				["leading-px", { "line-height": "1px" }],
 				["text-sm/px", null],
 				["text-sm/zzz", null],

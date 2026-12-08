@@ -1,0 +1,4 @@
+{
+	"mode": "postcss",
+	"note": "A stylesheet that only applies classes, as a CSS module is, naming the entry it expands against with `@reference`. Through the plugin it emits its own rule and, in a `:where(:root)` block that loses to the entry's `:root`, the tokens that rule reads — no preflight, no base, no `:root` of its own. The `@reference` itself contributes nothing and is removed."
+}

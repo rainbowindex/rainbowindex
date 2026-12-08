@@ -9,14 +9,14 @@
  * fallbacks, and the slot options that are emitted as written.
  */
 
-import { CSS_WHITESPACE_CLASS, oneLine, trimCSSWhitespace } from "../chars.js";
+import { asciiLowercase } from "../chars.js";
+import { CSS_WHITESPACE_CLASS, oneLine, trimCSSWhitespace } from "../css/whitespace.js";
 import { wholeCall } from "../css/calls.js";
 import { unquote } from "../css/escape.js";
-import { keyword } from "../css/keywords.js";
 import { firstStop, VALUE_TEXT } from "../css/lexer.js";
 import { CSS_NAME_CLASS } from "../css/names.js";
-import { type Span, splitTopLevel, topLevelCSSWordSpans } from "../css/top-level.js";
-import { type Diagnostic, diagnostic } from "../diagnostics.js";
+import { splitTopLevel, topLevelCSSWordSpans } from "../css/top-level.js";
+import { type Diagnostic, diagnostic, type Span } from "../diagnostics.js";
 import { SAFE_FONT_FAMILY_CHARS, SAFE_FONT_FAMILY_RE } from "../fonts/model.js";
 import type { Report } from "../report.js";
 
@@ -152,8 +152,7 @@ function sanitizeFallbacks(parts: readonly string[], slot: string, report: Repor
 export function isUnsafeCSSValue(value: string): boolean {
 	if (value.includes("\0")) return true;
 	let unbalanced = false;
-	const brace = firstStop(value, 0, "}", {
-		...VALUE_TEXT,
+	const brace = firstStop(value, 0, "}", VALUE_TEXT, undefined, {
 		string: (_start, _end, closed) => {
 			unbalanced ||= !closed;
 		},
@@ -199,7 +198,7 @@ function fromKeyword(stack: string): Span | null {
 	const words = topLevelCSSWordSpans(stack);
 	for (let i = words.length - 2; i > 0; i--) {
 		const [start, end] = words[i];
-		if (keyword(stack.slice(start, end)) === "from") return words[i];
+		if (asciiLowercase(stack.slice(start, end)) === "from") return words[i];
 	}
 	return null;
 }
@@ -243,12 +242,12 @@ export function readPreamble(
 			stack = trimCSSWhitespace(stack.slice(0, at[0]));
 		}
 	}
-	if (provider === undefined && keyword(stack) === "system") return { kind: "system" };
+	if (provider === undefined && asciiLowercase(stack) === "system") return { kind: "system" };
 
 	const raw = splitTopLevel(stack, ",", VALUE_TEXT).map(trimCSSWhitespace);
 	const parts = raw.map((s) => trimCSSWhitespace(unquote(s)));
 	const fallback = sanitizeFallbacks(parts.slice(1), slot, report);
-	const google = provider !== undefined && keyword(provider) === "google";
+	const google = provider !== undefined && asciiLowercase(provider) === "google";
 	if (provider !== undefined && !google) {
 		report.report(
 			diagnostic(

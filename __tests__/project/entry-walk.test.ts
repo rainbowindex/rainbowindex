@@ -1,34 +1,22 @@
 /**
- * The entry lookup's last-resort walk (project/css-entry.ts), once, over
- * whatever lists a folder: an in-memory tree here, the disk in
- * css-files.test.ts, and the stylesheets a host's own file search found
- * (`entryWalk`). One walk, so the disk and a host's list are read in one order.
+ * The entry lookup's last-resort walk, once, over whatever lists a folder: an
+ * in-memory tree here, the disk, and the stylesheets a host's own file search
+ * found (`entryWalk`). One walk, so the disk and a host's list are read in one
+ * order — its policy is held here, and the disk is held to the same walk.
  */
 
 import { describe, expect, it } from "vitest";
-import {
-	CSS_ENTRY_WALK,
-	entryWalkThrough,
-	type FolderLister,
-	listedFolders,
-	walkStylesheets,
-} from "../../src/project/css-entry.js";
+import { CSS_ENTRY_WALK, entryWalkThrough, listedFolders } from "../../src/project/css-entry.js";
+import { type FolderLister, walkStylesheets } from "../../src/project/folders.js";
 import { memoryTree } from "../helpers/memory-tree.js";
 
 /**
  * A tree of files under `/r`, listed a folder at a time, in reverse name order
- * so the walk has to order it; every folder listed is recorded.
+ * so the walk has to order it; `listed` is every folder it was asked for.
  */
-function tree(paths: readonly string[]): { list: FolderLister; listed: string[] } {
+function tree(paths: readonly string[]): { list: FolderLister; listed: readonly string[] } {
 	const files = memoryTree(Object.fromEntries(paths.map((path) => [`/r/${path}`, ""])));
-	const listed: string[] = [];
-	return {
-		list: (folder) => {
-			listed.push(folder);
-			return files.listFolder(folder).reverse();
-		},
-		listed,
-	};
+	return { list: (folder) => files.listFolder(folder).reverse(), listed: files.folders };
 }
 
 /** What the walk yields over `paths`, as paths below `/r`. */
@@ -66,12 +54,24 @@ describe("walkStylesheets", () => {
 			walk([
 				"src/index.css",
 				".hidden.css",
-				"public/theme.css",
-				"node_modules/pkg/theme.css",
+				...["node_modules", "dist", "build", "out", "public", "static", "coverage", "vendor"].map(
+					(folder) => `${folder}/skipped.css`,
+				),
+				"storage/skipped.css",
+				".git/skipped.css",
+				".next/skipped.css",
 				".storybook/preview.css",
 				"src/dist/out.css",
+				"packages/app/node_modules/pkg/skipped.css",
 			]),
 		).toEqual([".hidden.css", "src/index.css"]);
+	});
+
+	it("yields stylesheets and nothing else, `.module.css` included", () => {
+		expect(walk(["index.css", "src/app.module.css", "src/main.tsx", "notes.txt"])).toEqual([
+			"index.css",
+			"src/app.module.css",
+		]);
 	});
 
 	it("descends no further than `maxDepth` folders below the root", () => {

@@ -4,7 +4,7 @@
  * and the prose around them is the table's too.
  */
 
-import { DOCS_ORIGIN } from "../diagnostics.js";
+import { DEFAULT_DOCS_ORIGIN, diagnosticUrl, docsUrl } from "../diagnostics.js";
 import { type CommandHelp, COMMANDS, DEFAULT_COMMAND, SPECS, type Subcommand } from "./commands.js";
 import { type FlagHelp, GLOBAL_FLAGS, HELP_FLAG } from "./flags.js";
 
@@ -80,11 +80,11 @@ Environment variables:
   RI_FETCH_FONTS=0       Disable network requests for Google Fonts metadata (default: enabled)
   RI_OFFLINE=1           Skip network requests: cached font data only, installs printed not run
   RI_DEBUG=1             Enable debug logging
-  RI_DOCS_ORIGIN         Origin for documentation links (default: https://rainbowindex.dev)
+  RI_DOCS_ORIGIN         Origin for documentation links (default: ${DEFAULT_DOCS_ORIGIN})
 
 Diagnostics:
-  Warnings carry [RI-NNNN] codes. One page each: ${DOCS_ORIGIN}/d/RI-1106
-  Full table: ${DOCS_ORIGIN}/docs/diagnostics.md
+  Warnings carry [RI-NNNN] codes. One page each: ${diagnosticUrl("RI-1106")}
+  Full table: ${docsUrl("diagnostics")}
 
 Examples:
   rainbowindex init

@@ -3,49 +3,30 @@
  * (editor/class-checks.ts through editor/session.ts): `classProblems`, the
  * classes an author wrote that compile to nothing and the project's own CSS
  * does not style, and `classConflicts`, the classes a later class of the same
- * list overrides. The shared rows (helpers/class-check-cases.ts) are held here to a
- * session, and to both hosts in host-parity.test.ts; here besides, what each
- * answer is at the edges only a session shows: its fix, a rule under an
- * at-rule, what an author did not write, the helpers it is told to read.
+ * list overrides. The shared rows (helpers/class-check-cases.ts) hold a
+ * session through the published entry, beside the lint rules, in
+ * host-parity.test.ts; here is what each answer is at the edges only a session
+ * shows: its fix, a rule under an at-rule, what an author did not write, the
+ * helpers it is told to read.
  */
 
 import { describe, expect, test } from "vitest";
 import { createEditorSession } from "../../src/editor/session.js";
 import { memoryTree } from "../helpers/memory-tree.js";
-import { ACTIVATE } from "../helpers/test-project.js";
-import { CLASS_CHECK_CASES, type Flagged } from "../helpers/class-check-cases.js";
+import { spanned } from "../helpers/spans.js";
+import { entry } from "../helpers/test-project.js";
 
-const THEME = `${ACTIVATE}.card { border: 0; }\n@media (width > 1px) { .panel { margin: 0; } }\n`;
+const THEME = entry(".card { border: 0; }\n@media (width > 1px) { .panel { margin: 0; } }\n");
 
 const session = createEditorSession({ css: THEME });
 
 /** A `.tsx` file whose one element carries `classes`. */
 const markup = (classes: string) => `export const V = () => <div className="${classes}" />;`;
 
-describe("the shared rows", () => {
-	test.each(CLASS_CHECK_CASES)("$name", ({ entry, files = {}, classes, ignore, ...said }) => {
-		const tree = memoryTree(
-			Object.fromEntries(Object.entries(files).map(([path, text]) => [`/p/${path}`, text])),
-			{ root: "/p" },
-		);
-		const row = createEditorSession({
-			css: `${ACTIVATE}${entry ?? ""}`,
-			cssPath: "/p/index.css",
-			resolveImport: tree.resolve,
-		});
-		const source = markup(classes);
-		const options = ignore === undefined ? {} : { ignore };
-		const flagged = (found: { candidate: { start: number; end: number }; message: string }) =>
-			[source.slice(found.candidate.start, found.candidate.end), found.message] as Flagged;
-		expect(row.classProblems(source, "/p/view.tsx", options).map(flagged)).toEqual(said.problems);
-		expect(row.classConflicts(source, "/p/view.tsx", options).map(flagged)).toEqual(said.conflicts);
-	});
-});
-
 /** Each problem as `written: message`, and its fix applied, where it has one. */
 function problems(source: string, ignore?: readonly string[]) {
 	return session.classProblems(source, "view.tsx", ignore ? { ignore } : {}).map((problem) => ({
-		written: source.slice(problem.candidate.start, problem.candidate.end),
+		written: spanned(source, problem.candidate),
 		reason: problem.reason,
 		offender: problem.offender,
 		fixed:
@@ -141,7 +122,7 @@ describe("EditorSession.classProblems", () => {
 	test("forgets the classes an imported stylesheet styles with the analysis", () => {
 		const tree = memoryTree({ "/p/parts.css": ".legend { color: red; }" }, { root: "/p" });
 		const imported = createEditorSession({
-			css: `${ACTIVATE}@import "./parts.css";\n`,
+			css: entry('@import "./parts.css";\n'),
 			cssPath: "/p/index.css",
 			resolveImport: tree.resolve,
 		});

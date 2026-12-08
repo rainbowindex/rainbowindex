@@ -4,51 +4,52 @@
  * what the body reported beside what it read, so a test asserts the codes it
  * expects rather than collecting them into a list of its own.
  *
- * The resolver reads a body through its registry row: `readDirectiveBody`
- * strips and scans it once by the row's grammar, lifts its utility blocks and
- * takes its removals out, and the row's reader gets the rest. These wrappers
- * read a body through that same function and the same row, so a test reads a
- * body exactly as the resolver does, minus the merge — which is why they live
- * beside the tests rather than in `src/`, where nothing reads a body in
- * isolation.
+ * A body is read as the resolver reads one: `readDirective` settles the
+ * directive against its registry row and reads its body by the row's grammar —
+ * scanned once, its utility blocks lifted, its removals taken out — and the
+ * row's reader gets the rest. What is left out is the merge into a theme.
  *
  * Beside the readers are the forms the `@font` and `@color` suites share: one
- * slot in the nested form ({@link nestedSlot}), one colour of a body
- * ({@link colorOf}), and the two texts a colour value reads into, a name's
- * variable ({@link stop}) and an `/alpha` mix ({@link mixed}).
+ * slot in the nested form ({@link nestedSlot}), and one colour of a body
+ * ({@link colorOf}).
  */
 
-import { readDirectiveText } from "../../src/css/comments.js";
 import { readAnimateBody } from "../../src/directives/animate.js";
 import { readColorBody } from "../../src/directives/color.js";
 import { finishColors, finishedColors } from "../../src/directives/color-entry-value.js";
 import { keyValueEntries } from "../../src/directives/entries/policy.js";
 import { readFontBody } from "../../src/directives/font.js";
-import {
-	type DirectiveSpec,
-	isEntriesBody,
-	type Removal,
-} from "../../src/directives/foundation.js";
+import type { Removal } from "../../src/directives/foundation.js";
 import type { DirectiveType } from "../../src/directives/names.js";
-import { DIRECTIVES } from "../../src/directives/registry.js";
-import type { BodyReport } from "../../src/directives/report.js";
-import { readDirectiveBody } from "../../src/directives/body.js";
-import { collect } from "../../src/report.js";
-import type { ColorDefinition } from "../../src/theme/colors.js";
+import { type DirectiveReading, readDirective } from "../../src/directives/reading.js";
+import type { FontSlot } from "../../src/fonts/model.js";
+import type { ColorDefinition } from "../../src/theme/color/colors.js";
 import type { AnimationDefinition } from "../../src/theme/resolved-theme.js";
-import { type Heard, heard } from "./diagnostics.js";
-import { type SlotView, view } from "./fonts.js";
+import { type Heard, type Hearing, hearing, type Said } from "./diagnostics.js";
+import { type SlotArm, slotOf } from "./fonts.js";
+
+/** What reading a body gave: what its row's reader made of the entries, and the names it removes. */
+interface ReadBody<T> {
+	readonly read: T;
+	readonly removals: readonly Removal[];
+}
 
 /**
- * A body's entries and the names it removes, read as the resolver reads the
- * directive's, and the list what it reports goes into.
+ * `body` read as the resolver reads `@type { body }`, handed to `read` as the
+ * row's reader takes it, with what both reported.
  */
-function readBody(type: DirectiveType, body: string) {
-	const row: DirectiveSpec = DIRECTIVES[type];
-	if (!isEntriesBody(row.body)) throw new Error(`@${type}'s body is not entries.`);
-	const said = collect();
-	const report: BodyReport = { directive: type, keys: row.keys, report: said.report };
-	return { report, said, ...readDirectiveBody(row.body, readDirectiveText(body, 0), report) };
+function readBody<T>(
+	type: DirectiveType,
+	body: string,
+	read: (reading: DirectiveReading) => T,
+): Hearing<ReadBody<T>> {
+	return hearing((report) => {
+		const reading = readDirective({ type, body }, report);
+		if (reading === null || reading.spec.body.kind !== "entries") {
+			throw new Error(`@${type}'s body is not entries.`);
+		}
+		return { read: read(reading), removals: reading.removals };
+	});
 }
 
 /**
@@ -60,9 +61,10 @@ function readBody(type: DirectiveType, body: string) {
 export function parseAnimateBody(
 	body: string,
 ): { animations: Record<string, AnimationDefinition>; removals: readonly Removal[] } & Heard {
-	const { report, said, entries, removals } = readBody("animate", body);
-	const animations = readAnimateBody(entries, report);
-	return { animations, removals, ...heard(said) };
+	const { value, warnings, codes } = readBody("animate", body, ({ entries, report }) =>
+		readAnimateBody(entries, report),
+	);
+	return { animations: value.read, removals: value.removals, warnings, codes };
 }
 
 /**
@@ -75,10 +77,12 @@ export function parseAnimateBody(
 export function parseColorBody(
 	body: string,
 ): { colors: Record<string, ColorDefinition>; removals: readonly Removal[] } & Heard {
-	const { report, said, entries, removals } = readBody("color", body);
-	const palette = { colors: readColorBody(entries, report) };
-	finishColors(palette, () => {});
-	return { colors: finishedColors(palette.colors), removals, ...heard(said) };
+	const { value, warnings, codes } = readBody("color", body, ({ entries, report }) => {
+		const palette = { colors: readColorBody(entries, report) };
+		finishColors(palette, () => {});
+		return finishedColors(palette.colors);
+	});
+	return { colors: value.read, removals: value.removals, warnings, codes };
 }
 
 /** The colour one `@color` entry reads as, and what reading its body reported. */
@@ -87,37 +91,40 @@ export function colorOf(body: string, name: string) {
 	return { color: colors[name], codes };
 }
 
-/** A colour a value names by its stop or its name, as a value reads it: the colour's variable. */
-export const stop = (name: string) => `var(--color-${name})`;
-
-/** `color` at `percent` opacity, as a value reads an `/alpha` after it. */
-export const mixed = (color: string, percent: number) =>
-	`color-mix(in oklab, ${color} ${percent}%, transparent)`;
-
 /**
- * One `@font` body: its slots, and what it reported. A `name: initial` at the
- * top of the body is reported and dropped here as the resolver reports and
- * drops it — a slot is not removed, only redefined — so the reader sees what
- * the resolver hands it.
+ * One `@font` body: its slots, each the arm the parser built — read one with
+ * `slotOf(slot, kind)` (fonts.ts), which fails on the kind, named — and what
+ * it reported. A `name: initial` at the top of the body is reported and
+ * dropped here as the resolver reports and drops it — a slot is not removed,
+ * only redefined — so the reader sees what the resolver hands it.
  */
-export function readFontSlots(body: string): { slots: SlotView[] } & Heard {
-	const { report, said, entries } = readBody("font", body);
-	const slots = readFontBody(entries, report).map(view);
-	return { slots, ...heard(said) };
+export function parseFontBody(body: string): { readonly slots: FontSlot[] } & Said {
+	const { value, ...said } = readBody("font", body, ({ entries, report }) =>
+		readFontBody(entries, report),
+	);
+	return { slots: value.read, ...said };
 }
 
 /**
- * One `sans` slot in the nested form, and what reading it reported. `family`
- * is the slot's family, and may end in `from google`; `body` is the rest of
- * its declarations.
+ * One `sans` slot in the nested form, read as the `kind` arm — failing on the
+ * kind, named, when it is another — and what reading it reported. `family` is
+ * the slot's family, and may end in `from google`; `body` is the rest of its
+ * declarations.
+ *
+ *     const { slot } = nestedSlot("Inter from google", "weight: 100 900;", "google");
+ *     expect(slot.face.weight?.text).toBe("100 900");
  */
-export function nestedSlot(family: string, body = "") {
+export function nestedSlot<K extends FontSlot["kind"]>(
+	family: string,
+	body: string,
+	kind: K,
+): { slot: SlotArm<K> } & Heard {
 	const {
 		slots: [slot],
 		warnings,
 		codes,
-	} = readFontSlots(`sans { family: ${family}; ${body} }`);
-	return { slot, warnings, codes };
+	} = parseFontBody(`sans { family: ${family}; ${body} }`);
+	return { slot: slotOf(slot, kind), warnings, codes };
 }
 
 /**
@@ -129,10 +136,8 @@ export function readKeyValues(
 	body: string,
 	directive: DirectiveType = "color",
 ): { entries: Array<[string, string]>; removals: readonly Removal[] } & Heard {
-	const { report, said, entries, removals } = readBody(directive, body);
-	const read = keyValueEntries(entries, report).map(({ key, value }): [string, string] => [
-		key,
-		value,
-	]);
-	return { entries: read, removals, ...heard(said) };
+	const { value, warnings, codes } = readBody(directive, body, ({ entries, report }) =>
+		keyValueEntries(entries, report).map(({ key, value }): [string, string] => [key, value]),
+	);
+	return { entries: value.read, removals: value.removals, warnings, codes };
 }

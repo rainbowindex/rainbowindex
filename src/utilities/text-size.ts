@@ -9,7 +9,7 @@ import type { Report } from "../report.js";
 import { parseRemValue } from "../theme/fluid.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
 import { splitModifier } from "../vocabulary/grammar.js";
-import type { OwnValueName } from "../vocabulary/own-value.js";
+import type { OwnValue } from "../vocabulary/own-value.js";
 import { INTEGER_RE } from "../vocabulary/value-types.js";
 import { fluidRamp, rampClamp } from "./fluid.js";
 import { slashValue } from "../vocabulary/rule-text.js";
@@ -22,16 +22,28 @@ import { spacingMultiple } from "./values.js";
 // ---------------------------------------------------------------------------
 
 /**
- * A text line-height modifier (`text-lg/{mod}`): read as `leading-*` reads its
- * value, so `text-lg/7` sets what `leading-7` does — the `@leading` scale, then
- * a spacing multiple — but for `px`, which is a spacing step and not a line
- * height anyone means, and with the arbitrary value spelled as after a `/`
- * ({@link slashValue}).
+ * The line height a text size's `/modifier` (`text-lg/{mod}`) sets: `lh` is
+ * null where the class has no modifier, and the whole answer is null where the
+ * modifier the author wrote resolves to nothing, which refuses the class.
+ * Falling back to the size's own leading would make `text-lg/zzz`
+ * indistinguishable from `text-lg`, so a typo would silently ship different
+ * typography.
+ *
+ * The modifier reads as `leading-*` reads its value, so `text-lg/7` sets what
+ * `leading-7` does — the `@leading` scale first, so `@leading { 7: 1.75rem; }`
+ * still beats the multiple, then a spacing multiple — but for `px`, which is a
+ * spacing step and not a line height anyone means, and with the arbitrary
+ * value spelled as after a `/` ({@link slashValue}).
  */
-function resolveLineHeightModifier(mod: string, theme: ResolvedTheme): string | null {
-	// Theme first: `@leading { 7: 1.75rem; }` must still beat the multiple.
-	if (Object.hasOwn(theme.leading, mod)) return theme.leading[mod];
-	return spacingMultiple(mod) ?? slashValue(mod);
+function readLineHeight(
+	modifier: string | null,
+	theme: ResolvedTheme,
+): { readonly lh: string | null } | null {
+	if (modifier === null) return { lh: null };
+	const lh = Object.hasOwn(theme.leading, modifier)
+		? theme.leading[modifier]
+		: (spacingMultiple(modifier) ?? slashValue(modifier));
+	return lh === null ? null : { lh };
 }
 
 // ---------------------------------------------------------------------------
@@ -64,38 +76,45 @@ const sortedTextScale = weakMemo((theme: ResolvedTheme): RemSize[] => {
 	return entries;
 });
 
+/**
+ * A size the class states, with its rem value, or null after RI-1501 where the
+ * theme's size is not in rem. Only a stated size is checked: a derived step
+ * comes from the rem-only sorted scale and cannot fail it.
+ */
+function statedSize(
+	name: string,
+	label: string,
+	theme: ResolvedTheme,
+	report: Report,
+): RemSize | null {
+	const rem = parseRemValue(theme.text[name].fontSize);
+	if (rem !== null) return { name, rem };
+	report.report(
+		diagnostic(
+			"RI-1501",
+			`${label} requires a rem-based font size, but "${theme.text[name].fontSize}" isn't in rem. Express the size in rem.`,
+		),
+	);
+	return null;
+}
+
+/**
+ * A fluid font size from `size` — up to `endSize` where the class names one —
+ * with the line height `lh` sets, else the last size's own.
+ */
 function generateFluidText(
 	size: string,
 	endSize: string | null,
-	lhModifier: string | null,
-	theme: ResolvedTheme,
-	report: Report,
+	lh: string | null,
+	{ theme, report }: Pick<UtilityContext, "theme" | "report">,
 ): UtilityResult | null {
 	if (!Object.hasOwn(theme.text, size)) return null;
 	if (endSize !== null && !Object.hasOwn(theme.text, endSize)) return null;
 
 	const label = endSize === null ? `text-fluid-${size}` : `text-fluid-${size}/${endSize}`;
-
-	// A modifier that resolves to nothing makes the whole class invalid.
-	const lh = lhModifier !== null ? resolveLineHeightModifier(lhModifier, theme) : null;
-	if (lhModifier !== null && lh === null) return null;
-
-	// RI-1501 on every *stated* size; a derived step comes from the rem-only
-	// sorted scale and cannot fail this check.
-	const stated = (name: string): RemSize | null => {
-		const rem = parseRemValue(theme.text[name].fontSize);
-		if (rem !== null) return { name, rem };
-		report.report(
-			diagnostic(
-				"RI-1501",
-				`${label} requires a rem-based font size, but "${theme.text[name].fontSize}" isn't in rem. Express the size in rem.`,
-			),
-		);
-		return null;
-	};
-	const named = stated(size);
+	const named = statedSize(size, label, theme, report);
 	if (named === null) return null;
-	const end = endSize === null ? named : stated(endSize);
+	const end = endSize === null ? named : statedSize(endSize, label, theme, report);
 	if (end === null) return null;
 
 	// An explicit pair states both ends of the ramp; a single size keeps the
@@ -134,12 +153,8 @@ function generateFluidText(
  * pair. A trailing segment that is not a theme size is the line-height
  * modifier, like `text-lg/7`.
  */
-export function resolveTextFluid({
-	base: startSize,
-	modifier: rest,
-	theme,
-	report,
-}: UtilityContext): UtilityResult | null {
+export function resolveTextFluid(ctx: UtilityContext): UtilityResult | null {
+	const { base: startSize, modifier: rest, theme } = ctx;
 	let endSize: string | null = null;
 	let lhModifier: string | null = null;
 	if (rest !== null) {
@@ -153,7 +168,8 @@ export function resolveTextFluid({
 			return null;
 		}
 	}
-	return generateFluidText(startSize, endSize, lhModifier, theme, report);
+	const lineHeight = readLineHeight(lhModifier, theme);
+	return lineHeight === null ? null : generateFluidText(startSize, endSize, lineHeight.lh, ctx);
 }
 
 /**
@@ -163,17 +179,13 @@ export function resolveTextFluid({
  * the `text` row's own value beside its colour (roots/contested.ts). Every
  * other value is the colour's.
  */
-export function textSize(own: OwnValueName): UtilityResolver {
+export function textSize(own: OwnValue): UtilityResolver {
 	return (ctx) => {
-		const { base: sizeName, modifier, theme } = ctx;
-		const lh = modifier !== null ? resolveLineHeightModifier(modifier, theme) : null;
-		// A modifier the author wrote and that resolves to nothing invalidates the
-		// whole class — the same rule the fluid path states above. Falling back to
-		// the size's own leading would make `text-lg/zzz` indistinguishable from
-		// `text-lg`, so a typo would silently ship different typography.
-		const modifierFailed = modifier !== null && lh === null;
+		const { base: sizeName, theme } = ctx;
+		const lineHeight = readLineHeight(ctx.modifier, theme);
+		if (lineHeight === null) return null;
+		const { lh } = lineHeight;
 		if (Object.hasOwn(theme.text, sizeName)) {
-			if (modifierFailed) return null;
 			return multi(
 				["font-size", `var(--text-${sizeName})`],
 				["line-height", lh ?? `var(--text-${sizeName}-leading)`],
@@ -183,7 +195,7 @@ export function textSize(own: OwnValueName): UtilityResolver {
 		// overrides (`text-(length:--x)`). Everything else is the colour's: an
 		// unhinted custom property, a hex, a colour function, a CSS colour name.
 		const size = ownCSS(ctx, own);
-		if (size === null || modifierFailed) return null;
+		if (size === null) return null;
 		return lh !== null
 			? multi(["font-size", size], ["line-height", lh])
 			: single("font-size", size);

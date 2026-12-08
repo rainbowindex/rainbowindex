@@ -11,31 +11,30 @@
  * writes.
  *
  *   node src/fixtures.mjs                      # the default sizes, 1k and 10k
- *   node src/fixtures.mjs --sizes=50k          # one size; `node src/fixtures.mjs 50k` too
+ *   node src/fixtures.mjs --sizes=50k          # one size
  *   node src/fixtures.mjs --force --sizes=1k   # regenerate it whatever its manifest says
  */
 
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { between, mulberry32, pick, pickZipf } from "../../scripts/lib/prng.mjs";
 import { isMain } from "../../scripts/lib/repo.mjs";
-import { readOptions, sizesOption } from "./cli.mjs";
+import { flag, readArgs, sizes } from "./cli.mjs";
+import { EDIT_TARGET } from "./edit-target.mjs";
 import { ENGINES } from "./engines/index.mjs";
-import { between, mulberry32, pick, pickZipf } from "./prng.mjs";
-import { asJson } from "./results.mjs";
+import { thousands } from "./format.mjs";
 import {
 	BENCH_ROOT,
-	EDIT_TARGET,
 	inBatches,
-	MANIFEST,
 	readManifest,
 	SIZES,
 	SOURCE_EXTENSIONS,
 	SOURCE_GLOB,
+	writeManifest,
 } from "./tree.mjs";
 import { ARBITRARY, BASE_UTILITIES, VARIANTS } from "./vocabulary.mjs";
 
-/** @typedef {import("./tree.mjs").Manifest} Manifest */
 /** @typedef {import("./tree.mjs").SizeId} SizeId */
 
 const SEED = 0x5eed;
@@ -44,7 +43,13 @@ const SEED = 0x5eed;
  * The modules whose text decides what a tree holds. A tree is keyed on their
  * hash, so changing any of them regenerates it.
  */
-const GENERATOR_INPUTS = ["./fixtures.mjs", "./tree.mjs", "./vocabulary.mjs", "./prng.mjs"];
+const GENERATOR_INPUTS = [
+	"./fixtures.mjs",
+	"./tree.mjs",
+	"./edit-target.mjs",
+	"./vocabulary.mjs",
+	"../../scripts/lib/prng.mjs",
+];
 
 // ---------------------------------------------------------------------------
 // Drawing classes
@@ -264,16 +269,6 @@ async function generatorKey() {
 }
 
 /**
- * Writes a tree's manifest, which `readManifest` reads back.
- *
- * @param {string} dir
- * @param {Manifest} manifest
- */
-async function writeManifest(dir, manifest) {
-	await writeFile(join(dir, MANIFEST), asJson(manifest));
-}
-
-/**
  * Writes a whole tree into `dir`, replacing whatever is there. The drawn files
  * take every slot but the last, which is the edit target's, so a tree holds
  * `count` files.
@@ -323,7 +318,7 @@ export async function prepareTree(dir, count, { force = false } = {}) {
 	for (const { config } of Object.values(ENGINES)) {
 		await writeFile(join(dir, config.name), config.content(SOURCE_GLOB));
 	}
-	await writeFile(join(dir, EDIT_TARGET.path), EDIT_TARGET.baseline);
+	await EDIT_TARGET.restore(dir);
 	return generated;
 }
 
@@ -341,24 +336,30 @@ export async function ensureFixtures(size, options) {
 }
 
 /**
- * Generates the sizes asked for, ahead of a run. They are `--sizes`, as every
- * entry point takes them, or the same list given as positionals.
+ * The fixture trees for `sizes`, ready to read, each reported on a line of its
+ * own as it is generated or found cached: a run generates every tree it needs
+ * before it measures, so no measurement is the one that reports generating it.
+ *
+ * @param {readonly SizeId[]} sizes
+ * @param {{ force?: boolean }} [options]
+ * @returns {Promise<Map<SizeId, string>>} Each size's tree.
  */
-async function main() {
-	const { values, positionals } = readOptions(
-		{ force: { type: "boolean", default: false }, sizes: { type: "string" } },
-		{ positionals: true },
-	);
-	if (positionals.length > 0 && values.sizes !== undefined) {
-		throw new Error("give the sizes as --sizes or as positionals, not both");
-	}
-	const sizes = sizesOption(positionals.length > 0 ? positionals.join(",") : values.sizes);
+export async function prepareSizes(sizes, options) {
+	/** @type {Map<SizeId, string>} */
+	const dirs = new Map();
 	for (const size of sizes) {
-		const result = await ensureFixtures(size, { force: values.force });
+		const { dir, files, generated } = await ensureFixtures(size, options);
 		console.log(
-			`${size}: ${result.files} files ${result.generated ? "generated" : "cached"} in ${result.dir}`,
+			`fixtures ${size}: ${thousands(files)} files ${generated ? "generated" : "cached"}`,
 		);
+		dirs.set(size, dir);
 	}
+	return dirs;
+}
+
+async function main() {
+	const options = readArgs({ force: flag(false), sizes: sizes() });
+	await prepareSizes(options.sizes, { force: options.force });
 }
 
 if (isMain(import.meta.url)) await main();

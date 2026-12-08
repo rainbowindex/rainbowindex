@@ -6,7 +6,7 @@
  * as nothing there. IO-free.
  */
 
-import { type FileMiss, MISSING } from "./file-miss.js";
+import { type FileMissAt, MISSING } from "./file-miss.js";
 import type { AliasMatch } from "./path-aliases.js";
 
 /** A file the resolver found (docs/editor-api.md#reading-imported-files). */
@@ -18,12 +18,15 @@ export interface ImportResolution {
 	fromPackage?: boolean;
 }
 
-/** Why an `@import` names no file the inliner can read: one `null`, and a different fix each. */
+/**
+ * Why an `@import` names no file the inliner can read, a different fix each: a
+ * file's miss, said with the file that was there ({@link FileMissAt}) — a folder
+ * is nothing, since no stylesheet is one — or aliases that matched and named
+ * nothing there.
+ */
 export type ImportMiss =
-	| Extract<FileMiss, { readonly reason: "missing" }>
-	| { readonly reason: "alias"; readonly matches: readonly AliasMatch[] }
-	| { readonly reason: "too-large"; readonly path: string; readonly bytes: number }
-	| { readonly reason: "unreadable"; readonly path: string; readonly message: string };
+	| Exclude<FileMissAt, { readonly reason: "not-a-file" }>
+	| { readonly reason: "alias"; readonly matches: readonly AliasMatch[] };
 
 /**
  * An `@import` specifier as a file, or why there is none; `from` is the

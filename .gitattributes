@@ -6,7 +6,7 @@
 #   - the golden fixtures (`__tests__/golden/fixtures/*/expected.css`), which
 #     are compared against freshly compiled CSS;
 #   - the generated files (`scripts/generators.mjs` lists them), which
-#     `__tests__/generated.test.ts` compares with what their generators write;
+#     `__tests__/core/generated.test.ts` compares with what their generators write;
 #   - `pnpm api`, which splits `public-api.txt` on "\n" and would report every
 #     recorded name as removed or renamed.
 #

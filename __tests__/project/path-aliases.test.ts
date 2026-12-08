@@ -5,14 +5,16 @@
  *
  * The reader is IO-free, so all of this runs it over an in-memory tree: every
  * rule TypeScript applies to a config is asserted without a disk. The Node
- * resolver reading through it, and the configs the frameworks' templates
- * write, are resolve-import.test.ts's.
+ * resolver that reads through it, and the configs the frameworks' templates
+ * write, are held on a disk with that resolver.
  */
 
 import { posix } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type AliasFileReads, createPathAliases } from "../../src/project/path-aliases.js";
+import { expectLinear } from "../helpers/linear.js";
 import { memoryTree } from "../helpers/memory-tree.js";
+import { json, TSCONFIG_SRC_PATHS } from "../helpers/fixture-configs.js";
 
 /** What `specifier`, written in a stylesheet in `fromDir`, maps to in the project at `/p`. */
 function mapped(
@@ -24,18 +26,13 @@ function mapped(
 	return createPathAliases(reads).lookup(specifier, fromDir, { root }).files;
 }
 
-const json = (value: unknown): string => JSON.stringify(value, null, 2);
-
 /** The paths `reads` lists more than once. */
 const readTwice = (reads: readonly string[]): string[] =>
 	reads.filter((path, i) => reads.indexOf(path) !== i);
 
-/** The `paths` a chain's last config holds: `@/*` to `./src/*`. */
-const SRC_PATHS = json({ compilerOptions: { paths: { "@/*": ["./src/*"] } } });
-
 /**
  * A chain of `length` configs, the one at `at(i)` extending the next
- * (`fanOut` times over), and the last holding {@link SRC_PATHS}.
+ * (`fanOut` times over), and the last holding {@link TSCONFIG_SRC_PATHS}.
  */
 function extendsChain(
 	length: number,
@@ -44,7 +41,7 @@ function extendsChain(
 ): Record<string, string> {
 	return Object.fromEntries(
 		Array.from({ length }, (_, i): [string, string] => {
-			if (i === length - 1) return [at(i), SRC_PATHS];
+			if (i === length - 1) return [at(i), TSCONFIG_SRC_PATHS];
 			const next = posix.relative(posix.dirname(at(i)), at(i + 1));
 			const spec = next.startsWith("..") ? next : `./${next}`;
 			return [at(i), json({ extends: fanOut === 1 ? spec : Array(fanOut).fill(spec) })];
@@ -67,10 +64,10 @@ function everyConfig(
 // biome-ignore lint/suspicious/noTemplateCurlyInString: the literal placeholder a config writes.
 const CONFIG_DIR = "${configDir}";
 
-describe("tsconfig paths, read the way TypeScript reads them", () => {
+describe("tsconfig `paths` and `baseUrl`, read the way TypeScript reads them", () => {
 	it("reads targets from the file that declares `paths` when there is no `baseUrl`", () => {
 		const reads = memoryTree({
-			"/p/tsconfig.json": json({ compilerOptions: { paths: { "@/*": ["./src/*"] } } }),
+			"/p/tsconfig.json": TSCONFIG_SRC_PATHS,
 		});
 		expect(mapped(reads, "@/styles/tokens.css")).toEqual(["/p/src/styles/tokens.css"]);
 	});
@@ -92,6 +89,71 @@ describe("tsconfig paths, read the way TypeScript reads them", () => {
 		expect(mapped(reads, "@/x.css", "/q/app", null)).toEqual(["/q/src/styles/x.css"]);
 	});
 
+	it("reads a config's `paths` whatever the BOM a Windows editor saved it with", () => {
+		const reads = memoryTree({
+			"/p/tsconfig.json": `\uFEFF${TSCONFIG_SRC_PATHS}`,
+		});
+		expect(mapped(reads, "@/t.css")).toEqual(["/p/src/t.css"]);
+	});
+
+	it("takes an exact key before a pattern, then the pattern with the longest prefix, the first written on a tie", () => {
+		const reads = memoryTree({
+			"/p/tsconfig.json": json({
+				compilerOptions: {
+					paths: {
+						"*": ["./vendor/*"],
+						"@/*": ["./src/*"],
+						"@/ui/*": ["./packages/ui/*"],
+						"@/ui/button.css": ["./exact.css"],
+						"#a/*": ["./first/*"],
+						"#a/*.css": ["./second/*.css"],
+						"x/*/y/*": ["./two-stars/*"],
+					},
+				},
+			}),
+		});
+		expect(mapped(reads, "@/ui/card.css")).toEqual(["/p/packages/ui/card.css"]);
+		expect(mapped(reads, "@/ui/button.css")).toEqual(["/p/exact.css"]);
+		expect(mapped(reads, "@/styles/a.css")).toEqual(["/p/src/styles/a.css"]);
+		expect(mapped(reads, "#a/x.css")).toEqual(["/p/first/x.css"]);
+		expect(mapped(reads, "pkg/theme.css")).toEqual(["/p/vendor/pkg/theme.css"]);
+		// A key with two stars matches nothing at all, as in TypeScript.
+		expect(mapped(reads, "x/1/y/2")).toEqual(["/p/vendor/x/1/y/2"]);
+	});
+
+	it("lists every target of the key in the order written, the star substituted in the first place it is", () => {
+		const reads = memoryTree({
+			"/p/tsconfig.json": json({
+				compilerOptions: {
+					paths: { "@/*": ["./generated/*", "./src/*", "./fixed.css", "./two/*/and/*"] },
+				},
+			}),
+		});
+		expect(mapped(reads, "@/x.css")).toEqual([
+			"/p/generated/x.css",
+			"/p/src/x.css",
+			"/p/fixed.css",
+			"/p/two/x.css/and/*",
+		]);
+		// A star that matched nothing is not substituted at all — TypeScript's own
+		// reading, which only a file named `*` could satisfy.
+		expect(mapped(reads, "@/")).toEqual([
+			"/p/generated/*",
+			"/p/src/*",
+			"/p/fixed.css",
+			"/p/two/*/and/*",
+		]);
+	});
+
+	it("maps nothing from `baseUrl` alone: a bare specifier stays a package", () => {
+		const reads = memoryTree({
+			"/p/tsconfig.json": json({ compilerOptions: { baseUrl: "./src" } }),
+		});
+		expect(mapped(reads, "styles/tokens.css")).toEqual([]);
+	});
+});
+
+describe("tsconfig `extends`, followed the way TypeScript follows it", () => {
 	it("reads inherited `paths` from the file that declared them", () => {
 		const reads = memoryTree({
 			"/p/tsconfig.json": json({ extends: "./.svelte-kit/tsconfig.json" }),
@@ -119,7 +181,7 @@ describe("tsconfig paths, read the way TypeScript reads them", () => {
 	it("adds `.json` to a relative `extends` that names no file as written", () => {
 		const reads = memoryTree({
 			"/p/tsconfig.json": json({ extends: "./base" }),
-			"/p/base.json": json({ compilerOptions: { paths: { "@/*": ["./src/*"] } } }),
+			"/p/base.json": TSCONFIG_SRC_PATHS,
 		});
 		expect(mapped(reads, "@/x.css")).toEqual(["/p/src/x.css"]);
 	});
@@ -173,29 +235,6 @@ describe("tsconfig paths, read the way TypeScript reads them", () => {
 		expect(mapped(reads, "@/t.css", "/q/src", null)).toEqual(["/p/src/t.css"]);
 	});
 
-	it("merges a config once however many of its bases extend the same one", {
-		timeout: 10_000,
-	}, () => {
-		// Fourteen levels, each extending the next three times over: merged along
-		// every path, this is 3¹⁴ merges, where TypeScript, keeping each extended
-		// config by its path, does fifteen. Every file is read once either way, so
-		// the reads cannot tell the two apart and the time is what is bounded.
-		// The config, then fourteen levels: `/p/tsconfig.json`, `/p/c0.json` … `/p/c13.json`.
-		const reads = memoryTree(
-			extendsChain(15, (i) => (i === 0 ? "/p/tsconfig.json" : `/p/c${i - 1}.json`), 3),
-		);
-		const started = performance.now();
-		expect(mapped(reads, "@/t.css")).toEqual(["/p/src/t.css"]);
-		expect(performance.now() - started, "milliseconds for one lookup").toBeLessThan(2000);
-	});
-
-	it("reads a config's `paths` whatever the BOM a Windows editor saved it with", () => {
-		const reads = memoryTree({
-			"/p/tsconfig.json": `\uFEFF${json({ compilerOptions: { paths: { "@/*": ["./src/*"] } } })}`,
-		});
-		expect(mapped(reads, "@/t.css")).toEqual(["/p/src/t.css"]);
-	});
-
 	it(`reads \`${CONFIG_DIR}\` in an inherited \`baseUrl\` as the folder the lookup started from`, () => {
 		const reads = memoryTree({
 			"/p/node_modules/cfg/tsconfig.json": json({
@@ -209,7 +248,7 @@ describe("tsconfig paths, read the way TypeScript reads them", () => {
 
 	it("follows an `extends` written as an absolute path, or with backslashes", () => {
 		const reads = memoryTree({
-			"/cfg/base.json": json({ compilerOptions: { paths: { "@/*": ["./src/*"] } } }),
+			"/cfg/base.json": TSCONFIG_SRC_PATHS,
 			"/p/tsconfig.json": json({ extends: "/cfg/base.json" }),
 			"/q/config/base.json": json({ compilerOptions: { paths: { "@/*": ["../src/*"] } } }),
 			"/q/tsconfig.json": json({ extends: ".\\config\\base.json" }),
@@ -233,6 +272,30 @@ describe("tsconfig paths, read the way TypeScript reads them", () => {
 			"/p/tsconfig.json": json({ extends: "cfg/configs/next" }),
 		});
 		expect(mapped(reads, "@/t.css")).toEqual(["/p/src/t.css"]);
+	});
+});
+
+describe("the bounds on an `extends` graph", () => {
+	it("merges a config once however many of its bases extend the same one", () => {
+		// `n` levels below the config, each extending the next three times over:
+		// merged along every path, that is 3ⁿ merges, where TypeScript, keeping
+		// each extended config by its path, does n + 1. Every file is read once
+		// either way, so the reads cannot tell the two apart; the cost of a deeper
+		// chain is what does — four times the levels, four times the work.
+		// `/p/tsconfig.json`, then `/p/c0.json` … `/p/c${n - 1}.json`.
+		const chain = (levels: number) =>
+			memoryTree(
+				extendsChain(levels + 1, (i) => (i === 0 ? "/p/tsconfig.json" : `/p/c${i - 1}.json`), 3),
+			);
+		expect(mapped(chain(12), "@/t.css")).toEqual(["/p/src/t.css"]);
+		expectLinear(
+			"a lookup through an `extends` chain that fans out",
+			chain,
+			(reads) => {
+				mapped(reads, "@/t.css");
+			},
+			3,
+		);
 	});
 
 	it("reads nothing from an `extends` cycle twice, and still reads the rest of it", () => {
@@ -298,7 +361,9 @@ describe("tsconfig paths, read the way TypeScript reads them", () => {
 		expect(aliases.lookup("@/x.css", "/p/c0", { root: null }).files).toEqual([]);
 		expect(aliases.lookup("@/x.css", "/p/c1", { root: null }).files).toEqual(fresh);
 	});
+});
 
+describe("tsconfig `references`, and solution-style configs", () => {
 	it("visits each config of a `references` graph that loops once", () => {
 		const reads = memoryTree(
 			everyConfig(["tsconfig", "a", "b", "c", "d", "e"], (_name, all) => ({
@@ -308,62 +373,6 @@ describe("tsconfig paths, read the way TypeScript reads them", () => {
 		);
 		expect(mapped(reads, "@/x.css")).toEqual([]);
 		expect(readTwice(reads.reads), "no file is read twice").toEqual([]);
-	});
-
-	it("takes an exact key before a pattern, then the pattern with the longest prefix, the first written on a tie", () => {
-		const reads = memoryTree({
-			"/p/tsconfig.json": json({
-				compilerOptions: {
-					paths: {
-						"*": ["./vendor/*"],
-						"@/*": ["./src/*"],
-						"@/ui/*": ["./packages/ui/*"],
-						"@/ui/button.css": ["./exact.css"],
-						"#a/*": ["./first/*"],
-						"#a/*.css": ["./second/*.css"],
-						"x/*/y/*": ["./two-stars/*"],
-					},
-				},
-			}),
-		});
-		expect(mapped(reads, "@/ui/card.css")).toEqual(["/p/packages/ui/card.css"]);
-		expect(mapped(reads, "@/ui/button.css")).toEqual(["/p/exact.css"]);
-		expect(mapped(reads, "@/styles/a.css")).toEqual(["/p/src/styles/a.css"]);
-		expect(mapped(reads, "#a/x.css")).toEqual(["/p/first/x.css"]);
-		expect(mapped(reads, "pkg/theme.css")).toEqual(["/p/vendor/pkg/theme.css"]);
-		// A key with two stars matches nothing at all, as in TypeScript.
-		expect(mapped(reads, "x/1/y/2")).toEqual(["/p/vendor/x/1/y/2"]);
-	});
-
-	it("lists every target of the key in the order written, the star substituted in the first place it is", () => {
-		const reads = memoryTree({
-			"/p/tsconfig.json": json({
-				compilerOptions: {
-					paths: { "@/*": ["./generated/*", "./src/*", "./fixed.css", "./two/*/and/*"] },
-				},
-			}),
-		});
-		expect(mapped(reads, "@/x.css")).toEqual([
-			"/p/generated/x.css",
-			"/p/src/x.css",
-			"/p/fixed.css",
-			"/p/two/x.css/and/*",
-		]);
-		// A star that matched nothing is not substituted at all — TypeScript's own
-		// reading, which only a file named `*` could satisfy.
-		expect(mapped(reads, "@/")).toEqual([
-			"/p/generated/*",
-			"/p/src/*",
-			"/p/fixed.css",
-			"/p/two/*/and/*",
-		]);
-	});
-
-	it("maps nothing from `baseUrl` alone: a bare specifier stays a package", () => {
-		const reads = memoryTree({
-			"/p/tsconfig.json": json({ compilerOptions: { baseUrl: "./src" } }),
-		});
-		expect(mapped(reads, "styles/tokens.css")).toEqual([]);
 	});
 
 	it("follows a solution-style config's references in order, to the first that declares `paths`", () => {
@@ -400,10 +409,10 @@ describe("tsconfig paths, read the way TypeScript reads them", () => {
 			}),
 			// `files: []` alongside an `include` of its own is not one either.
 			"/n/tsconfig.json": json({ files: [], include: ["src"], references: [{ path: "./ui" }] }),
-			"/n/ui/tsconfig.json": json({ compilerOptions: { paths: { "@/*": ["./src/*"] } } }),
+			"/n/ui/tsconfig.json": TSCONFIG_SRC_PATHS,
 			// An empty `include` is no files: Nx writes that for a solution.
 			"/x/tsconfig.json": json({ files: [], include: [], references: [{ path: "./app" }] }),
-			"/x/app/tsconfig.json": json({ compilerOptions: { paths: { "@/*": ["./src/*"] } } }),
+			"/x/app/tsconfig.json": TSCONFIG_SRC_PATHS,
 		});
 		expect(mapped(reads, "@/t.css", "/m/apps/web/src", null)).toEqual([]);
 		expect(mapped(reads, "@/t.css", "/n/src", null)).toEqual([]);
@@ -416,7 +425,7 @@ describe("tsconfig paths, read the way TypeScript reads them", () => {
 		const reads = memoryTree({
 			"/p/tsconfig.json": json({ files: [], references: [{ path: "./a" }] }),
 			"/p/a/tsconfig.json": json({ files: [], references: [{ path: "./b" }] }),
-			"/p/a/b/tsconfig.json": json({ compilerOptions: { paths: { "@/*": ["./src/*"] } } }),
+			"/p/a/b/tsconfig.json": TSCONFIG_SRC_PATHS,
 		});
 		expect(mapped(reads, "@/t.css", "/p/src", null)).toEqual([]);
 	});
@@ -424,15 +433,17 @@ describe("tsconfig paths, read the way TypeScript reads them", () => {
 	it("reads a reference that names a folder as that folder's tsconfig.json", () => {
 		const reads = memoryTree({
 			"/p/tsconfig.json": json({ files: [], references: [{ path: "./web" }] }),
-			"/p/web/tsconfig.json": json({ compilerOptions: { paths: { "@/*": ["./src/*"] } } }),
+			"/p/web/tsconfig.json": TSCONFIG_SRC_PATHS,
 		});
 		expect(mapped(reads, "@/x.css")).toEqual(["/p/web/src/x.css"]);
 	});
+});
 
+describe("which config applies to a stylesheet", () => {
 	it("uses the nearest config, so a monorepo app's own `@/*` applies to its own files", () => {
 		const reads = memoryTree({
 			"/m/tsconfig.json": json({ compilerOptions: { paths: { "@/*": ["./packages/shared/*"] } } }),
-			"/m/apps/web/tsconfig.json": json({ compilerOptions: { paths: { "@/*": ["./src/*"] } } }),
+			"/m/apps/web/tsconfig.json": TSCONFIG_SRC_PATHS,
 			"/m/apps/docs/jsconfig.json": json({
 				compilerOptions: { paths: { "@/*": ["./content/*"] } },
 			}),
@@ -458,11 +469,13 @@ describe("tsconfig paths, read the way TypeScript reads them", () => {
 		expect(mapped(reads, "@/x.css")).toEqual([]);
 		expect(mapped(reads, "@/x.css", "/q/src", null)).toEqual(["/q/src/x.css"]);
 	});
+});
 
+describe("what a lookup rests on, and what it keeps", () => {
 	it("reads a config again when a file it rests on changes, and not otherwise", () => {
 		const reads = memoryTree({
 			"/p/tsconfig.json": json({ extends: "./base.json" }),
-			"/p/base.json": json({ compilerOptions: { paths: { "@/*": ["./src/*"] } } }),
+			"/p/base.json": TSCONFIG_SRC_PATHS,
 		});
 		const aliases = createPathAliases(reads);
 		const lookup = () => aliases.lookup("@/x.css", "/p/src", { root: null }).files;
@@ -478,7 +491,7 @@ describe("tsconfig paths, read the way TypeScript reads them", () => {
 		const reads = memoryTree({
 			"/p/rainbowindex.json": json({ aliases: { "~": "src" } }),
 			"/p/tsconfig.json": json({ extends: "./base.json" }),
-			"/p/base.json": json({ compilerOptions: { paths: { "@/*": ["./src/*"] } } }),
+			"/p/base.json": TSCONFIG_SRC_PATHS,
 		});
 		const lookup = createPathAliases(reads).lookup("@/x.css", "/p/src/styles", { root: "/p" });
 		expect([...lookup.restsOn].sort()).toEqual([
@@ -504,7 +517,7 @@ describe("tsconfig paths, read the way TypeScript reads them", () => {
 
 	it("keeps what it first read when the host gives no stamps", () => {
 		const reads = memoryTree({
-			"/p/tsconfig.json": json({ compilerOptions: { paths: { "@/*": ["./src/*"] } } }),
+			"/p/tsconfig.json": TSCONFIG_SRC_PATHS,
 		});
 		const aliases = createPathAliases({ readFile: reads.readFile });
 		expect(aliases.lookup("@/x.css", "/p", { root: null }).files).toEqual(["/p/src/x.css"]);
@@ -535,7 +548,7 @@ describe("what a lookup says about the aliases that matched", () => {
 
 	it("reads css-loader's `~` off before the aliases, so a declared `@/*` answers `~@/`", () => {
 		const reads = memoryTree({
-			"/p/tsconfig.json": json({ compilerOptions: { paths: { "@/*": ["./src/*"] } } }),
+			"/p/tsconfig.json": TSCONFIG_SRC_PATHS,
 		});
 		const lookup = createPathAliases(reads).lookup("~@/t.css", "/p/src", { root: null });
 		expect(lookup.files).toEqual(["/p/src/t.css"]);
@@ -545,7 +558,7 @@ describe("what a lookup says about the aliases that matched", () => {
 	it("reads none of the declared aliases for a scope that asks for none, as Vite's does", () => {
 		const reads = memoryTree({
 			"/p/rainbowindex.json": json({ aliases: { "@": "app" } }),
-			"/p/tsconfig.json": json({ compilerOptions: { paths: { "@/*": ["./src/*"] } } }),
+			"/p/tsconfig.json": TSCONFIG_SRC_PATHS,
 		});
 		const lookup = createPathAliases(reads).lookup("@/t.css", "/p/src", {
 			root: "/p",

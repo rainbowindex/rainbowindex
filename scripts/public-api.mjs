@@ -3,11 +3,11 @@
 /**
  * The public surface of the `rainbowindex` package, written down.
  *
- * A published name is a promise — before 1.0 that a removal is a minor's and is
- * said in the release notes, from 1.0 that it is a major's — and a promise
- * nobody can check is a promise that erodes. Every line of `public-api.txt` is
- * something the package has published; removing or renaming one is a breaking
- * change, and this file is where that stops being a judgement call.
+ * A published name is a promise — that a removal waits for a major and is said
+ * in the release notes — and a promise nobody can check is a promise that
+ * erodes. Every line of `public-api.txt` is something the package has
+ * published; removing or renaming one is a breaking change, and this file is
+ * where that stops being a judgement call.
  *
  * Adding is free and stays free: `--check` fails only on lines that *left*. A new
  * export needs no ceremony, because adding one breaks nobody.
@@ -36,7 +36,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { entryExports } from "./lib/exports.mjs";
 import { emit } from "./lib/generated.mjs";
-import { isMain, ROOT as REPO } from "./lib/repo.mjs";
+import { isMain, ROOT } from "./lib/repo.mjs";
 import { compareCodeUnits, globPattern } from "./lib/text.mjs";
 
 /**
@@ -112,13 +112,15 @@ function entrySurface(subpath, target) {
 			);
 		}
 	}
-	return modules
-		.sort((a, b) => compareCodeUnits(a.where, b.where))
-		.flatMap(({ where, target: file }) => {
-			if (file.endsWith(".mjs")) return exportLines(where, file);
-			if (file.endsWith(".css")) return stylesheetLines(subpath, file);
-			return [];
-		});
+	const sorted = modules.sort((a, b) => compareCodeUnits(a.where, b.where));
+	return {
+		exports: sorted.flatMap(({ where, target: file }) =>
+			file.endsWith(".mjs") ? exportLines(where, file) : [],
+		),
+		stylesheets: sorted.flatMap(({ target: file }) =>
+			file.endsWith(".css") ? stylesheetLines(subpath, file) : [],
+		),
+	};
 }
 
 /**
@@ -134,7 +136,7 @@ function entrySurface(subpath, target) {
  */
 function exportLines(subpath, target) {
 	const entry = target.replace(/^.*\/|\.mjs$/g, "");
-	const source = join(REPO, "src", "entries", `${entry}.ts`);
+	const source = join(ROOT, "src", "entries", `${entry}.ts`);
 	if (!existsSync(source)) {
 		throw new Error(
 			`\`${subpath}\` is published as ${target}, and there is no src/entries/${entry}.ts ` +
@@ -161,7 +163,7 @@ function exportLines(subpath, target) {
  */
 function stylesheetLines(subpath, target) {
 	const pattern = new RegExp(`^${globPattern(target, "([^/]+)")}$`);
-	const lines = readdirSync(join(REPO, "src", "styles"), { recursive: true })
+	const lines = readdirSync(join(ROOT, "src", "styles"), { recursive: true })
 		.sort()
 		.map((path) => pattern.exec(`./dist/${path}`))
 		.filter((match) => match !== null)
@@ -188,81 +190,64 @@ async function directives() {
 	return [...DIRECTIVE_NAMES_SET].sort().map((name) => `directive\t@${name}\t@${name}`);
 }
 
-/** `<kind>\t<where>\t<name>`: the exports, then the stylesheets, then the directives. */
-async function compilerSurface() {
-	const lines = Object.entries(
-		JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")).exports,
-	).flatMap(([subpath, target]) => entrySurface(subpath, target));
+/**
+ * The package's surface, one `<kind>\t<where>\t<name>` line per name: the
+ * exports, then the stylesheets, then the directives.
+ *
+ * @returns {Promise<string[]>}
+ */
+export async function surface() {
+	const entries = Object.entries(
+		JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).exports,
+	).map(([subpath, target]) => entrySurface(subpath, target));
 	return [
-		...lines.filter((line) => line.startsWith("export\t")),
-		...lines.filter((line) => line.startsWith("stylesheet\t")),
+		...entries.flatMap(({ exports }) => exports),
+		...entries.flatMap(({ stylesheets }) => stylesheets),
 		...(await directives()),
 	];
 }
 
 // --------------------------------------------------------------------- the run
 
-/**
- * A package this records, by the directory it is recorded from.
- *
- * @typedef {object} RecordedPackage
- * @property {string} dir
- * @property {() => string[] | Promise<string[]>} surface
- * @property {string} title
- * @property {readonly string[]} notes
- */
-
-/** @type {Record<"rainbowindex", RecordedPackage>} */
-export const PACKAGES = {
-	rainbowindex: {
-		dir: REPO,
-		surface: compilerSurface,
-		title: "The public surface of rainbowindex: `kind<TAB>where<TAB>name`.",
-		notes: [
-			"`export` lines name the subpath a module is imported by, and the condition",
-			"in brackets when it is not `default`: `.[browser]` is what a browser bundle",
-			"imports from `rainbowindex`.",
-			"",
-			"`stylesheet` lines are the files a stylesheet may `@import`, and",
-			"`directive` lines are the `@name`s it may contain. No type system defends",
-			"either, which is exactly why they are written down here.",
-			"",
-		],
-	},
-};
+/** Where the surface is recorded. */
+const RECORD = join(ROOT, "public-api.txt");
 
 /**
- * A package's `public-api.txt`, from its surface.
+ * `public-api.txt`, from the surface.
  *
- * @param {RecordedPackage} pkg
- * @param {readonly string[]} surface
+ * @param {readonly string[]} current
  * @returns {string}
  */
-function render(pkg, surface) {
+function render(current) {
 	const header = [
-		pkg.title,
+		"The public surface of rainbowindex: `kind<TAB>where<TAB>name`.",
 		"",
 		"Generated by scripts/public-api.mjs. A name here has been published, so",
 		"removing or renaming it is a breaking change, listed under `Removed` in the",
 		"changelog. Adding one is free — `--check` only fails on names that left.",
 		"",
-		...pkg.notes,
+		"`export` lines name the subpath a module is imported by, and the condition",
+		"in brackets when it is not `default`: `.[browser]` is what a browser bundle",
+		"imports from `rainbowindex`.",
+		"",
+		"`stylesheet` lines are the files a stylesheet may `@import`, and",
+		"`directive` lines are the `@name`s it may contain. No type system defends",
+		"either, which is exactly why they are written down here.",
+		"",
 		"Regenerate with `pnpm api:update`, and read the diff before you commit it:",
 		"a line that disappears is the whole point of this file.",
 	].map((line) => (line ? `# ${line}` : "#"));
-	return `${[...header, "", ...surface].join("\n")}\n`;
+	return `${[...header, "", ...current].join("\n")}\n`;
 }
 
 /**
- * The lines a package's `public-api.txt` records, or null when it has none.
+ * The lines `public-api.txt` records, or null when there is none.
  *
- * @param {keyof typeof PACKAGES} name
  * @returns {string[] | null}
  */
-export function recordedOf(name) {
-	const snapshot = join(PACKAGES[name].dir, "public-api.txt");
-	if (!existsSync(snapshot)) return null;
-	return readFileSync(snapshot, "utf8")
+export function recorded() {
+	if (!existsSync(RECORD)) return null;
+	return readFileSync(RECORD, "utf8")
 		.split("\n")
 		.filter((l) => l && !l.startsWith("#"));
 }
@@ -299,9 +284,8 @@ function check(recorded, current) {
 		console.error(
 			`${removed.length} published name${removed.length === 1 ? "" : "s"} removed or renamed:\n` +
 				removed.map((l) => `  - ${l.replaceAll("\t", " / ")}`).join("\n") +
-				"\n\nA name that leaves is a breaking change: a minor's before 1.0, a major's\n" +
-				"after, and a `Removed` entry either way. If the removal is deliberate,\n" +
-				"run `pnpm api:update`.",
+				"\n\nA name that leaves is a breaking change: it waits for a major and needs\n" +
+				"a `Removed` entry. If the removal is deliberate, run `pnpm api:update`.",
 		);
 		process.exit(1);
 	}
@@ -313,25 +297,11 @@ function check(recorded, current) {
 }
 
 if (isMain(import.meta.url)) {
-	const { values } = parseArgs({
-		options: {
-			package: { type: "string", default: "rainbowindex" },
-			check: { type: "boolean", default: false },
-		},
-	});
-	const name = values.package;
-	if (!Object.hasOwn(PACKAGES, name)) {
-		console.error(
-			`public-api: --package=${name} is not a package this records: ${Object.keys(PACKAGES).join(" or ")}.`,
-		);
-		process.exit(1);
-	}
-	const key = /** @type {keyof typeof PACKAGES} */ (name);
-	const pkg = PACKAGES[key];
-	const current = await pkg.surface();
-	if (values.check) check(recordedOf(key), current);
+	const { values } = parseArgs({ options: { check: { type: "boolean", default: false } } });
+	const current = await surface();
+	if (values.check) check(recorded(), current);
 	else {
-		emit(new Map([[join(pkg.dir, "public-api.txt"), render(pkg, current)]]), { check: false });
+		emit(new Map([[RECORD, render(current)]]), { check: false });
 		console.log(`public-api.txt: ${current.length} names`);
 	}
 }

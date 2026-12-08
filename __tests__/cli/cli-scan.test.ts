@@ -6,19 +6,19 @@
 
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { cliContext } from "../../src/cli/context.js";
 import { scanFiles } from "../../src/cli/scan.js";
-import { collect } from "../../src/report.js";
-import { optionsFor, parsed } from "../helpers/cli.js";
-import { captureTerminal } from "../helpers/console.js";
-import { throwsDiagnostic } from "../helpers/diagnostics.js";
+import { pastLineLimit } from "../helpers/candidates.js";
+import { captureCommands, optionsFor } from "../helpers/cli.js";
+import { hearing, throwsDiagnostic } from "../helpers/diagnostics.js";
 import { testProject } from "../helpers/test-project.js";
 
-const out = captureTerminal();
+const cli = captureCommands();
 
 /** Run `scan` over the project's `.tsx` files in `root`, as the command line runs it. */
-const scan = (root: string) =>
-	parsed(["scan", "src/**/*.tsx"]).runWith(cliContext(root, { stdio: out }));
+const scan = (root: string) => cli.run(root, ["scan", "src/**/*.tsx"]);
+
+/** A source whose one line is longer than the scan reads: RI-1411. */
+const LONG = { "src/Long.tsx": `const data = "${pastLineLimit()}";\n` };
 
 describe("scanFiles", () => {
 	it("prints one block per file, classes sorted", async () => {
@@ -29,7 +29,7 @@ describe("scanFiles", () => {
 				"src/One.tsx": '<div className="grid" />',
 			}),
 		);
-		expect(out.logs).toEqual([
+		expect(cli.logs).toEqual([
 			"src/App.tsx (2 classes)",
 			"  flex",
 			"  p-4",
@@ -40,22 +40,20 @@ describe("scanFiles", () => {
 	});
 
 	it("prints a scanner warning to stderr, set in under its file", async () => {
-		await scan(testProject({ "src/Long.tsx": `const data = "${"x".repeat(10_001)}";\n` }));
-		expect(out.printedCodes()).toEqual(["RI-1411"]);
-		expect(out.errors[0]).toMatch(/^ {2}\[RI-1411\] /);
+		await scan(testProject(LONG));
+		expect(cli.printedCodes()).toEqual(["RI-1411"]);
+		expect(cli.errors[0]).toMatch(/^ {2}\[RI-1411\] /);
 	});
 
 	it("says each warning through the context's report, with the file it is about", async () => {
-		const root = testProject({ "src/Long.tsx": `const data = "${"x".repeat(10_001)}";\n` });
-		const heard = collect();
-		await scanFiles(
-			optionsFor("scan", { globs: ["src/**/*.tsx"] }),
-			cliContext(root, { report: heard, stdio: out }),
+		const root = testProject(LONG);
+		const { found } = await hearing((report) =>
+			scanFiles(optionsFor("scan", { globs: ["src/**/*.tsx"] }), cli.contextIn(root, { report })),
 		);
-		expect(heard.found.map(({ code, file }) => ({ code, file }))).toEqual([
+		expect(found.map(({ code, file }) => ({ code, file }))).toEqual([
 			{ code: "RI-1411", file: join(root, "src/Long.tsx") },
 		]);
-		expect(out.errors).toEqual([]);
+		expect(cli.errors).toEqual([]);
 	});
 
 	it("reports a glob that matches nothing", async () => {

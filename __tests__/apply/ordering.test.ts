@@ -9,9 +9,15 @@
 import { describe, expect, it } from "vitest";
 import { applyTo } from "../helpers/apply.js";
 import { collapse, ruleBody } from "../helpers/compiled-css.js";
-import { expectInOrder } from "../helpers/rows.js";
-import { ACTIVATE } from "../helpers/test-project.js";
-import { applyRun, markupBody, markupRuleBody, scalesTheme, utilityRule } from "./kit.js";
+import { expectInOrder } from "../helpers/order.js";
+import {
+	applyEntry,
+	BODY_SURFACES,
+	markupBody,
+	markupRuleBody,
+	scalesTheme,
+	utilityRule,
+} from "./kit.js";
 
 // What markup compiles the classes the tables below apply to, under the fixture scales.
 const P2 = markupBody("p-2");
@@ -65,8 +71,8 @@ describe("the rules one @apply emits", () => {
 		"via-background/92 from-background to-transparent",
 	])("put a gradient's via- stop last, wherever it is listed: %s", async (classes) => {
 		const background = "@color { background: oklch(0.978 0 0) / oklch(0.182 0 0); }";
-		const { css, codes } = await applyRun(
-			`${ACTIVATE}${background}\n.fade { @apply bg-linear-to-b ${classes}; }`,
+		const { css, codes } = await applyEntry(
+			`${background}\n.fade { @apply bg-linear-to-b ${classes}; }`,
 		);
 		expect(codes).toEqual([]);
 		const via = markupRuleBody("via-background/92", scalesTheme(background));
@@ -82,18 +88,18 @@ describe("the `all` shorthand in an @apply", () => {
 	it.each(["[all:unset] block w-full", "block w-full [all:unset]"])(
 		"resets first and then applies the rest: %s",
 		async (classes) => {
-			const { css } = await applyRun(`${ACTIVATE}.x { @apply ${classes}; }`);
+			const { css } = await applyEntry(`.x { @apply ${classes}; }`);
 			expect(ruleBody(css, ".x")).toBe(markupRuleBody(["[all:unset]", "block", "w-full"]));
 		},
 	);
 
 	it("resets first inside a nested rule", async () => {
-		const { css } = await applyRun(`${ACTIVATE}.x { iframe { @a [all:unset] block; } }`);
-		expect(collapse(css)).toContain(`iframe { ${markupBody(["[all:unset]", "block"])} }`);
+		const { css } = await applyEntry(".x { iframe { @a [all:unset] block; } }");
+		expect(ruleBody(css, "iframe")).toBe(markupRuleBody(["[all:unset]", "block"]));
 	});
 });
 
-describe("an @apply in an @utility body", () => {
+describe("the order of an @apply in an @utility body", () => {
 	it.each([
 		[
 			"is overridden by a declaration after it",
@@ -193,8 +199,9 @@ describe("the rules several @apply lines of one rule emit", () => {
 			`.card { &:hover { ${UNDERLINE} } &:active { ${STRIKE} } &:focus { padding: 0 } }`,
 		],
 	])("%s", (_name, body, stylesheet, utility) => {
-		expect(expand(`.card { ${body} }`)).toBe(stylesheet);
-		expect(utilityRule("card", scalesTheme(`@utility card { ${body} }`))).toBe(utility);
+		const written = BODY_SURFACES.map(([, surface]) => surface(body));
+		expect(written.map(({ codes }) => codes)).toEqual([[], []]);
+		expect(written.map(({ css }) => collapse(css))).toEqual([stylesheet, utility]);
 	});
 
 	it("put a later line's child-selector rule after an earlier line's variant rule", () => {

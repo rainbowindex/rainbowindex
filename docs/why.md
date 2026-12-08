@@ -30,7 +30,7 @@ There are limits. The build doesn't report a utility it can't resolve: `text-lg`
 
 **Fonts come with metrics.** `@font` generates a local fallback `@font-face` matched to the web font's average glyph width and line metrics, so the page holds its layout while the web font loads. The match is on the average, so a line can still wrap differently. None of the other four do this.
 
-**Nothing ships until you name it.** The package ships 2 scales. `text-lg` doesn't exist until you declare it. That's a cost, since you have to declare things, and it's the point: the stylesheet is your system, not a subset of someone else's defaults.
+**Nothing ships until you name it.** The package ships 3 scales: a neutral palette, a spacing base and an elevation scale of shadows. `text-lg` doesn't exist until you declare it. That's a cost, since you have to declare things, and it's the point: the stylesheet is your system, not a subset of someone else's defaults.
 
 ## The comparison
 
@@ -53,7 +53,7 @@ StyleX doesn't belong in a utility-class comparison, and the table above bends t
 
 ### Tailwind CSS
 
-**Speed.** Tailwind's scanner is a Rust crate shipped as prebuilt binaries. Rainbow Index's is JavaScript. On a 10,000-file codebase, a cold build is 325 ms against 856 ms, about 2.6×. Saving a file costs 42 ms against 138 ms, about 3.3×. Both figures are measured on the path each tool runs, and both come from one recorded run: 2026-09-07, an Apple M4 on Node.js 24.20.0. Read the ratios rather than the milliseconds.
+**Speed.** Tailwind's scanner is a Rust crate shipped as prebuilt binaries. Rainbow Index's is JavaScript. On a 10,000-file codebase, a cold build is 325 ms against 856 ms, about 2.6×. Saving a file costs 42 ms against 138 ms, about 3.3×. Both figures are measured on the path each tool runs, and both come from one run of `pnpm bench`: 2026-09-07, an Apple M4 on Node.js 24.20.0. Read the ratios rather than the milliseconds.
 
 **Ecosystem.** 125.6M weekly downloads against a package nobody has installed yet, 9 years of accumulated answers, an official IntelliSense extension with 14.5M installs and an automated v3 to v4 upgrade codemod.
 

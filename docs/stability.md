@@ -1,40 +1,37 @@
 # Stability
 
-Use this page to decide what you can build on before 1.0, what a minor can break and how you'll find out. Rainbow Index is pre-1.0: 4 minors in a row have removed or changed behavior, and until 1.0 a minor may do it again. Read the `Removed` and `Changed` sections of the [changelog](https://github.com/rainbowindex/rainbowindex/blob/main/CHANGELOG.md) before you upgrade a minor.
+Use this page to decide what you can build on, what a release can change and how you'll find out. Rainbow Index follows [semantic versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0: a removal or a breaking change to anything this page lists as stable waits for a major. Read the `Removed` and `Changed` sections of the [changelog](https://github.com/rainbowindex/rainbowindex/blob/main/CHANGELOG.md) before you upgrade a major.
 
 ```json
 {
 	"dependencies": {
-		"rainbowindex": "~0.7.0"
+		"rainbowindex": "^1.0.0"
 	}
 }
 ```
 
-On a 0.x version, `~0.7.0` and `^0.7.0` are the same range, `>=0.7.0 <0.8.0`. Both take patches and neither takes a minor, so moving to 0.8.0 is a change you make and can read about first. To hold patches still too, write the exact version, `0.7.0`.
+`^1.0.0` is the range `>=1.0.0 <2.0.0`. It takes minors and patches but not a major, so moving to 2.0.0 is a change you make and can read about first. To take patches only, write `~1.0.0`. To hold patches still too, write the exact version, `1.0.0`.
 
 ## What a release can change
 
 | Release | What it can contain |
 | --- | --- |
-| `0.x.0` minor | New features. Removals and behavior changes, each listed under `Removed` or `Changed` in the release notes. |
-| `0.x.y` patch | Fixes only. No removals, no new required configuration. |
+| `x.0.0` major | Removals and breaking changes, each listed under `Removed` or `Changed` in the release notes. |
+| `1.x.0` minor | New features. Nothing this page lists as stable is removed or changes meaning. |
+| `1.x.y` patch | Fixes only. No removals, no new required configuration. |
 
-- **A minor can remove a form outright.** A removal needs no warning release before it, and the release notes are where it says so.
 - **A security fix can remove something in a patch.** It's the one exception to the patch row.
-- **Two older patches broke that row.** 0.4.1 and 0.5.1 each have a `Removed` section in the changelog. No patch has shipped since.
-
-From 1.0, ordinary semver applies: a removal is a major, and this table goes away.
 
 ## How a change reaches you
 
 - **The changelog.** [`CHANGELOG.md`](https://github.com/rainbowindex/rainbowindex/blob/main/CHANGELOG.md) follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), with `Added`, `Changed`, `Deprecated`, `Removed` and `Fixed` sections as they apply. A `Removed` entry names what to use instead, where something replaces what went.
 - **`public-api.txt`.** At the root of the package, it lists each name the JavaScript entry points export, each stylesheet a project may import and each directive a stylesheet may contain. CI fails when a name leaves the code but not the list, so a removal shows up as a deleted line. Compare the file between 2 versions to see what went.
-- **Diagnostics.** Where a form is deprecated before it goes, the warning comes through the diagnostic system, so it reaches you in the build log, in `result.warnings()` and in your editor, not only in the release notes. Before 1.0 a form doesn't have to be deprecated first.
+- **Diagnostics.** Where a form is deprecated before it goes, the warning comes through the diagnostic system, so it reaches you in the build log, in `result.warnings()` and in your editor, not only in the release notes.
 - **Tags.** Releases are tagged, and each tag resolves to a commit on `main`.
 
 ## What's stable
 
-These are the parts an integration, a design system or a migration can code against. Each is covered by tests. A change to any of them comes in a minor, or in a patch for a security fix, and is listed in the release notes.
+These are the parts an integration, a design system or a migration can code against. Each is covered by tests. A breaking change to any of them waits for a major, or comes in a patch for a security fix, and is listed in the release notes.
 
 ### The class grammar
 
@@ -67,7 +64,7 @@ A code can be retired when the condition stops existing, and its number is then 
 | `rainbowindex/eslint` | The same rules as an ESLint flat-config plugin |
 | `rainbowindex/package.json` | Itself |
 
-Adding an entry point is a minor. Removing or repointing one is a minor too, listed under `Removed`. `./themes/*.css` is the only wildcard, and it resolves 1 stylesheet each. A theme reaches `controls.css` and `page.css` through its own relative `@import`s, so the files ship in the package without a path of their own in the map. No other deep path into `dist/` resolves, and reaching a build artifact some other way is unsupported and can break without notice.
+Adding an entry point is a minor. Removing or repointing one is a major, listed under `Removed`. `./themes/*.css` is the only wildcard, and it resolves 1 stylesheet each. A theme reaches `controls.css` and `page.css` through its own relative `@import`s, so the files ship in the package without a path of their own in the map. No other deep path into `dist/` resolves, and reaching a build artifact some other way is unsupported and can break without notice.
 
 ### The editor API
 
@@ -75,11 +72,11 @@ Adding an entry point is a minor. Removing or repointing one is a minor too, lis
 
 - `editorCapabilities` is the roster to feature-detect against. Entries are added as capabilities ship, and an entry is never renamed while the capability exists. Gate on the capability, not on `version`.
 - The roster is typed: `EditorCapability` is its union. Which of its entries aren't a feature is said in [editor-api.md's capability table](editor-api.md#capabilities): what a copy without a changed shape had, and which entry supersedes another.
-- Before 1.0 an entry leaves when what it names is removed, under `Removed`. A host that gated on it falls back as it would on an older copy, so the shape-change entries, which a fallback reads, stay until 1.0.
-- The roster restarts at 1.0. Every 1.0 copy has every 1.0 capability, so a 1.0 host gates on nothing that 1.0 ships. The shape-change and superseded entries are removed then, all together, and the roster holds only what ships after 1.0.
+- An entry leaves only when what it names is removed, which is a major, under `Removed`. A host that gated on it falls back as it would on an older copy.
+- The shape-change and superseded entries stay in the roster through 1.x, so a host's fallback for an older copy keeps reading them.
 - The entry's module graph holds no `node:` import, and a test bundles it for a browser on every run to keep that true.
 
-Some of its surface is kept for hosts that still read an older shape, and goes once nothing needs it. Each one works until it's removed, under `Removed`, and the host that needs it is why it stays:
+Some of its surface is kept for hosts that still read an older shape, and goes once nothing needs it. Each one works until a major removes it, under `Removed`, and the host that needs it is why it stays:
 
 | Kept | Read instead | It goes when |
 | --- | --- | --- |
@@ -89,7 +86,7 @@ See [editor-api.md](editor-api.md).
 
 ### The CLI
 
-Command names, their flags and their exit codes. A new flag is a minor. Changing what an existing flag does is a minor too, listed under `Changed`. Terminal output is prose and isn't a contract, so parse the files a command writes rather than its stdout. See [cli.md](cli.md).
+Command names, their flags and their exit codes, and `rainbowindex.json`: its field names and the icon library values. The file is optional, and a project without one is unaffected. A new flag or field is a minor. Removing one, or changing what an existing one does, is a major, listed under `Removed` or `Changed`. Terminal output is prose and isn't a contract, so parse the files a command writes rather than its stdout. See [cli.md](cli.md).
 
 ## What isn't stable
 
@@ -104,7 +101,7 @@ Command names, their flags and their exit codes. A new flag is a minor. Changing
 
 ### Removed spellings
 
-**What changed.** These spellings no longer take effect. The 0.7.0 changelog said the deprecated forms would go at 1.0, and they've gone ahead of it.
+**What changed.** These spellings no longer take effect. They were deprecated before 1.0 and removed in it.
 
 **Who's affected.** A stylesheet that still uses one. Most of them aren't valid CSS, so a formatter can't read a file that holds one.
 
@@ -146,7 +143,7 @@ These 3 forms read the same to the compiler and survive a formatter. The first c
 
 ### What a formatter leaves alone
 
-Format a directive file at each formatter's defaults, with no ignore rule, and it compiles to the same stylesheet. That holds for Prettier and Oxfmt, the 1.0 gate's 2 formatters, and for Biome, which needs `tailwindDirectives` on for `@apply` and `@utility` in any spelling. `__tests__/golden/formatted.test.ts` checks every golden fixture, which between them cover every directive, and every shipped sheet in `src/styles/` on every run, comparing the stylesheet, the theme and the diagnostics. It fails on a new shortfall and on a recorded one that's been fixed, and its record is empty. The shipped stylesheets, the registry skins and the examples all format under Biome.
+Format a directive file at each formatter's defaults, with no ignore rule, and it compiles to the same stylesheet. That holds for Prettier and Oxfmt, the 2 formatters 1.0 was held to, and for Biome, which needs `tailwindDirectives` on for `@apply` and `@utility` in any spelling. `__tests__/golden/formatted.test.ts` checks every golden fixture, which between them cover every directive, and every shipped sheet in `src/styles/` on every run, comparing the stylesheet, the theme and the diagnostics. It fails on a new shortfall and on a recorded one that's been fixed, and its record is empty. The shipped stylesheets, the registry skins and the examples all format under Biome.
 
 Whitespace a formatter adds doesn't change a value. `chroma +0.02` and `chroma + 0.02` read alike in a `dark:` shift. `theme-282/52` and `theme-282 / 52` are both a color at 52% alpha, because a bare number after the slash is an alpha. A line break after a slash doesn't end an entry, which is where Prettier wraps a light/dark pair past 80 columns and Oxfmt past 100.
 
@@ -177,13 +174,3 @@ The unminified stylesheet uses `light-dark()`, `@property`, `color-mix()`, `oklc
 - Two spellings stay as written, because their relative color sits over something no minifier knows: an alpha that's itself a variable (`shadow-md/(--o)`) and one on a shadow layer that names no color of its own, whose color is `currentColor` (`shadow-[0_2px_4px]/50`). That sets the third row.
 
 A browser floor is a documented number, not a compiler assumption. Nothing feature-detects at build time, so a project that must go lower has to avoid the features above rather than expect a fallback.
-
-## What 1.0 will freeze
-
-At 1.0 the sections above stop being treated as a contract and become one, under ordinary semver. Before it ships:
-
-- The standard-CSS syntax RFC is decided and implemented, so a directive file formats under Prettier and Oxfmt with no ignore rule.
-- The class grammar and directive set are final for the major.
-- `rainbowindex.json`, its field names and the icon library values, joins the CLI's contract. The file is optional and a project without one is unaffected, but a project with one shouldn't have to rewrite it for a minor.
-
-Until then, read the `Removed` section before upgrading a minor. It's where the surprises are.

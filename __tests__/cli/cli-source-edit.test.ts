@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { importedFiles, insideProject, toImportPath } from "../../src/cli/paths.js";
 import { insertFirst, insertImportStatement } from "../../src/cli/source-edit.js";
 import { readProjectConfig } from "../../src/project/config.js";
+import { throwsDiagnostic } from "../helpers/diagnostics.js";
 
 describe("inserting first", () => {
 	it("keeps a byte-order mark and @charset ahead of a statement that goes first", () => {
@@ -118,7 +119,10 @@ describe("insideProject", () => {
 		"refuses %s, naming the setting rather than the flag",
 		(path) => {
 			expect(() => insideProject(cwd, path, "output path")).toThrow(
-				`The output path "${path}" resolves outside the project. Use a path inside it.`,
+				throwsDiagnostic(
+					"RI-1622",
+					`The output path "${path}" resolves outside the project. Use a path inside it.`,
+				),
 			);
 		},
 	);
@@ -143,7 +147,7 @@ describe("insideProject", () => {
 			expect(byFlag()).toBe(join(cwd, path));
 			expect(byConfig.config?.css).toBe(path);
 		} else {
-			expect(byFlag).toThrow(/resolves outside the project/);
+			expect(byFlag).toThrow(throwsDiagnostic("RI-1622", /resolves outside the project/));
 			expect(byConfig.problem?.message).toMatch(/`css` leaves the project/);
 		}
 	});

@@ -4,8 +4,8 @@
  * A module's text, parsed by the compiler, and what each of its statements
  * exports. What a script or a policy test reads of a module is the compiler's
  * own reading, not a pattern over the text; and the export forms are
- * classified once ({@link exportBindings}), for the reader of exports and the
- * reader of imports alike.
+ * classified once ({@link exportBindings}), for every reader of exports and
+ * imports.
  */
 
 import ts from "typescript";
@@ -30,40 +30,6 @@ export function parseModule(text, name) {
 }
 
 /**
- * The 1-based line `node` starts on in `source`, its leading trivia left out.
- *
- * @param {ts.SourceFile} source
- * @param {ts.Node} node
- * @returns {number}
- */
-export function lineOf(source, node) {
-	return source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-}
-
-/**
- * What `pick` answers for each node of `source`, in source order, the nodes it
- * answers `undefined` for left out. Comments are trivia, not nodes, so a reader
- * built on this never reads one.
- *
- * @template T
- * @param {ts.SourceFile} source
- * @param {(node: ts.Node, source: ts.SourceFile) => T | undefined} pick
- * @returns {T[]}
- */
-export function collect(source, pick) {
-	/** @type {T[]} */
-	const found = [];
-	/** @param {ts.Node} node */
-	const visit = (node) => {
-		const picked = pick(node, source);
-		if (picked !== undefined) found.push(picked);
-		ts.forEachChild(node, visit);
-	};
-	visit(source);
-	return found;
-}
-
-/**
  * How a top-level statement publishes a name:
  *
  * - `declared`: where it is declared, `export function Button`.
@@ -79,7 +45,7 @@ export function collect(source, pick) {
 
 /**
  * One name a statement publishes, read once for every reader of exports and
- * imports (`./exports.mjs`, `./imports.mjs`).
+ * imports.
  *
  * - `exported` is the name a consumer imports: `export { a as b }` gives `b`,
  *   `export { a as default }` and `export default` give `default`, and an

@@ -1,0 +1,83 @@
+/*
+ * Data, and the small parts that stand beside it: the surface, band and rows of
+ * a table, the box of a chip, and the turning mark of work in progress.
+ */
+
+/* The surface rows of data sit on, a table's or a grouped table's: the
+   container, cut at an 8px corner, with no edge and no lift. */
+@utility data-surface {
+	@a rounded-lg bg-container;
+}
+
+/* A band of its own across rows of data: the head row of a table, the header
+   of a group. The component fill, as a layer over whatever fill the part
+   has, so a band that holds over rows that scroll beneath it paints the
+   surface under it (`data-surface`) and stays opaque, and one that does not
+   lets the surface show through. Either way it reads apart from the rows and
+   their stripes. Forced colours paint every fill as the page, so the band
+   drops its layer, and what the skin draws beside it, a rule or a weight,
+   sets it apart. */
+@utility data-band {
+	background-image: linear-gradient(var(--color-component), var(--color-component));
+
+	@media (forced-colors: active) {
+		background-image: none;
+	}
+}
+
+/* A row of data, on its surface (`data-surface`): the pointer over it, focus
+   inside it and its choice (`aria-selected="true"`) tint it with the tint of
+   a quiet control. The row holds the tint in `--data-row-tint` and paints
+   nothing itself, so its own fill, the stripe of a striped table, stays
+   where it is: what covers the row lays the tint over that fill
+   (`data-row-tint`), and the stripe still reads under the pointer. */
+@utility data-row {
+	&:is(:hover, :focus-within, [aria-selected="true"]) {
+		--data-row-tint: var(--color-transparent-hover);
+	}
+}
+
+/* The press of a row of data that takes one: its tint deepens to a
+   control's under the pointer while it is pressed. Apply it after
+   `data-row`, which it outranks by coming later, and only where a row takes
+   a press, so a row that does nothing when pressed does not look as if it
+   did. */
+@utility data-row-press {
+	&:active {
+		--data-row-tint: var(--color-component-hover);
+	}
+}
+
+/* The tint of a row of data (`data-row`) on what covers the row: a table's
+   cells, or a layer a row that is one box lays over itself. A fill, so it
+   changes on whatever transition the part gives its fill, and forced colours
+   paint it as the page. A part that holds over what scrolls under it paints
+   an opaque surface first, and lays the variable over it itself. */
+@utility data-row-tint {
+	background-color: var(--data-row-tint, transparent);
+}
+
+/* The box of a chip, a short label beside the thing it describes: a badge,
+   or the reference in a row of a grouped table. 20px tall, 6px of room at
+   each end and 4px corners, held in `--chip-height`, `--chip-room` and
+   `--chip-corner`, so a part that comes in sizes or shapes sets them, and
+   what it holds reads them. */
+@utility chip-box {
+	--chip-height: 20px;
+	--chip-room: 6px;
+	--chip-corner: var(--rounded-sm);
+	block-size: var(--chip-height);
+	padding-inline: var(--chip-room);
+	border-radius: var(--chip-corner);
+}
+
+/* The turning mark of work whose length nobody knows: the `loader` icon's ring
+   of spokes, each dimmer than the one before, turned one spoke at a time so
+   the brightest seems to travel round. The spokes dim the way the hands of a
+   clock run, so the mark is turned over once and then turned forward, and the
+   brightest leads. Less motion holds it still, by the reduced-motion rules
+   in `page.css`, and a still mark still says that work runs. */
+@utility loader-mark {
+	@a animate-turn;
+	scale: -1 1;
+}

@@ -30,7 +30,7 @@ export interface RankedEntries {
  * its `h1` lands before the preflight that resets it. A bag of tokens loses to
  * its importer — the file an app links, and under Vite the only one compiled.
  * So a rule added to a token file off the candidate paths makes it the entry;
- * `__tests__/project/entry-model.test.ts` holds both shapes.
+ * `__tests__/project/entry/model.test.ts` holds both shapes.
  *
  * Candidates importing in a circle leave no survivor (RI-1042's subject), and
  * two survivors are two entries: either way the first is answered, and the rest

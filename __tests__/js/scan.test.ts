@@ -7,23 +7,18 @@
  * template's interpolations are code. A `'` or `"` literal ends on its line,
  * as JavaScript ends it, so a stray quote takes no more than that line.
  *
- * One bracket model and one regex drive sit under the readers built on it:
- * `splitTopLevelArgs` steps over a bracketed span exactly where
- * `findMatchingBracket` closes it, and `forEachMatch` keeps its own position,
- * so a regex shared at module level carries nothing between two drives.
+ * One bracket model sits under the readers built on it: `splitTopLevelArgs`
+ * steps over a bracketed span exactly where `findMatchingBracket` closes it.
  */
 
 import { describe, expect, test } from "vitest";
-import { literalTextEnd } from "../../src/js/cursor.js";
+import { CodeCursor, literalTextEnd } from "../../src/js/cursor.js";
 import {
 	findMatchingBracket,
-	opensMemberAccess,
 	closingQuote,
 	splitTopLevelArgs,
 	walkCode,
 } from "../../src/js/scan.js";
-import { forEachMatch } from "../../src/scanner/regex-drive.js";
-import { classesOf } from "../helpers/candidates.js";
 
 /** The walk as text: each code run as written, each quoted literal in «», each template run in ‹›. */
 function split(source: string): string[] {
@@ -106,16 +101,11 @@ describe("walkCode", () => {
 describe("template nesting", () => {
 	const nested = (depth: number) => `${"`a${".repeat(depth)}x${"}`".repeat(depth)}`;
 
-	test("is walked on a stack, however deep, by every walker", () => {
+	// `findMatchingBracket`'s own depth test is below, with the rest of its suite.
+	test("is walked on a stack, however deep, by the code walk and the argument split", () => {
 		const source = `cn(${nested(3_000)})`;
 		expect(split(source).length).toBeGreaterThan(0);
 		expect(splitTopLevelArgs(source)).toHaveLength(1);
-		expect(findMatchingBracket(source, 2)).toBe(source.length - 1);
-	});
-
-	test("does not cost a helper call its file", () => {
-		const content = `const a = cn(${nested(3_000)}, "flex");`;
-		expect(classesOf("a.ts", content)).toContain("flex");
 	});
 });
 
@@ -133,7 +123,11 @@ describe("where a regular expression opens, and a bracket reads a property", () 
 	});
 
 	test("a bracket reads a property after an operand, and opens an array elsewhere", () => {
-		const readsAt = (source: string) => opensMemberAccess(source, source.lastIndexOf("["));
+		const readsAt = (source: string) => {
+			const cursor = new CodeCursor(source);
+			while (cursor.next() && cursor.start < source.lastIndexOf("["));
+			return cursor.readsProperty;
+		};
 		for (const source of [
 			'styles["a"]',
 			"f()[0]",
@@ -141,6 +135,8 @@ describe("where a regular expression opens, and a bracket reads a property", () 
 			'"ab"[0]',
 			"row?.[k]",
 			"x.return [0]",
+			"x. return [0]",
+			"/a/[0]",
 		]) {
 			expect(readsAt(source), source).toBe(true);
 		}
@@ -281,45 +277,5 @@ describe("splitTopLevelArgs", () => {
 			{ start: 0, end: 13 },
 			{ start: 15, end: 16 },
 		]);
-	});
-});
-
-describe("forEachMatch", () => {
-	const WORD = /\w+/g;
-
-	test("starts every drive at the start, whatever another left behind", () => {
-		WORD.lastIndex = 5;
-		const seen: string[] = [];
-		forEachMatch(WORD, "ab cd", (match) => {
-			seen.push(match[0]);
-			return undefined;
-		});
-		expect(seen).toEqual(["ab", "cd"]);
-	});
-
-	test("is not moved by a drive of the same regex nested in its visit", () => {
-		const outer: string[] = [];
-		forEachMatch(WORD, "ab cd ef", (match) => {
-			outer.push(match[0]);
-			forEachMatch(WORD, "xyz", () => undefined);
-			return undefined;
-		});
-		expect(outer).toEqual(["ab", "cd", "ef"]);
-	});
-
-	test("resumes where a visit says, and steps past an empty match", () => {
-		const seen: string[] = [];
-		forEachMatch(WORD, "ab cd ef", (match) => {
-			seen.push(match[0]);
-			return match.index === 0 ? 6 : undefined;
-		});
-		expect(seen).toEqual(["ab", "ef"]);
-
-		const empties: number[] = [];
-		forEachMatch(/x*/g, "ab", (match) => {
-			empties.push(match.index);
-			return undefined;
-		});
-		expect(empties).toEqual([0, 1, 2]);
 	});
 });

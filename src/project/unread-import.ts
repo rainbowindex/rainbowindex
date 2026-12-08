@@ -4,8 +4,7 @@
  */
 
 import { type Diagnostic, diagnostic } from "../diagnostics.js";
-import { MAX_DIRECTIVE_INPUT_SIZE } from "../directives/extract.js";
-import { megabytes } from "../text.js";
+import { missClause } from "./file-miss.js";
 import { type AliasMatch, GIVEN_ALIASES } from "./path-aliases.js";
 import type { ImportMiss } from "./resolver.js";
 import { aliasShape } from "./specifiers.js";
@@ -63,14 +62,10 @@ export function unreadImportWarning(
 				`Couldn't resolve ${at}. ${left} To read it, ${unreadImportFix(target, aliasesOf(miss))}.`,
 			);
 		case "too-large":
-			return diagnostic(
-				"RI-1041",
-				`Couldn't read ${at}: "${miss.path}" is ${megabytes(miss.bytes)} MB, over the ${megabytes(MAX_DIRECTIVE_INPUT_SIZE)} MB a stylesheet may be. ${left} To read it, split the file.`,
-			);
 		case "unreadable":
 			return diagnostic(
 				"RI-1041",
-				`Couldn't read ${at}: "${miss.path}" is there and couldn't be opened (${miss.message}). ${left} To read it, make the file readable.`,
+				`Couldn't read ${at}: "${miss.path}" ${missClause(miss)}. ${left} To read it, ${miss.reason === "too-large" ? "split the file" : "make the file readable"}.`,
 			);
 	}
 }

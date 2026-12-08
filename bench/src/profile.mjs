@@ -21,11 +21,11 @@
 import { writeFile } from "node:fs/promises";
 import { Session } from "node:inspector/promises";
 import { isMain } from "../../scripts/lib/repo.mjs";
-import { choiceOption, positiveOption, readOptions } from "./cli.mjs";
+import { choice, positive, readArgs, text } from "./cli.mjs";
 import { ENGINE_IDS, ENGINES } from "./engines/index.mjs";
 import { ensureFixtures } from "./fixtures.mjs";
+import { ms, percent } from "./format.mjs";
 import { loadEngine, openSession, TIER_IDS } from "./harness.mjs";
-import { ms } from "./table.mjs";
 import { DEFAULT_SIZES, SIZE_IDS } from "./tree.mjs";
 
 /** @typedef {import("node:inspector").Profiler.Profile} Profile */
@@ -105,22 +105,18 @@ async function profileRebuilds(session, iters) {
 }
 
 async function main() {
-	const { values } = readOptions({
+	const options = readArgs({
 		// The registry's first engine, rainbowindex: the one this repository develops.
-		engine: { type: "string", default: ENGINE_IDS[0] },
+		engine: choice(ENGINE_IDS, ENGINE_IDS[0]),
 		// The largest tree a run measures by default: a smaller one's rebuild is
 		// over before it has been sampled enough to rank its functions.
-		size: { type: "string", default: DEFAULT_SIZES[DEFAULT_SIZES.length - 1] },
-		tier: { type: "string", default: "watched" },
-		iters: { type: "string", default: "60" },
-		top: { type: "string", default: "20" },
-		out: { type: "string" },
+		size: choice(SIZE_IDS, DEFAULT_SIZES[DEFAULT_SIZES.length - 1]),
+		tier: choice(TIER_IDS, "watched"),
+		iters: positive(60),
+		top: positive(20),
+		out: text(),
 	});
-	const engineId = choiceOption(values.engine, "engine", ENGINE_IDS);
-	const size = choiceOption(values.size, "size", SIZE_IDS);
-	const tier = choiceOption(values.tier, "tier", TIER_IDS);
-	const iters = positiveOption(values.iters, "iters");
-	const top = positiveOption(values.top, "top");
+	const { engine: engineId, size, tier, iters, top } = options;
 
 	const engine = await loadEngine(engineId);
 
@@ -135,9 +131,9 @@ async function main() {
 		session.close(),
 	);
 
-	if (values.out !== undefined) {
-		await writeFile(values.out, JSON.stringify(profiles[profiles.length - 1]));
-		console.log(`last rebuild's raw profile → ${values.out}`);
+	if (options.out !== undefined) {
+		await writeFile(options.out, JSON.stringify(profiles[profiles.length - 1]));
+		console.log(`last rebuild's raw profile → ${options.out}`);
 	}
 
 	const rows = selfTimes(profiles, iters);
@@ -151,7 +147,7 @@ async function main() {
 	console.log("   -----------  ------  --------");
 	for (const row of rows.slice(0, top)) {
 		console.log(
-			`   ${ms(row.ms).padStart(11)}  ${((row.ms / totalMs) * 100).toFixed(1).padStart(5)}%  ${row.name}`,
+			`   ${ms(row.ms).padStart(11)}  ${percent(row.ms, totalMs, 1).padStart(6)}  ${row.name}`,
 		);
 	}
 

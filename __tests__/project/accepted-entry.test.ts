@@ -24,7 +24,7 @@ function lookUp(
 	const tree = memoryTree(map, { root: ROOT, unreadable });
 	const lookup = lookUpAccepted({
 		root: ROOT,
-		files: { readText: tree.readText, list: tree.list },
+		files: tree.hostFiles,
 		accepts: isTailwind,
 		...options,
 	});
@@ -83,8 +83,13 @@ describe("lookUpAccepted", () => {
 		);
 		const answer = answered(lookup);
 		expect(answer.entry).toBe("/p/src/index.css");
+		expect(answer.passedOver, "no walk overturns a stage here").toBeNull();
 		expect(answer.unreadable).toEqual([
-			{ path: "/p/app/app.css", message: "EACCES: permission denied, open '/p/app/app.css'" },
+			{
+				path: "/p/app/app.css",
+				message:
+					"is there and couldn't be opened (EACCES: permission denied, open '/p/app/app.css')",
+			},
 		]);
 		expect(answer.found.map(({ about, diagnostic }) => [about, diagnostic.code])).toEqual([
 			["project", "RI-1404"],

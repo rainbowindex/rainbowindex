@@ -3,9 +3,9 @@
  * vocabulary/roots.ts reads it: every root, and the roots each fact holds for.
  *
  * GENERATED FILE — `pnpm gen roots` writes it, and
- * `__tests__/generated.test.ts` fails when it is not what the script produces.
- * Do not edit: a root and what it takes are stated on its registration row, and
- * this follows.
+ * `__tests__/core/generated.test.ts` fails when it is not what the script
+ * produces. Do not edit: a root and what it takes are stated on its
+ * registration row, and this follows.
  */
 
 /** Every root a functional class can be built on, in row order. */
@@ -27,25 +27,25 @@ export const ROOT_NAMES: readonly string[] = [
 	"rounded-bs rounded-be rounded-tl rounded-tr rounded-bl rounded-br rounded-ss rounded-se",
 	"rounded-es rounded-ee rounded-scale corner divide-x divide-y outline-offset z order grid-cols",
 	"grid-rows col col-start col-end col-span row row-start row-end row-span auto-cols auto-rows",
-	"columns object cursor basis flex grow shrink position-area border-spacing border-spacing-x",
-	"border-spacing-y aspect anchor-scope @container @anchor @anchor-to scrollbar-thumb",
+	"columns object basis flex grow shrink border-spacing border-spacing-x border-spacing-y aspect",
+	"anchor-scope @container @anchor @anchor-to position-area cursor will-change scrollbar-thumb",
 	"scrollbar-track placeholder shadow inset-shadow text-shadow ring ring-offset inset-ring opacity",
-	"duration delay ease transition perspective perspective-origin transform origin will-change zoom",
-	"translate translate-x translate-y translate-z rotate rotate-x rotate-y rotate-z skew skew-x",
-	"skew-y scale-x scale-y scale-z scale drop-shadow filter backdrop-filter brightness contrast",
-	"saturate grayscale invert sepia hue-rotate backdrop-brightness backdrop-contrast",
-	"backdrop-saturate backdrop-grayscale backdrop-invert backdrop-sepia backdrop-hue-rotate",
-	"backdrop-opacity blur backdrop-blur mask mask-position mask-size mask-linear mask-conic",
-	"mask-radial mask-linear-from mask-linear-to mask-radial-from mask-radial-to mask-conic-from",
-	"mask-conic-to mask-t-from mask-t-to mask-r-from mask-r-to mask-b-from mask-b-to mask-l-from",
-	"mask-l-to mask-x-from mask-x-to mask-y-from mask-y-to animate fade-in fade-out zoom-in zoom-out",
-	"spin-in spin-out blur-in blur-out animate-duration animate-delay animate-ease slide-in-from-top",
-	"slide-out-to-top slide-in-from-bottom slide-out-to-bottom slide-in-from-left slide-out-to-left",
+	"duration delay ease transition perspective perspective-origin transform origin zoom translate",
+	"translate-x translate-y translate-z rotate rotate-x rotate-y rotate-z skew skew-x skew-y scale-x",
+	"scale-y scale-z scale drop-shadow filter backdrop-filter brightness contrast saturate grayscale",
+	"invert sepia hue-rotate backdrop-brightness backdrop-contrast backdrop-saturate",
+	"backdrop-grayscale backdrop-invert backdrop-sepia backdrop-hue-rotate backdrop-opacity blur",
+	"backdrop-blur mask mask-position mask-size mask-linear mask-conic mask-radial mask-linear-from",
+	"mask-linear-to mask-radial-from mask-radial-to mask-conic-from mask-conic-to mask-t-from",
+	"mask-t-to mask-r-from mask-r-to mask-b-from mask-b-to mask-l-from mask-l-to mask-x-from",
+	"mask-x-to mask-y-from mask-y-to animate fade-in fade-out zoom-in zoom-out spin-in spin-out",
+	"blur-in blur-out animate-duration animate-delay animate-ease slide-in-from-top slide-out-to-top",
+	"slide-in-from-bottom slide-out-to-bottom slide-in-from-left slide-out-to-left",
 	"slide-in-from-right slide-out-to-right stroke-dash stroke-offset stroke-miter stroke-opacity",
 	"stroke-cap stroke-join",
 ];
 
-/** The roots a leading `-` negates (`RowValues.negates`). */
+/** The roots a leading `-` negates (`RootFacts.negates`). */
 export const NEGATIVE_ROOT_NAMES: readonly string[] = [
 	"m mx my mt mb ml mr ms me mbs mbe inset inset-x inset-y top bottom left right start end inset-s",
 	"inset-e inset-bs inset-be scroll-m scroll-mx scroll-my scroll-mt scroll-mb scroll-ml scroll-mr",
@@ -58,12 +58,12 @@ export const NEGATIVE_ROOT_NAMES: readonly string[] = [
 	"mask-linear mask-conic zoom-in zoom-out spin-in spin-out",
 ];
 
-/** The roots `<root>/<modifier>` is a class of (`RowValues.bareModifier`). */
+/** The roots `<root>/<modifier>` is a class of (`RootFacts.bareModifier`). */
 export const BARE_MODIFIER_ROOT_NAMES: readonly string[] = [
 	"bg-conic bg-radial @container @anchor @anchor-to shadow",
 ];
 
-/** The roots that read a modifier past a value as their own (`RowValues.valueModifier`). */
+/** The roots that read a modifier past a value as their own (`RootFacts.valueModifier`). */
 export const VALUE_MODIFIER_ROOT_NAMES: readonly string[] = [
 	"bg-linear bg-conic bg-radial",
 ];

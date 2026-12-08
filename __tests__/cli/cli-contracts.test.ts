@@ -10,7 +10,7 @@
  *   anything else in its place — stops the run, and a dry run says the copy it
  *   would make (`generatedFile`, cli/generated.ts);
  * - a command that writes takes `--dry-run`, and then says what it would do and
- *   does none of it: no file written, nothing installed (`runPlan`,
+ *   does none of it: no file written, nothing installed (`applyPlan`,
  *   cli/plan.ts).
  *
  * Each list was a handful of hand-picked rows in the suite of one command, and
@@ -24,7 +24,6 @@ import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { COMMANDS, type Subcommand } from "../../src/cli/commands.js";
-import { cliContext } from "../../src/cli/context.js";
 import {
 	CSS_INPUT,
 	CSS_INPUT_FONTS,
@@ -32,23 +31,15 @@ import {
 	DRY_RUN,
 	type FlagSpec,
 } from "../../src/cli/flags.js";
-import { DEFAULT_RUNNER } from "../../src/cli/package-manager.js";
-import { parsed, SUBCOMMANDS } from "../helpers/cli.js";
-import { captureTerminal } from "../helpers/console.js";
+import { captureCommands, recordingRunner, SUBCOMMANDS } from "../helpers/cli.js";
 import { throwsDiagnostic, withCode } from "../helpers/diagnostics.js";
 import { BRAND_THEME } from "../helpers/fixture-css.js";
 import { files, type ProjectFiles, read, testProject, write } from "../helpers/test-project.js";
-import { OFFLINE_FETCH, tailwindApp, viteApp } from "./cli-kit.js";
+import { APPS } from "./cli-kit.js";
 
-const out = captureTerminal();
-
-/** Run what `argv` parses to in `root`, as the command line runs it, printing into `out`. */
-const run = (argv: readonly string[], root: string) =>
-	parsed([...argv]).runWith(cliContext(root, { stdio: out }));
+const cli = captureCommands();
 
 const THEME = `${BRAND_THEME}@text { lg: 1.125rem, 1.5; }\n`;
-
-const TAILWIND_APP: ProjectFiles = tailwindApp();
 
 /** One command, run the way a person runs it, on a project it can finish in. */
 interface Sample {
@@ -70,7 +61,7 @@ const SAMPLES: Record<Subcommand, Sample> = {
 	create: { argv: ["create", "app"], project: {}, generates: [] },
 	migrate: {
 		argv: ["migrate", "tailwind", "--css", "src/index.css"],
-		project: TAILWIND_APP,
+		project: APPS.tailwind,
 		generates: ["src/index.rainbowindex.css", "migration-report.md"],
 	},
 	"generate-types": {
@@ -127,9 +118,12 @@ describe("a path a flag names for a command to write to", () => {
 			const sandbox = testProject({ "app/package.json": "{}" });
 			for (const outside of ["../escape/file.css", join(sandbox, "escape/file.css")]) {
 				await expect(
-					run([...dryArgv(command), flag, outside], join(sandbox, "app")),
+					cli.run(join(sandbox, "app"), [...dryArgv(command), flag, outside]),
 				).rejects.toThrow(
-					`The ${what} "${outside}" resolves outside the project. Use a path inside it.`,
+					throwsDiagnostic(
+						"RI-1622",
+						`The ${what} "${outside}" resolves outside the project. Use a path inside it.`,
+					),
 				);
 			}
 			expect(existsSync(join(sandbox, "escape"))).toBe(false);
@@ -141,12 +135,12 @@ describe("a path a flag names for a command to write to", () => {
 		// beside the app is outside the project it writes to.
 		const root = testProject();
 		const beside = join(root, "shared.css");
-		await expect(run(["create", "app", "--dry-run", "--css", beside], root)).rejects.toThrow(
-			`The stylesheet path "${beside}" resolves outside the project.`,
+		await expect(cli.run(root, ["create", "app", "--dry-run", "--css", beside])).rejects.toThrow(
+			throwsDiagnostic("RI-1622", `The stylesheet path "${beside}" resolves outside the project.`),
 		);
 		const inside = join(root, "app/src/index.css");
 		await expect(
-			run(["create", "app", "--dry-run", "--css", inside], root),
+			cli.run(root, ["create", "app", "--dry-run", "--css", inside]),
 		).resolves.toBeUndefined();
 	});
 
@@ -190,17 +184,17 @@ describe("a file a command generates", () => {
 			const root = testProject(SAMPLES[command].project);
 			write(root, output, THEIRS);
 
-			await run(SAMPLES[command].argv, root);
+			await cli.run(root, SAMPLES[command].argv);
 
 			expect(read(root, `${output}.bak`)).toBe(THEIRS);
 			expect(read(root, output)).not.toBe(THEIRS);
-			expect(out.printedCodes()).toEqual(["RI-1604"]);
-			expect(withCode(out.printed(), "RI-1604")).toEqual([
+			expect(cli.printedCodes()).toEqual(["RI-1604"]);
+			expect(withCode(cli.printed(), "RI-1604")).toEqual([
 				expect.stringContaining(
 					`"${join(root, output)}" exists and doesn't appear to be auto-generated.`,
 				),
 			]);
-			expect(out.logs).toContain(
+			expect(cli.logs).toContain(
 				`[rainbowindex] Saved the original to "${join(root, output)}.bak" before overwriting it.`,
 			);
 		},
@@ -214,7 +208,7 @@ describe("a file a command generates", () => {
 			put(root, `${output}.bak`);
 			const before = files(root);
 
-			await expect(run(SAMPLES[command].argv, root)).rejects.toThrow(
+			await expect(cli.run(root, SAMPLES[command].argv)).rejects.toThrow(
 				throwsDiagnostic(
 					"RI-1604",
 					"is already there. It may be the only copy of an earlier original. Nothing was written.",
@@ -232,10 +226,10 @@ describe("a file a command generates", () => {
 			write(root, output, THEIRS);
 			const before = files(root);
 
-			await run([...SAMPLES[command].argv, "--dry-run"], root);
+			await cli.run(root, [...SAMPLES[command].argv, "--dry-run"]);
 
 			expect(files(root)).toEqual(before);
-			expect(out.logs).toContain(
+			expect(cli.logs).toContain(
 				`[rainbowindex] Would save the original to "${join(root, output)}.bak" before overwriting it.`,
 			);
 		},
@@ -247,22 +241,16 @@ describe("a file a command generates", () => {
 			// An earlier run's file, which this run has to rewrite: what the command
 			// wrote, with something after the mark it opens with.
 			const root = testProject(SAMPLES[command].project);
-			await run(SAMPLES[command].argv, root);
+			await cli.run(root, SAMPLES[command].argv);
 			write(root, output, `${read(root, output)}\nFrom an earlier version.\n`);
 
-			await run(SAMPLES[command].argv, root);
+			await cli.run(root, SAMPLES[command].argv);
 
 			expect(existsSync(join(root, `${output}.bak`))).toBe(false);
 			expect(read(root, output)).not.toContain("From an earlier version.");
 		},
 	);
 });
-
-/** A Vite app with React, which every command that writes into an app can finish in. */
-const VITE_APP: ProjectFiles = viteApp(
-	{ dependencies: { react: "^19.0.0" } },
-	{ "src/main.tsx": "export {};\n", "src/App.tsx": '<div className="flex" />' },
-);
 
 /** One dry run: a command line and a project it finishes in, and a line its plan says in the future tense. */
 interface DrySample extends Pick<Sample, "argv" | "project"> {
@@ -279,7 +267,7 @@ const DRY_RUNS: Record<Subcommand, DrySample | null> = {
 	build: null,
 	init: {
 		argv: ["init"],
-		project: VITE_APP,
+		project: APPS.react,
 		says: "[rainbowindex] Would create Vite config: vite.config.ts",
 	},
 	create: {
@@ -322,19 +310,19 @@ describe("a dry run", () => {
 	it.each(WITH_DRY_RUNS)(
 		"%s says its plan, and writes and installs nothing",
 		async (_command, { argv, project, says }) => {
-			// Nothing reaches the network; an install, which a dry run never runs,
-			// recorded rather than run if one ever is.
-			vi.stubGlobal("fetch", OFFLINE_FETCH);
-			const installs = vi.spyOn(DEFAULT_RUNNER, "run").mockResolvedValue(undefined);
+			// Nothing reaches the network: every fetch answers 404. An install, which
+			// a dry run never runs, is recorded rather than run if one ever is.
+			vi.stubGlobal("fetch", async () => new Response(null, { status: 404 }));
+			const runner = recordingRunner();
 			const root = testProject(project);
 			const before = files(root);
 
-			await run([...argv, "--dry-run"], root);
+			await cli.run(root, [...argv, "--dry-run"], { parts: { runner } });
 
 			expect(files(root)).toEqual(before);
-			expect(installs).not.toHaveBeenCalled();
-			expect(out.logs.filter((line) => line.startsWith(says))).toHaveLength(1);
-			expect(out.logs.filter((line) => DONE.test(line))).toEqual([]);
+			expect(runner.runs).toEqual([]);
+			expect(cli.logs.filter((line) => line.startsWith(says))).toHaveLength(1);
+			expect(cli.logs.filter((line) => DONE.test(line))).toEqual([]);
 		},
 	);
 });

@@ -1,5 +1,5 @@
 /**
- * The token scan (theme/token-refs.ts): every `var(--<family>-<name>)` a
+ * The token scan (theme/tokens/token-refs.ts): every `var(--<family>-<name>)` a
  * stylesheet reads, recorded under the family whose `:root` variable it names,
  * in the one name grammar the directives accept a key in (css/names.ts) — so
  * no variable a rule still reads is pruned from `:root`. What `:root` then
@@ -9,7 +9,7 @@
 import { describe, expect, it } from "vitest";
 import { rows } from "../helpers/rows.js";
 import { CSS_NAME_RE } from "../../src/css/names.js";
-import { colorVariableName } from "../../src/theme/colors.js";
+import { colorVariableName } from "../../src/theme/color/colors.js";
 import { stopsByRamp } from "../../src/vocabulary/colors.js";
 import {
 	COLOR_VAR_REF_RE,
@@ -17,24 +17,29 @@ import {
 	recordTokenReferences,
 	type TokenUsage,
 	VARIABLE_REF_RE,
-} from "../../src/theme/token-refs.js";
-import { THEME_VARIABLES } from "../../src/theme/variables.js";
+} from "../../src/theme/tokens/token-refs.js";
+import { THEME_VARIABLES } from "../../src/theme/tokens/variables.js";
 
 /**
  * The families whose tokens `:root` writes only when a stylesheet reads them
- * (theme/variables.ts): the ones the token scan records, each in its own set.
+ * (theme/tokens/variables.ts): the ones the token scan records, each in its own set.
  */
-const READ_FAMILIES = THEME_VARIABLES.flatMap(({ prefix, used }) =>
-	used === null ? [] : [{ prefix, used }],
+const READ_FAMILIES = THEME_VARIABLES.flatMap(({ prefix, write }) =>
+	typeof write === "string" ? [] : [{ prefix, used: write.demand }],
 );
+
+/** What the token scan records `css` as reading, from nothing recorded before. */
+function usageOf(css: string): TokenUsage {
+	const usage = createTokenUsage();
+	recordTokenReferences(css, usage);
+	return usage;
+}
 
 /** What the token scan records `css` as reading in the family of `prefix`. */
 function namesRead(prefix: string, css: string): string[] {
 	const found = READ_FAMILIES.find((row) => row.prefix === prefix);
 	if (found === undefined) throw new Error(`no token family "${prefix}"`);
-	const usage: TokenUsage = createTokenUsage();
-	recordTokenReferences(css, usage);
-	return [...usage[found.used]];
+	return [...usageOf(css)[found.used]];
 }
 
 /** The names `pattern` reads in `input`. */
@@ -43,9 +48,7 @@ const namesIn = (input: string, pattern: RegExp): string[] =>
 
 /** Every palette stop `css` reads, as `[name, stop]` pairs. */
 function stopsRead(css: string): [string, number][] {
-	const usage = createTokenUsage();
-	recordTokenReferences(css, usage);
-	return [...stopsByRamp(usage.usedColorNames)].flatMap(([name, stops]) =>
+	return [...stopsByRamp(usageOf(css).usedColorNames)].flatMap(([name, stops]) =>
 		[...stops].map((stop): [string, number] => [name, stop]),
 	);
 }
@@ -134,7 +137,7 @@ describe("a reference", () => {
 	});
 
 	it("reads a font slot's settings as the slot, whose output writes them", () => {
-		// The row lists the suffixes its variables add (theme/variables.ts).
+		// The row lists the suffixes its variables add (theme/tokens/variables.ts).
 		const settings = "var(--font-sans--features) var(--font-code--variations, normal)";
 		expect(namesRead("font", settings)).toEqual(["sans", "code"]);
 		expect(namesRead("font", "var(--font-my--slot)")).toEqual(["my--slot"]);
@@ -186,11 +189,7 @@ describe("a palette stop", () => {
 
 describe("recordTokenReferences", () => {
 	/** The whole token names a text declaration read. */
-	const textRead = (css: string): string[] => {
-		const usage = createTokenUsage();
-		recordTokenReferences(css, usage);
-		return [...usage.usedTextColorNames];
-	};
+	const textRead = (css: string): string[] => [...usageOf(css).usedTextColorNames];
 
 	describe("reads the colours a text declaration writes, and only those", () => {
 		rows(
@@ -223,9 +222,7 @@ describe("recordTokenReferences", () => {
 	});
 
 	it("reads nothing at all in a comment: restoring the line is an edit, which compiles again", () => {
-		const usage = createTokenUsage();
-		recordTokenReferences(".h{ /* color: var(--color-bad) */ }", usage);
-		expect([...usage.usedColorNames]).toEqual([]);
+		expect([...usageOf(".h{ /* color: var(--color-bad) */ }").usedColorNames]).toEqual([]);
 	});
 
 	it("says whether a read added anything", () => {

@@ -240,7 +240,9 @@ describe("an option a directive does not take is reported", () => {
 	});
 
 	test("the unknown key changes nothing", () => {
-		const { theme } = readTheme("@fluid { minn: 20rem; }\n@spacing { bsae: 1px; }");
+		const theme = themeOf("@fluid { minn: 20rem; }\n@spacing { bsae: 1px; }", {
+			expecting: ["RI-1054"],
+		});
 		expect(theme.fluid).toEqual({});
 		expect(theme.spacing.base).toBe("0.25rem");
 	});

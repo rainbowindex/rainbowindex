@@ -35,10 +35,11 @@ import { weakMemo } from "../memo.js";
 import { analyzeMerge, type MergeAnalysis } from "../merge/analyze.js";
 import type { CompilationSnapshot } from "../merge/snapshot.js";
 import type { ImportResolver } from "../project/resolver.js";
+import { stylesheetOf } from "../project/stylesheet.js";
 import { authoredCandidates } from "../scanner/candidates.js";
 import type { ClassCandidate } from "../scanner/sinks.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
-import { type ColorSwatch, resolveColorSwatch } from "../theme/swatch.js";
+import { type ColorSwatch, resolveColorSwatch } from "../theme/color/swatch.js";
 import { listThemeTokens, type ThemeTokens } from "./tokens.js";
 import type { ClassEnumeration } from "../utilities/enumerate.js";
 import {
@@ -193,7 +194,7 @@ export function createEditorSession(options: EditorSessionOptions = {}): EditorS
 		// surface merges them — a `ri-disable` naming one silences it here as it
 		// does in the build — so a host can show a broken `@import` instead of
 		// failing silently.
-		analysis ??= analyzeEntry(css, { imports, from: options.cssPath });
+		analysis ??= analyzeEntry(stylesheetOf(css, options.cssPath, imports));
 		return analysis;
 	};
 	const theme = (): ResolvedTheme => ensureAnalysis().theme;

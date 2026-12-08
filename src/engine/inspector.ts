@@ -24,11 +24,9 @@ import { type ClassEnumeration, enumerateClassNames } from "../utilities/enumera
 import { WHOLE_NAMES } from "../vocabulary/whole-names.js";
 import type { ParsedUtility } from "../utilities/result.js";
 import type { CSSDeclaration } from "../utilities/result.js";
-import { escapeSelector } from "../css/escape.js";
 import { findClosest } from "../suggest.js";
-import { listVariants } from "../cascade/variants.js";
-import type { VariantInfo } from "../cascade/variants/listing.js";
-import { type ClassCompileEntry, compileClassMemo } from "./class-entry.js";
+import { listVariants, type VariantInfo } from "../cascade/variants/listing.js";
+import { type ClassCompileEntry, compileClassMemo, isValidEntry } from "./class-entry.js";
 
 export type ClassValidation =
 	| { ok: true }
@@ -52,13 +50,16 @@ export interface ClassExplanation {
 	declarations: CSSDeclaration[];
 	/** Escaped selector, including variant suffixes (`.hover\:px-2:hover`). */
 	selector: string;
-	/** The complete rule text, including wrapping at-rules. */
+	/**
+	 * The complete rule text, including wrapping at-rules: "" for a valid class
+	 * with no rule, a marker or a defined class that declares nothing, whose
+	 * `declarations` are empty too.
+	 */
 	css: string;
 	/**
 	 * A marker class (`group`, `peer/sidebar`): valid, and wearing no CSS of its
-	 * own. `declarations` is empty and `css` is "", so a caller rendering a
-	 * preview shows nothing; `selector` is the anchor a `group-*` / `peer-*`
-	 * variant matches on this element.
+	 * own. `selector` is the anchor a `group-*` / `peer-*` variant matches on this
+	 * element.
 	 */
 	marker?: true;
 }
@@ -108,12 +109,7 @@ const utilityCorpusOf = weakMemo((theme: ResolvedTheme): string[] => {
 	return [...names];
 });
 
-/** The anchor a marker class puts on its element: what a `group-*` / `peer-*` variant matches. */
-export function markerSelector(parsed: ParsedUtility): string {
-	return `.${escapeSelector(parsed.utility)}`;
-}
-
-/** What `explain()` says of an entry: its rule, its marker anchor, or nothing. */
+/** What `explain()` says of an entry: its rule, the selector a valid class with no rule shows, or nothing. */
 function explanationOf(entry: ClassCompileEntry): ClassExplanation | null {
 	const { parsed } = entry;
 	switch (entry.kind) {
@@ -125,16 +121,9 @@ function explanationOf(entry: ClassCompileEntry): ClassExplanation | null {
 				css: entry.rule.css,
 			};
 		case "marker":
-			// Valid with no rule — the one case where those two go together. The
-			// selector is what a relational variant will look for, which is the
-			// only useful thing to show for a class that emits nothing.
-			return {
-				parsed,
-				declarations: [],
-				selector: markerSelector(parsed),
-				css: "",
-				marker: true,
-			};
+			return { parsed, declarations: [], selector: entry.selector, css: "", marker: true };
+		case "empty":
+			return { parsed, declarations: [], selector: entry.selector, css: "" };
 		default:
 			return null;
 	}
@@ -142,11 +131,8 @@ function explanationOf(entry: ClassCompileEntry): ClassExplanation | null {
 
 /** What `validate()` says of an entry. */
 function validationOf(entry: ClassCompileEntry, theme: ResolvedTheme): ClassValidation {
+	if (isValidEntry(entry)) return OK;
 	switch (entry.kind) {
-		case "rule":
-		case "marker":
-		case "empty":
-			return OK;
 		case "unknown-variant": {
 			const suggestion = findClosest(entry.variant, variantCorpusOf(theme));
 			return {

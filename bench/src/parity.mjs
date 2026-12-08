@@ -20,9 +20,10 @@ import * as tw from "@tailwindcss/node";
 import { compileProject } from "rainbowindex";
 import { hasRuleFor } from "../../scripts/lib/class-rule.mjs";
 import { isMain } from "../../scripts/lib/repo.mjs";
-import { numberOption, readOptions } from "./cli.mjs";
+import { flag, number, readArgs } from "./cli.mjs";
 import { ENGINES, engineVersion } from "./engines/index.mjs";
-import { asJson, PARITY, writeResults } from "./results.mjs";
+import { asJson, percent, thousands } from "./format.mjs";
+import { PARITY, writeResults } from "./results.mjs";
 import { BENCH_ROOT, SOURCE_GLOB } from "./tree.mjs";
 
 /**
@@ -83,25 +84,19 @@ export async function sweep() {
 }
 
 async function main() {
-	const { values } = readOptions({
-		list: { type: "boolean", default: false },
-		json: { type: "boolean", default: false },
-		min: { type: "string" },
-	});
-	const floor = values.min === undefined ? undefined : numberOption(values.min, "min");
+	const options = readArgs({ list: flag(false), json: flag(false), min: number(undefined) });
 
 	const { names, missing } = await sweep();
-	const parity = (100 * (names.length - missing.length)) / names.length;
+	const implemented = names.length - missing.length;
+	const parity = (100 * implemented) / names.length;
 	const groups = gapsByFamily(missing);
 
 	console.log(
-		`Tailwind v${engineVersion("tailwind")} classes rendered: ${names.length.toLocaleString("en-US")}`,
+		`Tailwind v${engineVersion("tailwind")} classes rendered: ${thousands(names.length)}`,
 	);
-	console.log(
-		`rainbowindex implements:  ${(names.length - missing.length).toLocaleString("en-US")}`,
-	);
-	console.log(`missing:                  ${missing.length.toLocaleString("en-US")}`);
-	console.log(`parity:                   ${parity.toFixed(2)}%`);
+	console.log(`rainbowindex implements:  ${thousands(implemented)}`);
+	console.log(`missing:                  ${thousands(missing.length)}`);
+	console.log(`parity:                   ${percent(implemented, names.length, 2)}`);
 	console.log("");
 	console.log("gaps by family:");
 	for (const [family, count] of groups) {
@@ -111,24 +106,24 @@ async function main() {
 	// A floor, not a target: the number only moves when someone changes the engine
 	// or Tailwind ships a new class, and both are worth a red build. Raise it when
 	// parity improves so a later regression cannot hide under the old floor.
-	if (floor !== undefined && parity < floor) {
+	if (options.min !== undefined && parity < options.min) {
 		console.error(
-			`\nparity ${parity.toFixed(2)}% is below the --min floor of ${floor}%. ` +
+			`\nparity ${percent(implemented, names.length, 2)} is below the --min floor of ${options.min}%. ` +
 				`${missing.length} classes missing; run with --list to see them.`,
 		);
 		process.exitCode = 1;
 	}
 
-	if (values.list) {
+	if (options.list) {
 		console.log("");
 		for (const name of missing) console.log(name);
 	}
 
-	if (values.json) {
+	if (options.json) {
 		const written = await writeResults({
 			[PARITY]: asJson({
 				total: names.length,
-				implemented: names.length - missing.length,
+				implemented,
 				missing,
 				groups: Object.fromEntries(groups),
 			}),

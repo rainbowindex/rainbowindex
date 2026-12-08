@@ -77,14 +77,13 @@ import rainbowindex from "rainbowindex/rollup";
 export default { plugins: [rainbowindex()] };
 ```
 
-All 5 take the same 2 options, and a project that needs neither passes none:
+All 5 take 1 option, and a project that doesn't need it passes none:
 
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `cwd` | `string` | `process.cwd()` | Where the CSS entries are looked for. Set it when the bundler runs from somewhere else. It's the name the PostCSS plugin and the lint rules use. |
-| `snapshot` | `boolean` | `true` | Publish the theme and prepend its import. Turn it off only when the app passes its own snapshot to `createRi()`. |
+| `cwd` | `string` | `process.cwd()` | Where the CSS entries are looked for: absolute, or relative to the directory the bundler runs in. Set it when the bundler runs from somewhere else. The PostCSS plugin and the lint rules read an option of the same name the same way. |
 
-Any other key, or a value of another type, throws `[RI-0002]` where the plugin is made, naming the key.
+Any other key, or a `cwd` that isn't a string or holds a null byte, throws `[RI-0002]` where the plugin is made, naming the key.
 
 The plugin finds your CSS entry the way every command finds it, publishes its theme (the one `rainbowindex generate-snapshot` writes) and prepends its import to each module that reaches `ri()`. It registers the entry, each stylesheet the entry imports and the config files an alias was read through as build dependencies, so a token edit rebuilds. Another stylesheet that activates Rainbow Index, or a CSS module declaring a `@utility`, isn't part of the theme. `rainbowindex/unplugin` exports the raw factory for anything not listed here.
 

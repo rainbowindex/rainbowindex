@@ -8,7 +8,7 @@
  * the previous one must never be returned.
  */
 
-import { DOCS_ORIGIN, diagnostic } from "../diagnostics.js";
+import { diagnostic, docsUrl } from "../diagnostics.js";
 import { CONSOLE } from "../report.js";
 import { resolvePropsWith } from "./resolve.js";
 import { GenerationalMap } from "../memo.js";
@@ -47,7 +47,7 @@ function resolveUnpublished(utility: string): readonly string[] {
 					"With Vite, check that the plugin is installed. " +
 					"Otherwise run `rainbowindex generate-snapshot` and import the generated module once at " +
 					"startup, or pass a snapshot to createRi(snapshot). " +
-					`This warns once per process. See: ${DOCS_ORIGIN}/docs/class-merge.md`,
+					`This warns once per process. See: ${docsUrl("class-merge")}`,
 			),
 		);
 	}
@@ -60,11 +60,16 @@ export const RI_CACHE_MAX = 500;
 /** A cache in front of an `ri()`: input key to merged output. */
 export type RiCache = GenerationalMap<string, string>;
 
+/** A new, empty cache for an `ri()`, bounded by {@link RI_CACHE_MAX}. */
+export function newRiCache(): RiCache {
+	return new GenerationalMap(RI_CACHE_MAX);
+}
+
 /**
  * The default ri()'s cache, cleared by every {@link publishSnapshot}. A
  * `createRi()` instance keeps a cache of its own.
  */
-export const defaultRiCache: RiCache = new GenerationalMap(RI_CACHE_MAX);
+export const defaultRiCache: RiCache = newRiCache();
 
 /**
  * What a merge reads a class by under one snapshot: the properties its utility

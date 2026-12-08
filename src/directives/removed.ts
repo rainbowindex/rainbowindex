@@ -8,7 +8,11 @@
  * no keyframes.
  */
 
-import { CSS_WHITESPACE_CHARS, CSS_WHITESPACE_CLASS, trimCSSWhitespace } from "../chars.js";
+import {
+	CSS_WHITESPACE_CHARS,
+	CSS_WHITESPACE_CLASS,
+	trimCSSWhitespace,
+} from "../css/whitespace.js";
 import { blankComments } from "../css/comments.js";
 import { DIRECTIVE_TEXT } from "../css/lexer.js";
 import { blankBlocks } from "../css/top-level.js";

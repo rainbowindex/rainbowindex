@@ -12,6 +12,7 @@
  * is built, so the shared object cannot go stale.
  */
 
+import { fontSlotNames } from "../fonts/model.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
 import {
 	type CompilationSnapshot,
@@ -33,14 +34,14 @@ import { customClaims } from "./custom-claims.js";
  * hands the same object to the `createRi()` of the compiler that compiled
  * against the theme.
  *
- * Built once per theme object and shared (see `analyzeProjectCSSMemo` for the
+ * Built once per theme object and shared (see `keptThemeAnalysis` for the
  * contract): treat it as read-only.
  */
 export const createThemeSnapshot: (theme: ResolvedTheme) => CompilationSnapshot = weakMemo(
 	(theme) => {
 		const names = {
 			textSizes: Object.keys(theme.text),
-			fontFamilies: theme.fonts.map(({ slot }) => slot),
+			fontFamilies: fontSlotNames(theme.fonts),
 			colorNames: Object.keys(theme.colors),
 			movingVariants: movingCustomVariants(theme),
 		};

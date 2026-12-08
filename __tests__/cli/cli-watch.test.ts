@@ -11,22 +11,19 @@
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { hasRuleFor } from "../../scripts/lib/class-rule.mjs";
 import type { BuildOptions } from "../../src/cli/build.js";
 import { buildAndWrite } from "../../src/cli/build-command.js";
-import { cliContext } from "../../src/cli/context.js";
 import { type WatchSession, watchMode } from "../../src/cli/watch.js";
 import { diagnosticUrl } from "../../src/diagnostics.js";
-import { optionsFor } from "../helpers/cli.js";
-import { captureTerminal } from "../helpers/console.js";
+import { captureCommands, optionsFor } from "../helpers/cli.js";
+import { expectNoRules, expectRules } from "../helpers/compiled-css.js";
 import { eventually as until } from "../helpers/eventually.js";
 import { BRAND_COLOR } from "../helpers/fixture-css.js";
 import { consumer, dependency } from "../helpers/package-layout.js";
 import { entry, read, testProject, write } from "../helpers/test-project.js";
 
-const out = captureTerminal();
-
-/** The context a command runs with in `root`, printing into `out`. */
-const contextIn = (root: string) => cliContext(root, { stdio: out });
+const cli = captureCommands();
 
 let root: string;
 let session: WatchSession | undefined;
@@ -41,10 +38,10 @@ function options(extra: Partial<BuildOptions> = {}): BuildOptions & { output: st
 
 /** Wait for a condition a file edit should bring about, or fail saying which, with what was logged. */
 const eventually = (what: string, condition: () => boolean) =>
-	until(what, condition, { detail: () => `logs: ${[...out.logs, ...out.errors].join(" | ")}` });
+	until(what, condition, { detail: () => `logs: ${[...cli.logs, ...cli.errors].join(" | ")}` });
 
 const count = (pattern: RegExp) =>
-	[...out.logs, ...out.errors].filter((line) => pattern.test(line)).length;
+	[...cli.logs, ...cli.errors].filter((line) => pattern.test(line)).length;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -61,19 +58,19 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  */
 async function startWatching(extra: Partial<BuildOptions> = {}): Promise<string[]> {
 	const opts = options(extra);
-	session = await watchMode(opts, contextIn(root), opts.output);
+	session = await watchMode(opts, cli.contextIn(root), opts.output);
 	for (let save = 0; count(/Rebuilt/) === 0; save++) {
-		if (save === 120) throw new Error(`no save was ever reported (logs: ${out.logs.join(" | ")})`);
+		if (save === 120) throw new Error(`no save was ever reported (logs: ${cli.logs.join(" | ")})`);
 		write(root, "src/warmup.tsx", `// save ${save}\n`);
 		await sleep(250);
 	}
 	// Quiet: no rebuild started or finished for longer than the rebuild interval.
-	for (let seen = -1; seen !== out.logs.length + out.errors.length; ) {
-		seen = out.logs.length + out.errors.length;
+	for (let seen = -1; seen !== cli.logs.length + cli.errors.length; ) {
+		seen = cli.logs.length + cli.errors.length;
 		await sleep(700);
 	}
-	const started = out.logs.splice(0);
-	out.errors.length = 0;
+	const started = [...cli.logs];
+	cli.clear();
 	return started;
 }
 
@@ -107,10 +104,10 @@ describe("buildAndWrite", () => {
 		write(root, "src/App.tsx", '<div className="flex p-4" />');
 		const result = await buildAndWrite(
 			options(),
-			contextIn(root),
+			cli.contextIn(root),
 			join(root, "dist/nested/out.css"),
 		);
-		expect(read(root, "dist/nested/out.css")).toContain(".flex");
+		expectRules(read(root, "dist/nested/out.css"), ["flex"]);
 		expect(result.cssFile).toBeNull();
 		expect(result.imports).toEqual([]);
 	});
@@ -118,9 +115,9 @@ describe("buildAndWrite", () => {
 	it("minifies only when --minify is on", async () => {
 		write(root, "src/App.tsx", '<div className="flex" />');
 		const file = join(root, "dist/out.css");
-		await buildAndWrite(options(), contextIn(root), file);
+		await buildAndWrite(options(), cli.contextIn(root), file);
 		expect(read(root, "dist/out.css")).toContain(".flex {");
-		await buildAndWrite(options({ minify: true }), contextIn(root), file);
+		await buildAndWrite(options({ minify: true }), cli.contextIn(root), file);
 		expect(read(root, "dist/out.css")).toContain(".flex{");
 	});
 });
@@ -129,10 +126,10 @@ describe("watchMode", { timeout: 30_000 }, () => {
 	it("rebuilds when a file a CLI glob matches changes", async () => {
 		write(root, "src/App.tsx", '<div className="flex" />');
 		expect(await startWatching()).toContain("[rainbowindex] Built: dist/out.css");
-		expect(output()).not.toContain(".grid");
+		expectNoRules(output(), ["grid"]);
 
 		write(root, "src/App.tsx", '<div className="flex grid" />');
-		await eventually(".grid in the output", () => output().includes(".grid"));
+		await eventually(".grid in the output", () => hasRuleFor(output(), "grid"));
 		expect(count(/Rebuilt: dist\/out\.css/)).toBe(1);
 	});
 
@@ -141,7 +138,7 @@ describe("watchMode", { timeout: 30_000 }, () => {
 		await startWatching({ globs: [] });
 
 		write(root, "src/components/deep/Card.tsx", '<div className="grid" />');
-		await eventually(".grid in the output", () => output().includes(".grid"));
+		await eventually(".grid in the output", () => hasRuleFor(output(), "grid"));
 	});
 
 	it("rebuilds when a file an @source pattern names changes", async () => {
@@ -150,7 +147,7 @@ describe("watchMode", { timeout: 30_000 }, () => {
 		await startWatching({ globs: [], cssFile: "src/index.css" });
 
 		write(root, "lib/Card.tsx", '<div className="flex grid" />');
-		await eventually(".grid in the output", () => output().includes(".grid"));
+		await eventually(".grid in the output", () => hasRuleFor(output(), "grid"));
 	});
 
 	it("rebuilds when a stylesheet the entry imports changes", async () => {
@@ -212,17 +209,16 @@ describe("watchMode", { timeout: 30_000 }, () => {
 				files: { "dist/index.js": 'safelist("underline");\n' },
 			}),
 		};
-		for (const [rel, content] of Object.entries(layout)) write(root, rel, content);
-		write(root, "src/App.tsx", '<div className="flex" />');
+		root = testProject({ ...layout, "src/App.tsx": '<div className="flex" />' }, { perTest: true });
 		await startWatching({ globs: [] });
-		expect(output()).toContain(".underline");
+		expectRules(output(), ["underline"]);
 
 		write(root, "node_modules/ui-lib/dist/index.js", 'safelist("line-through");\n');
 		// Nothing rebuilds for that edit; the next one to an app file does.
 		write(root, "src/App.tsx", '<div className="flex block" />');
-		await eventually(".block in the output", () => output().includes(".block"));
-		expect(output()).toContain(".line-through");
-		expect(output()).not.toContain(".underline");
+		await eventually(".block in the output", () => hasRuleFor(output(), "block"));
+		expectRules(output(), ["line-through"]);
+		expectNoRules(output(), ["underline"]);
 	});
 
 	it("does not rebuild for its own output, or for a folder no scan reads", async () => {
@@ -235,7 +231,7 @@ describe("watchMode", { timeout: 30_000 }, () => {
 		write(root, "dist/Other.tsx", '<div className="grid" />');
 		write(root, ".cache/Other.tsx", '<div className="grid" />');
 		write(root, "src/App.tsx", '<div className="flex block" />');
-		await eventually(".block in the output", () => styles().includes(".block"));
+		await eventually(".block in the output", () => hasRuleFor(styles(), "block"));
 		// The rebuild wrote styles.css; had that been an event, a second rebuild
 		// would follow it, and another after that.
 		await sleep(1_000);
@@ -251,7 +247,7 @@ describe("watchMode", { timeout: 30_000 }, () => {
 		// save after it.
 		write(root, "src/App.tsx", '<div className="flex" data-save="6" />');
 		await eventually("build error 6", () => count(/Build error/) === 6);
-		expect(out.errors.at(-1)).toMatch(/^\[rainbowindex\] Build error: [^\n]+$/);
+		expect(cli.errors.at(-1)).toMatch(/^\[rainbowindex\] Build error: [^\n]+$/);
 		expect(count(/5 builds in a row failed/)).toBe(1);
 
 		write(root, "src/index.css", "/* back */\n");
@@ -268,11 +264,11 @@ describe("watchMode", { timeout: 30_000 }, () => {
 
 		rmSync(join(root, "src/index.css"));
 		write(root, "src/App.tsx", '<div className="flex" data-save="1" />');
-		await eventually("the stop", () => out.printedCodes().includes("RI-1605"));
-		expect(out.printedCodes()).toEqual(["[rainbowindex] Build error:", "RI-1605"]);
+		await eventually("the stop", () => cli.printedCodes().includes("RI-1605"));
+		expect(cli.printedCodes()).toEqual(["[rainbowindex] Build error:", "RI-1605"]);
 		// The page under it, and nothing more: no stack.
-		expect(out.errors).toHaveLength(3);
-		expect(out.errors.at(-1)).toBe(`  ${diagnosticUrl("RI-1605")}`);
+		expect(cli.errors).toHaveLength(3);
+		expect(cli.errors.at(-1)).toBe(`  ${diagnosticUrl("RI-1605")}`);
 	});
 
 	it("stops watching once closed", async () => {
@@ -282,7 +278,7 @@ describe("watchMode", { timeout: 30_000 }, () => {
 
 		write(root, "src/App.tsx", '<div className="flex grid" />');
 		await sleep(800);
-		expect(output()).not.toContain(".grid");
+		expectNoRules(output(), ["grid"]);
 		expect(existsSync(join(root, "dist/out.css"))).toBe(true);
 	});
 });

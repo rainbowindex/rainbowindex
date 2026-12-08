@@ -32,9 +32,15 @@ import { typecheck } from "../helpers/typecheck.js";
 const ri = riFor();
 const bound = { merge: ri } as const;
 
+/** A recipe as a JavaScript caller or untyped data calls it: with any props at all. */
+const untyped = (fn: unknown) => fn as (props: Record<string, unknown>) => string;
+
+/** The classes `button` writes before its variants. */
+const BASE = "inline-flex items-center font-medium";
+
 const button = recipe(
 	{
-		base: "inline-flex items-center font-medium",
+		base: BASE,
 		variants: {
 			tone: {
 				solid: "bg-red-600 text-white",
@@ -52,53 +58,46 @@ const button = recipe(
 	bound,
 );
 
-/** Class list as a set, since ri() may reorder within one merge. */
-const classesOf = (value: string): Set<string> => new Set(value.split(" ").filter(Boolean));
-
+// `ri()` keeps the classes it keeps in the order they were written, so each
+// output is the recipe's merge order: base, each variant group in declaration
+// order, the compound rules, then the caller's own classes.
 describe("recipe", () => {
 	test("applies base plus the default variants when called with nothing", () => {
-		expect(classesOf(button())).toEqual(
-			classesOf("inline-flex items-center font-medium bg-red-600 text-white h-10 px-4"),
-		);
+		expect(button()).toBe(`${BASE} bg-red-600 text-white h-10 px-4`);
 	});
 
 	test("a prop overrides the default for its group only", () => {
-		const result = classesOf(button({ size: "sm" }));
-		expect(result).toContain("h-8");
-		expect(result).not.toContain("h-10");
 		// tone still comes from the default.
-		expect(result).toContain("bg-red-600");
+		expect(button({ size: "sm" })).toBe(`${BASE} bg-red-600 text-white h-8 px-3 shadow-sm`);
 	});
 
 	test("a compound rule applies only when every variant it names lines up", () => {
-		expect(classesOf(button({ tone: "solid", size: "sm" }))).toContain("shadow-sm");
-		expect(classesOf(button({ tone: "quiet", size: "sm" }))).not.toContain("shadow-sm");
-		expect(classesOf(button({ tone: "solid", size: "md" }))).not.toContain("shadow-sm");
+		expect(button({ tone: "solid", size: "sm" })).toBe(
+			`${BASE} bg-red-600 text-white h-8 px-3 shadow-sm`,
+		);
+		expect(button({ tone: "quiet", size: "sm" })).toBe(`${BASE} text-red-700 h-8 px-3`);
+		expect(button({ tone: "solid", size: "md" })).toBe(`${BASE} bg-red-600 text-white h-10 px-4`);
 	});
 
 	test("a compound rule fires off the defaults, not just off explicit props", () => {
 		// tone defaults to solid, so `{ size: "sm" }` alone satisfies the rule.
-		expect(classesOf(button({ size: "sm" }))).toContain("shadow-sm");
+		expect(button({ size: "sm" })).toBe(`${BASE} bg-red-600 text-white h-8 px-3 shadow-sm`);
 	});
 
 	test("a boolean group takes a boolean", () => {
-		expect(classesOf(button({ block: true }))).toContain("w-full");
-		expect(classesOf(button({ block: false }))).not.toContain("w-full");
-		expect(classesOf(button())).not.toContain("w-full");
+		expect(button({ block: true })).toBe(`${BASE} bg-red-600 text-white h-10 px-4 w-full`);
+		expect(button({ block: false })).toBe(`${BASE} bg-red-600 text-white h-10 px-4`);
+		expect(button()).toBe(`${BASE} bg-red-600 text-white h-10 px-4`);
 	});
 
 	test("null suppresses a default instead of falling back to it", () => {
-		const result = classesOf(button({ size: null }));
-		expect(result).not.toContain("h-10");
-		expect(result).not.toContain("h-8");
-		expect(result).toContain("bg-red-600");
+		expect(button({ size: null })).toBe(`${BASE} bg-red-600 text-white`);
 	});
 
 	test("the caller's own classes win over everything the recipe produced", () => {
 		// px-8 and px-4 are the same property, so the merge keeps the later one.
-		expect(classesOf(button({ class: "px-8" }))).toContain("px-8");
-		expect(classesOf(button({ class: "px-8" }))).not.toContain("px-4");
-		expect(classesOf(button({ className: "px-8" }))).toContain("px-8");
+		expect(button({ class: "px-8" })).toBe(`${BASE} bg-red-600 text-white h-10 px-8`);
+		expect(button({ className: "px-8" })).toBe(`${BASE} bg-red-600 text-white h-10 px-8`);
 	});
 
 	test("conflicts inside the recipe resolve through ri(), not by concatenation", () => {
@@ -109,19 +108,18 @@ describe("recipe", () => {
 			},
 			bound,
 		);
-		expect(classesOf(padded({ size: "lg" }))).toEqual(classesOf("p-8"));
+		expect(padded({ size: "lg" })).toBe("p-8");
 	});
 
 	test("an unknown option at runtime contributes nothing and does not throw", () => {
 		// TypeScript rejects this; JavaScript callers and untyped data do not.
-		const loose = button as (props: Record<string, unknown>) => string;
-		expect(() => loose({ size: "xl" })).not.toThrow();
-		expect(classesOf(loose({ size: "xl" }))).not.toContain("h-10");
+		const loose = untyped(button);
+		expect(loose({ size: "xl" })).toBe(`${BASE} bg-red-600 text-white`);
 	});
 
 	test("an option named like an Object prototype member resolves to nothing", () => {
 		const sneaky = recipe({ base: "flex", variants: { kind: { real: "p-2" } } }, bound);
-		const loose = sneaky as (props: Record<string, unknown>) => string;
+		const loose = untyped(sneaky);
 		expect(loose({ kind: "toString" })).toBe("flex");
 		expect(loose({ kind: "constructor" })).toBe("flex");
 	});
@@ -138,10 +136,10 @@ describe("recipe", () => {
 			},
 			bound,
 		);
-		expect(classesOf(card({ size: "sm", tone: "loud" }))).toContain("tracking-tight");
-		expect(classesOf(card({ size: "md", tone: "loud" }))).toContain("tracking-tight");
-		expect(classesOf(card({ size: "lg", tone: "loud" }))).not.toContain("tracking-tight");
-		expect(classesOf(card({ size: "sm", tone: "plain" }))).not.toContain("tracking-tight");
+		expect(card({ size: "sm", tone: "loud" })).toBe("block p-2 font-bold tracking-tight");
+		expect(card({ size: "md", tone: "loud" })).toBe("block p-4 font-bold tracking-tight");
+		expect(card({ size: "lg", tone: "loud" })).toBe("block p-8 font-bold");
+		expect(card({ size: "sm", tone: "plain" })).toBe("block p-2");
 	});
 
 	test("a compound rule needs every group it names to have a value", () => {
@@ -155,9 +153,9 @@ describe("recipe", () => {
 			},
 			bound,
 		);
-		expect(classesOf(card({ size: "sm" }))).not.toContain("tracking-tight");
-		expect(classesOf(card({ tone: "loud" }))).not.toContain("tracking-tight");
-		expect(classesOf(card({ size: "sm", tone: "loud" }))).toContain("tracking-tight");
+		expect(card({ size: "sm" })).toBe("block p-2");
+		expect(card({ tone: "loud" })).toBe("block font-bold");
+		expect(card({ size: "sm", tone: "loud" })).toBe("block p-2 font-bold tracking-tight");
 	});
 
 	test("hands the merge function class values and nothing else", () => {
@@ -175,7 +173,7 @@ describe("recipe", () => {
 				},
 			},
 		);
-		const loose = sneaky as (props: Record<string, unknown>) => string;
+		const loose = untyped(sneaky);
 		loose({ kind: "toString" });
 		loose({ kind: "__proto__" });
 		loose({ kind: "constructor" });
@@ -194,7 +192,7 @@ describe("recipe", () => {
 			return ri(...inputs);
 		};
 		const themed = recipe({ base: "flex", variants: { size: { sm: "p-2" } } }, { merge: spy });
-		expect(classesOf(themed({ size: "sm" }))).toEqual(classesOf("flex p-2"));
+		expect(themed({ size: "sm" })).toBe("flex p-2");
 		expect(calls).toHaveLength(1);
 	});
 
@@ -207,8 +205,7 @@ describe("recipe", () => {
 			},
 			bound,
 		);
-		expect(classesOf(outlined())).toContain("border");
-		expect(classesOf(outlined())).toContain("inline-flex");
+		expect(outlined()).toBe(`${BASE} border bg-red-600 text-white h-10 px-4`);
 	});
 
 	test("a compound rule may spell its classes `class` or `className`", () => {
@@ -222,7 +219,7 @@ describe("recipe", () => {
 			},
 			bound,
 		);
-		expect(classesOf(card({ size: "sm" }))).toEqual(classesOf("p-2 tracking-tight uppercase"));
+		expect(card({ size: "sm" })).toBe("p-2 tracking-tight uppercase");
 	});
 
 	test("warns once when a compound rule names a group that does not exist", () => {

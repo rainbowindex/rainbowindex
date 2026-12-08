@@ -3,7 +3,7 @@
  * to find it — kept until one of those files changes. The PostCSS plugin, the
  * lint rules and `build --watch` ask the same questions of the same files, so
  * the lookup runs once per project, kept with the stamp of everything it read
- * ({@link keptIn}): `rainbowindex.json`, each candidate path, each stylesheet
+ * (`kept`): `rainbowindex.json`, each candidate path, each stylesheet
  * and every file its `@import`s tried — there or not — each alias config, and
  * each folder the walk listed. The project is read whole before it is kept
  * (`lookUpEntry`), so a kept project answers what reading it again would, and
@@ -14,20 +14,16 @@
  * project read through a caller's own resolver, whose lifetime only its owner
  * knows (the Vite plugin rereads per CSS hot update); and what a non-entry
  * stylesheet reaches, which is its compile's, read in the session of the pass
- * that asks (project/read-session.ts).
+ * that asks.
  *
  * ## How a surface reads one
  *
  * A {@link ProjectReading} is the folder, how an `@import` is followed, and
- * the project held through that: what the integrations take — the PostCSS plugin
- * per pass, the Vite plugin for its compile and its snapshot, the unplugin
- * adapter's snapshot, the lint rules' session — and the commands through
- * `clientTheme` (compile/client-theme.ts). "Which project, read how, held by
- * whom" is decided by which constructor made the reading: {@link nodeReading},
- * the Node lookup and the project kept for it; {@link heldReading}, a resolver of
- * the caller's own — Vite's — and the project its holder keeps. A command that
- * looks for a stylesheet to rewrite rather than compile asks
- * `stylesheetToRewrite` (project/css-files.ts), with no reading.
+ * the project held through that. "Which project, read how, held by whom" is
+ * decided by which constructor made the reading: {@link nodeReading}, the Node
+ * lookup and the project kept for it, under every option it was asked with
+ * (`settledOptions`); {@link heldReading}, a resolver of the caller's own and
+ * the project its holder keeps.
  */
 
 import { resolve } from "node:path";
@@ -37,7 +33,7 @@ import { stampOnDisk } from "./disk.js";
 import { type EntryLookup, lookUpEntry } from "./entry-lookup.js";
 import { createNodeImportResolver } from "./resolve-import.js";
 import type { ImportResolver } from "./resolver.js";
-import { type Kept, keptIn, StampLog } from "./stamps.js";
+import { type Kept, kept, type ReadLog } from "./stamps.js";
 
 export interface ProjectOptions {
 	/** Aliases given in code, absolute — the PostCSS plugin's option. */
@@ -64,8 +60,6 @@ export const KEPT_FOR_LINTING = {
 export interface Project {
 	/** The folder the project was looked up in. */
 	readonly root: string;
-	/** How its `@import`s resolve: the caller's reading, or the Node lookup rooted at `root`. */
-	readonly imports: ImportResolver;
 	/**
 	 * What the entry lookup found, read whole with the project, so a kept
 	 * project's stamps cover everything it read: the stop (RI-1613, RI-1605), or
@@ -94,45 +88,68 @@ export function restsOn(
 /** A monorepo's worth of apps; past it the shelf is emptied and each is read again when asked. */
 const MAX_KEPT_PROJECTS = 8;
 
-/** Projects read through the Node resolver, by what the caller asked for. */
-const kept = new BoundedMap<string, Kept<Project>>(MAX_KEPT_PROJECTS);
+/** Projects read through the Node resolver, by the options they were read with, settled. */
+const shelf = new BoundedMap<string, Kept<Project>>(MAX_KEPT_PROJECTS);
+
+/**
+ * {@link ProjectOptions} with every default taken, read once: what a project
+ * is read with, and — serialized whole — what it is kept under, so two
+ * readings that differ in any option never share one project.
+ */
+interface SettledOptions {
+	readonly root: string;
+	/** The named entry, resolved from `root`; `""` with none. */
+	readonly named: string;
+	/** Who named it, only beside a name: the lint rules ask with and without it for one project. */
+	readonly namedBy: string;
+	readonly stampFolders: boolean;
+	readonly keepPackageMisses: boolean;
+	readonly aliases: readonly (readonly [string, string])[] | null;
+}
+
+/** The options a project at `cwd` is read with, settled. */
+function settledOptions(cwd: string, options: ProjectOptions): SettledOptions {
+	const root = resolve(cwd);
+	const named = options.named === undefined ? "" : resolve(root, options.named);
+	return {
+		root,
+		named,
+		namedBy: named === "" ? "" : (options.namedBy ?? ""),
+		stampFolders: options.stampFolders !== false,
+		keepPackageMisses: options.keepPackageMisses === true,
+		aliases: options.aliases === undefined ? null : Object.entries(options.aliases),
+	};
+}
 
 /** The project at `cwd` through the Node resolver, kept while nothing it read has changed. */
 function openProject(cwd: string, options: ProjectOptions = {}): Project {
-	const root = resolve(cwd);
-	const stampFolders = options.stampFolders !== false;
-	const keepPackageMisses = options.keepPackageMisses === true;
-	return keptIn(kept, keyOf(root, options), stampOnDisk, () => {
-		const log = new StampLog(stampOnDisk);
+	const settled = settledOptions(cwd, options);
+	const { root, stampFolders, keepPackageMisses } = settled;
+	const compute = (log: ReadLog): Project => {
 		const aliasConfigs = new Set<string>();
-		const node = { cwd: root, aliases: options.aliases };
 		// Only the entry's lookup stamps: what a stylesheet resolves later (a CSS
 		// module's own imports) is that stylesheet's business, not the project's.
 		const lookup = createNodeImportResolver(
 			{
-				...node,
+				cwd: root,
+				aliases: options.aliases,
 				onAliasConfigs: (files) => {
-					for (const file of files) {
-						aliasConfigs.add(file);
-						log.tried(file);
-					}
+					for (const file of files) aliasConfigs.add(file);
 				},
 			},
 			log,
 		);
-		const project = readProject({
+		return readProject({
 			root,
 			named: options.named,
 			namedBy: options.namedBy,
 			lookup,
-			own: createNodeImportResolver(node),
-			disk: {
-				file: (path) => log.tried(path),
-				folder: stampFolders ? (path) => log.tried(path) : undefined,
-			},
+			disk: { files: log, folders: stampFolders ? log : undefined },
 			aliasConfigs,
 		});
-		return { value: project, stamps: log.stampable || keepPackageMisses ? log.stamps : null };
+	};
+	return kept(shelf, JSON.stringify(settled), stampOnDisk, compute, {
+		keepUnstampable: keepPackageMisses,
 	}).value;
 }
 
@@ -176,7 +193,7 @@ export function heldReading(cwd: string, imports: ImportResolver): HeldReading {
 	return {
 		cwd,
 		imports,
-		project: () => (project ??= readProject({ root: resolve(cwd), lookup: imports, own: imports })),
+		project: () => (project ??= readProject({ root: resolve(cwd), lookup: imports })),
 		forget: () => {
 			project = undefined;
 		},
@@ -185,23 +202,7 @@ export function heldReading(cwd: string, imports: ImportResolver): HeldReading {
 
 /** Forget every project kept: a test's reset between cases. */
 export function forgetProjects(): void {
-	kept.clear();
-}
-
-/**
- * What a kept project is filed under. `namedBy` keys nothing without a name: the
- * lint rules ask with and without it for one project, and must find one answer.
- */
-function keyOf(root: string, options: ProjectOptions): string {
-	const named = options.named === undefined ? "" : resolve(root, options.named);
-	return [
-		root,
-		named,
-		named === "" ? "" : (options.namedBy ?? ""),
-		options.stampFolders !== false,
-		options.keepPackageMisses === true,
-		options.aliases === undefined ? "" : JSON.stringify(Object.entries(options.aliases)),
-	].join("\0");
+	shelf.clear();
 }
 
 /** What a project is read with. */
@@ -211,8 +212,6 @@ interface ProjectSource {
 	readonly namedBy?: string;
 	/** How the lookup follows an `@import`. */
 	readonly lookup: ImportResolver;
-	/** How a stylesheet of the project follows one afterwards. */
-	readonly own: ImportResolver;
 	/** Hears the lookup's reads, for a read that is kept. */
 	readonly disk?: DiskReads;
 	/** The alias configs the lookup's resolver has heard of, filled as it reads. */
@@ -220,15 +219,7 @@ interface ProjectSource {
 }
 
 /** The project read now. */
-function readProject({
-	root,
-	named,
-	namedBy,
-	lookup,
-	own,
-	disk,
-	aliasConfigs,
-}: ProjectSource): Project {
+function readProject({ root, named, namedBy, lookup, disk, aliasConfigs }: ProjectSource): Project {
 	// Read whole, its findings too: the stamps are taken once the project is read.
 	const lookedUp = lookUpEntry({
 		root,
@@ -239,7 +230,6 @@ function readProject({
 	});
 	return {
 		root,
-		imports: own,
 		lookup: lookedUp,
 		aliasConfigs: [...(aliasConfigs ?? [])],
 	};

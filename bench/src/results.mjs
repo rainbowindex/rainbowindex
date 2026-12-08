@@ -1,20 +1,19 @@
 // @ts-check
 
 /**
- * The results the bench records: which files `results/` holds and what each is
- * named, and reading and writing them, the tables included.
+ * What a run records, in the bench package's `results/`: which files it holds
+ * and what each is named, rows appended and read back, and the day's table
+ * rendered from them.
  *
  * A timed run's record is its rows, appended to the day's rows file a line
  * each. A row says everything it was measured under, so a partial run adds to
  * the day's rows without relabelling the ones before it, and the sizes and
  * engines a table shows are read off the rows. A day's table is rendered from
- * its rows and nothing else, and `latest.md` is the newest day's table;
- * `record.mjs` holds the committed tables to that. The CLI tier's rows have a
- * file of their own and no table. The documents from before this format are in
- * `results/archive/`, as they were recorded; nothing reads them.
+ * its rows and nothing else. The CLI tier's rows have a file of their own and
+ * no table. `results/` is written by running the bench, not committed.
  */
 
-import { appendFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { arch, cpus, platform } from "node:os";
 import { join } from "node:path";
 import { ENGINE_IDS } from "./engines/index.mjs";
@@ -26,12 +25,7 @@ import { BENCH_ROOT, SIZE_IDS } from "./tree.mjs";
 /** @typedef {import("./protocol.mjs").Environment} Environment */
 /** @typedef {import("./tree.mjs").SizeId} SizeId */
 
-/** Where every run writes what it measured: the bench package's `results/`. */
 const RESULTS = join(BENCH_ROOT, "results");
-
-// ---------------------------------------------------------------------------
-// What `results/` holds
-// ---------------------------------------------------------------------------
 
 /**
  * A day's timed rows, one `BenchRow` a line.
@@ -54,37 +48,8 @@ export const cliRowsFile = (date) => `${date}.cli.jsonl`;
  */
 export const tableFile = (date) => `${date}.md`;
 
-/** The newest day's table, under a name that does not change. */
-export const LATEST = "latest.md";
-
-/** The Tailwind parity report, which `parity.mjs --json` writes. */
+/** The Tailwind parity report. */
 export const PARITY = "parity.json";
-
-/** A date as a day's files are named by it. */
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-
-/**
- * The day whose `kind` file `name` is.
- *
- * @param {string} name A file in `results/`.
- * @param {(date: string) => string} kind `rowsFile`, `cliRowsFile` or `tableFile`.
- * @returns {string | null} Null when it is no day's `kind` file.
- */
-function dayOf(name, kind) {
-	const date = name.slice(0, "YYYY-MM-DD".length);
-	return DATE.test(date) && kind(date) === name ? date : null;
-}
-
-/**
- * Whether a file in `results/` is a table: a day's, or `latest.md`.
- *
- * @param {string} name
- */
-export const isTable = (name) => name === LATEST || dayOf(name, tableFile) !== null;
-
-// ---------------------------------------------------------------------------
-// Reading and writing it
-// ---------------------------------------------------------------------------
 
 /** Today, `YYYY-MM-DD`: what a run's results files are named by. */
 export const today = () => new Date().toISOString().slice(0, 10);
@@ -106,18 +71,6 @@ export function environment() {
 }
 
 /**
- * `value` as the JSON the bench writes to disk, one spelling for every file, a
- * results document and a tree's manifest alike: tab-indented, with a final
- * newline.
- *
- * @param {unknown} value
- * @returns {string}
- */
-export function asJson(value) {
-	return `${JSON.stringify(value, null, "\t")}\n`;
-}
-
-/**
  * Writes files into `results/`, by name.
  *
  * @param {Record<string, string>} files
@@ -127,36 +80,6 @@ export async function writeResults(files) {
 	await mkdir(RESULTS, { recursive: true });
 	for (const [name, body] of Object.entries(files)) await writeFile(join(RESULTS, name), body);
 	return Object.keys(files).map((name) => `results/${name}`);
-}
-
-/**
- * The files directly in `results/`, by name and sorted: `archive/` is not among
- * them. None before the first run is recorded, when `results/` does not exist:
- * `writeResults` makes it.
- *
- * @returns {Promise<string[]>}
- */
-export async function resultFiles() {
-	const entries = await readdir(RESULTS, { withFileTypes: true }).catch((error) => {
-		if (error?.code === "ENOENT") return [];
-		throw error;
-	});
-	return entries
-		.filter((entry) => entry.isFile())
-		.map((entry) => entry.name)
-		.sort();
-}
-
-/**
- * A file in `results/`, by name.
- *
- * @param {string} name
- * @returns {Promise<string | null>} Null when there is none.
- */
-export async function readResultFile(name) {
-	return readFile(join(RESULTS, name), "utf8").catch((error) =>
-		error?.code === "ENOENT" ? null : Promise.reject(error),
-	);
 }
 
 /**
@@ -204,58 +127,12 @@ export function latestRows(rows) {
 	);
 }
 
-// ---------------------------------------------------------------------------
-// The tables
-// ---------------------------------------------------------------------------
-
 /**
- * Every day that has timed rows, oldest first.
- *
- * @returns {Promise<string[]>}
- */
-export async function rowDays() {
-	return (await resultFiles()).flatMap((name) => dayOf(name, rowsFile) ?? []);
-}
-
-/**
- * The tables a day's rows render to, by file name: the day's own, from the last
- * row of each (size, engine) pair, and `latest.md` when the day is the newest
- * of `days`.
+ * The table a day's rows render to: the last row of each (size, engine) pair.
  *
  * @param {string} date `YYYY-MM-DD`
- * @param {readonly string[]} days Every day that has rows, oldest first.
- * @returns {Promise<Record<string, string>>}
+ * @returns {Promise<string>}
  */
-async function dayTables(date, days) {
-	const table = renderMarkdown(latestRows(await readRows(date)));
-	return days.at(-1) === date
-		? { [tableFile(date)]: table, [LATEST]: table }
-		: { [tableFile(date)]: table };
-}
-
-/**
- * Every table the rows in `results/` render to, by file name: one per day that
- * has rows, and `latest.md`, the newest of them.
- *
- * @returns {Promise<Record<string, string>>}
- */
-export async function renderedTables() {
-	const days = await rowDays();
-	/** @type {Record<string, string>} */
-	const tables = {};
-	for (const date of days) Object.assign(tables, await dayTables(date, days));
-	return tables;
-}
-
-/**
- * Renders a day's rows and writes the tables they render to: the day's own, and
- * `latest.md` when the day is the newest that has rows.
- *
- * @param {string} date `YYYY-MM-DD`
- * @returns {Promise<{ table: string; written: string[] }>} The day's table, and
- *   what was written, as `results/<name>`.
- */
-export async function writeDayTable(date) {
-	const tables = await dayTables(date, await rowDays());
-	return { table: tables[tableFile(date)], written: await writeResults(tables) };
+export async function dayTable(date) {
+	return renderMarkdown(latestRows(await readRows(date)));
 }

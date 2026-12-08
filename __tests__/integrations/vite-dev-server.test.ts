@@ -9,33 +9,33 @@ import { rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { resolveSourceFilesAsync } from "../../src/scanner/sources.js";
-import { MAX_VARIANT_GROUP_DEPTH } from "../../src/directives/variant-groups.js";
+import { MAX_VARIANT_GROUP_DEPTH } from "../../src/vocabulary/groups.js";
 import { codesOf } from "../helpers/diagnostics.js";
-import { ACTIVATE, testProject, write } from "../helpers/test-project.js";
+import { entry, testProject, write } from "../helpers/test-project.js";
 import {
 	configuredPlugin,
 	fakeServer,
 	type FakeServer,
 	moduleNode,
+	servedEntry,
 	startedPlugin,
 	type VitePlugin,
 	warned,
 } from "../helpers/vite.js";
 import { consoleFromHere } from "../helpers/console.js";
 
-const ACTIVE_CSS = `${ACTIVATE}.a { color: red; }\n`;
+const ACTIVE_CSS = entry(`.a { color: red; }\n`);
 const PLAIN_CSS = `.a { color: red; }\n`;
 
 /** An `@apply` whose variant groups nest one deeper than the expander reads (RI-1409). */
-const TOO_DEEP = `${ACTIVATE}.x { @apply hover:(${"focus:(".repeat(MAX_VARIANT_GROUP_DEPTH)}px-2${")".repeat(MAX_VARIANT_GROUP_DEPTH)}); }\n`;
+const TOO_DEEP = entry(
+	`.x { @apply hover:(${"focus:(".repeat(MAX_VARIANT_GROUP_DEPTH)}px-2${")".repeat(MAX_VARIANT_GROUP_DEPTH)}); }\n`,
+);
 
-/** A dev server on a project whose `index.css` activates, listening, with the stylesheet's module in its graph. */
+/** A dev server that has served a project's activating `index.css`, with the stylesheet's module in its graph. */
 async function serving() {
 	const dir = testProject({ "index.css": ACTIVE_CSS });
-	const entry = join(dir, "index.css");
-	const server = fakeServer(dir);
-	const vite = await startedPlugin(server);
-	server.listen();
+	const { entry, server, vite } = await servedEntry(dir, ACTIVE_CSS);
 	const cssModule = moduleNode({ id: entry });
 	server.modulesByFile.set(entry, new Set([cssModule]));
 	return { dir, entry, server, vite, cssModule };
@@ -44,8 +44,7 @@ async function serving() {
 describe("vite plugin — configureServer", () => {
 	it("reports which CSS entries activate Rainbow Index", async () => {
 		const server = fakeServer(testProject({ "index.css": ACTIVE_CSS, "other.css": PLAIN_CSS }));
-		await startedPlugin(server);
-		server.listen();
+		await startedPlugin(server, { listening: true });
 		expect(server.logger.info.mock.calls).toEqual([
 			[
 				"[rainbowindex] Injected PostCSS plugin (no local PostCSS config found).",
@@ -59,8 +58,7 @@ describe("vite plugin — configureServer", () => {
 		const server = fakeServer(
 			testProject({ "postcss.config.mjs": "export default {};", "index.css": ACTIVE_CSS }),
 		);
-		await startedPlugin(server);
-		server.listen();
+		await startedPlugin(server, { listening: true });
 		expect(server.logger.info).toHaveBeenCalledWith(
 			expect.stringContaining("Using the local PostCSS config"),
 			{ timestamp: true },
@@ -69,8 +67,7 @@ describe("vite plugin — configureServer", () => {
 
 	it("warns RI-1602 when no CSS entry activates Rainbow Index", async () => {
 		const server = fakeServer(testProject({ "index.css": PLAIN_CSS }));
-		await startedPlugin(server);
-		server.listen();
+		await startedPlugin(server, { listening: true });
 		expect(codesOf(warned(server.logger))).toEqual(["RI-1602"]);
 	});
 
@@ -85,8 +82,7 @@ describe("vite plugin — configureServer", () => {
 				"notes.txt": "not css",
 			}),
 		);
-		await startedPlugin(server);
-		server.listen();
+		await startedPlugin(server, { listening: true });
 		expect(server.logger.info).toHaveBeenCalledWith(
 			"[rainbowindex] CSS entries: src/styles/app.module.css",
 			{ timestamp: true },

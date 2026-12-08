@@ -8,6 +8,7 @@
 import { describe, expect, it } from "vitest";
 import { withCode } from "../helpers/diagnostics.js";
 import { readTheme, themeOf } from "../helpers/theme.js";
+import { ownEntries } from "./kit.js";
 
 describe("an @rounded prelude", () => {
 	it.each(["round", "scoop", "bevel", "notch", "square", "squircle"])(
@@ -42,19 +43,17 @@ describe("@rounded in the theme", () => {
 	});
 
 	it("turns a named entry into a radius, beside a shape or not", () => {
-		expect(themeOf("@rounded { roof: 24px; }").radii).toEqual({ roof: "24px" });
-		expect(themeOf("@rounded squircle { sm: 0.125rem; }")).toMatchObject({
-			radii: { sm: "0.125rem" },
-			corner: { shape: "squircle" },
-		});
+		expect(ownEntries(themeOf("@rounded { roof: 24px; }"), "radii")).toEqual({ roof: "24px" });
+		const shaped = themeOf("@rounded squircle { sm: 0.125rem; }");
+		expect(ownEntries(shaped, "radii")).toEqual({ sm: "0.125rem" });
+		expect(shaped.corner).toMatchObject({ shape: "squircle" });
 	});
 
 	it("keeps --corner-scale an option, not a radius, and takes its last value", () => {
 		// With no shape named there is nothing to scale, and no corner.
-		expect(themeOf("@rounded { roof: 24px; --corner-scale: 1.2; }")).toMatchObject({
-			radii: { roof: "24px" },
-			corner: null,
-		});
+		const unshaped = themeOf("@rounded { roof: 24px; --corner-scale: 1.2; }");
+		expect(ownEntries(unshaped, "radii")).toEqual({ roof: "24px" });
+		expect(unshaped.corner).toBeNull();
 		expect(themeOf("@rounded bevel { --corner-scale: 1.3; }").corner).toEqual({
 			shape: "bevel",
 			scale: 1.3,
@@ -77,14 +76,14 @@ describe("@rounded in the theme", () => {
 	it("reports a -- option it does not know, and defines no radius (RI-1122)", () => {
 		const { theme, codes } = readTheme("@rounded { --corner-radius: 4px; }");
 		expect(codes).toEqual(["RI-1122"]);
-		expect(theme.radii).toEqual({});
+		expect(ownEntries(theme, "radii")).toEqual({});
 	});
 
 	it("reads a block as a rounded- utility, functional or static", () => {
 		const theme = themeOf(
 			"@rounded {\n\troof: 24px;\n\troof-minus-\\* { border-radius: calc(var(--rounded-roof) - var(--value) * var(--spacing)); }\n\tdome { border-radius: 24px; }\n}",
 		);
-		expect(theme.radii).toEqual({ roof: "24px" });
+		expect(ownEntries(theme, "radii")).toEqual({ roof: "24px" });
 		expect(theme.customUtilities).toEqual([
 			{
 				name: "rounded-roof-minus",
@@ -120,7 +119,9 @@ describe("@text in the theme", () => {
 	});
 
 	it("merges its blocks", () => {
-		expect(themeOf("@text { md: 1rem, 1.5; }\n@text { huge: 5rem, 1; }").text).toEqual({
+		expect(
+			ownEntries(themeOf("@text { md: 1rem, 1.5; }\n@text { huge: 5rem, 1; }"), "text"),
+		).toEqual({
 			md: { fontSize: "1rem", lineHeight: "1.5" },
 			huge: { fontSize: "5rem", lineHeight: "1" },
 		});

@@ -8,10 +8,11 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { printDeclaration } from "../../src/css/print.js";
 import { parseUtility } from "../../src/utilities/parser.js";
 import { riFor } from "../helpers/merge.js";
-import { compileClasses, ruleText } from "../helpers/rules.js";
-import { defaultTheme } from "../helpers/theme.js";
+import { compileClasses, ruleShape } from "../helpers/rules.js";
+import { shippedDefaults } from "../helpers/theme.js";
 
 /** `ri()` bound to the shipped defaults, so no merge here reads what another suite published. */
 const ri = riFor();
@@ -48,7 +49,7 @@ describe("the parse's split of an arbitrary value", () => {
 		// once unwrapped a second time, which read `foo` as a hint naming no type:
 		// the compiler emitted nothing while `ri()`, which reads one hint, claimed
 		// the colour and dropped the `bg-white` beside it.
-		const compiled = compileClasses(["bg-[color:foo:bar]"], defaultTheme(), {
+		const compiled = compileClasses(["bg-[color:foo:bar]"], shippedDefaults(), {
 			authored: new Set(["bg-[color:foo:bar]"]),
 		});
 		expect(compiled.warnings).toEqual([]);
@@ -57,13 +58,16 @@ describe("the parse's split of an arbitrary value", () => {
 	});
 
 	it("leaves the colons of an arbitrary property's value to the value", () => {
-		expect(ruleText("[--x:a:b]")).toContain("--x: a:b");
+		expect(ruleShape("[--x:a:b]").declarations).toEqual([printDeclaration("--x", "a:b")]);
 	});
 
 	it("reads a hinted value one way in the compiler and in ri()", () => {
-		const property = (cls: string) => ruleText(cls)?.match(/border-(?:width|color)/)?.[0];
-		expect(property("border-[length:var(--x)]")).toBe("border-width");
-		expect(property("border-[color:var(--x)]")).toBe("border-color");
+		expect(ruleShape("border-[length:var(--x)]").declarations).toEqual([
+			printDeclaration("border-width", "var(--x)"),
+		]);
+		expect(ruleShape("border-[color:var(--x)]").declarations).toEqual([
+			printDeclaration("border-color", "var(--x)"),
+		]);
 		// A width and a colour: ri() keeps both, as the two rules both apply.
 		expect(ri("border-[length:var(--x)] border-[color:var(--x)]")).toBe(
 			"border-[length:var(--x)] border-[color:var(--x)]",

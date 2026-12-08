@@ -22,7 +22,7 @@ import {
 	isImportMiss,
 } from "./resolver.js";
 import { isLocalSpecifier, isRootRelativeSpecifier } from "./specifiers.js";
-import type { StampLog } from "./stamps.js";
+import type { ReadLog } from "./stamps.js";
 
 /**
  * The alias reader every Node resolver shares, so configs are kept across
@@ -46,14 +46,7 @@ function readIfSmallEnough(path: string, fromPackage: boolean): ImportResolution
 	// The file this opened, not the specifier's spelling: the entry model compares
 	// these (project/file-identity.ts), and each side canonicalises alike.
 	if (typeof read === "string") return { path: canonicalPath(path), content: read, fromPackage };
-	switch (read.reason) {
-		case "missing":
-		case "not-a-file":
-			return MISSING;
-		case "too-large":
-		case "unreadable":
-			return { ...read, path };
-	}
+	return read.reason === "not-a-file" ? MISSING : read;
 }
 
 /** Whether a read ends a search of several places: a file, or one too large to take. */
@@ -100,12 +93,6 @@ export interface NodeImportResolverOptions {
 }
 
 /**
- * What a caller that keeps the answers hears, to stamp them: every file tried,
- * and every package lookup that found nothing, which no stamp covers.
- */
-export type ResolverReads = Pick<StampLog, "tried" | "unstampable">;
-
-/**
  * A resolver rooted at `cwd` (docs/node-api.md#import-inlining): the file, or
  * why there is none, which the inliner's RI-1041 says. `root` defaults to
  * `cwd`, the project's folder for every command, the PostCSS plugin (Vite hands
@@ -113,16 +100,18 @@ export type ResolverReads = Pick<StampLog, "tried" | "unstampable">;
  * that only holds the entry: a root-relative specifier is then left as a URL,
  * and only tsconfig `paths`, found from the importing file, map an alias.
  *
- * `reads` hears every file tried, for the project model to stamp what it read.
+ * `log` hears every file tried — each alias config an answer rests on among
+ * them — and every package lookup that found nothing, which no stamp covers:
+ * what a caller that keeps the answers stamps them with.
  */
 export function createNodeImportResolver(
 	options: NodeImportResolverOptions,
-	reads?: ResolverReads,
+	log?: ReadLog,
 ): ImportResolver {
 	const root = options.root === undefined ? options.cwd : options.root;
 	const scope = { root, aliases: options.aliases, declared: options.declaredAliases };
 	const open = (paths: readonly string[], fromPackage: boolean): ImportResolution | ImportMiss => {
-		for (const path of paths) reads?.tried(path);
+		for (const path of paths) log?.tried(path);
 		return firstThatOpens(paths, fromPackage);
 	};
 	return (specifier, from) => {
@@ -132,6 +121,7 @@ export function createNodeImportResolver(
 		const base = from === undefined ? options.cwd : dirname(from);
 		if (isLocalSpecifier(specifier)) return open([resolvePath(base, specifier)], false);
 		const bare = aliases.lookup(specifier, base, scope);
+		for (const config of bare.restsOn) log?.tried(config);
 		if (bare.restsOn.length > 0) {
 			try {
 				options.onAliasConfigs?.(bare.restsOn);
@@ -152,7 +142,7 @@ export function createNodeImportResolver(
 		try {
 			file = createRequire(anchor).resolve(bare.packageName);
 		} catch {
-			reads?.unstampable();
+			log?.unstampable();
 			if (aliased.reason === "unreadable") return aliased;
 			return bare.matches.length > 0 ? { reason: "alias", matches: bare.matches } : MISSING;
 		}

@@ -13,7 +13,7 @@
 
 import { diagnostic } from "../diagnostics.js";
 import type { CliContext } from "./context.js";
-import type { FileEdit } from "./plan.js";
+import { type FileEdit, withBackup } from "./plan.js";
 import { reported, say, tell, wrote } from "./say.js";
 
 /** What a file generated from the theme says of itself about being edited. */
@@ -148,25 +148,24 @@ export async function generatedFile(
 	if (existing === null || existing.startsWith(format.mark)) return edit;
 
 	const backupPath = `${path}.bak`;
-	return {
-		...edit,
-		// The coded fact is the same in both tenses; only the backup is a step a
-		// dry run says in the conditional.
-		said: [
-			reported(diagnostic("RI-1604", `"${path}" exists and doesn't appear to be auto-generated.`)),
-			tell(
-				"Saved the original to",
-				"save the original to",
-				`"${backupPath}" before overwriting it.`,
-			),
-			...written,
-		],
-		backup: {
-			path: backupPath,
-			taken: diagnostic(
-				"RI-1604",
-				`"${path}" exists with hand edits, and "${backupPath}" is already there. It may be the only copy of an earlier original. Nothing was written. Move it aside and run again.`,
-			),
+	return withBackup(
+		{
+			...edit,
+			// The coded fact is the same in both tenses; only the backup is a step a
+			// dry run says in the conditional.
+			said: [
+				reported(
+					diagnostic("RI-1604", `"${path}" exists and doesn't appear to be auto-generated.`),
+				),
+				tell(
+					"Saved the original to",
+					"save the original to",
+					`"${backupPath}" before overwriting it.`,
+				),
+				...written,
+			],
 		},
-	};
+		backupPath,
+		`"${path}" exists with hand edits, and "${backupPath}" is already there. It may be the only copy of an earlier original.`,
+	);
 }

@@ -15,6 +15,7 @@
 
 import { type FluidFamily, fluidBoundExprs, fluidRange } from "../theme/fluid.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
+import { roundTo } from "../text.js";
 
 /** The unit a family ramps in when no `@fluid` body says. Type ramps along the
  *  inline axis, so a vertical writing mode ramps by its line. */
@@ -60,7 +61,7 @@ export function fluidRamp(theme: ResolvedTheme, family: FluidFamily): FluidRamp 
 
 /** A rem length rounded to the thousandth every fluid value is written at. */
 export function remOf(value: number): number {
-	return Math.round(value * 1000) / 1000;
+	return roundTo(value, 3);
 }
 
 /**

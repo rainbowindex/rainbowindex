@@ -4,11 +4,11 @@
  * rewriting every declaration into a copy.
  *
  * A utility's result, a placed level (`placeUnderBranch`, cascade/wrappers.ts)
- * and a nested block are all this shape, so `!` (cascade/resolve-class.ts), a
- * custom body's `var(--value)` (utilities/custom.ts) and the cascade key
- * (cascade/ordering.ts) walk them here. A custom body's `/alpha` adds declarations
- * per level, which a rewrite of one declaration cannot, so it recurses on its own
- * (`withAlpha`, utilities/custom.ts).
+ * and a nested block are all this shape, so whatever reads or rewrites every
+ * declaration of one walks it here: a class's `!`, a custom body's
+ * `var(--value)`, the cascade key. A custom body's `/alpha` adds declarations
+ * per level, which a rewrite of one declaration cannot, so it recurses on its
+ * own.
  */
 
 import type { CSSDeclaration, DeclarationTree } from "../utilities/result.js";

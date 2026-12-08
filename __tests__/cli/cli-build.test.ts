@@ -3,7 +3,7 @@
  * shares (cli/theme-read.ts): which stylesheet a project builds from, what a
  * build prints about what it could not do, and that it compiles what the
  * PostCSS plugin compiles for the same project. Where the lookup finds an
- * entry, asked of every surface, is project/entry-surfaces/'s; how the command
+ * entry, asked of every surface, is project/entry/'s; how the command
  * line reaches `buildCSS` is cli-args.test.ts's.
  */
 
@@ -11,26 +11,23 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { type BuildOptions, buildCSS } from "../../src/cli/build.js";
-import { cliContext } from "../../src/cli/context.js";
 import { loadProjectAnalysis } from "../../src/cli/theme-read.js";
 import { readProjectEntry } from "../../src/compile/client-theme.js";
 import { diagnosticUrl } from "../../src/diagnostics.js";
+import { MAX_DIRECTIVE_INPUT_SIZE } from "../../src/directives/extract.js";
 import { nodeReading } from "../../src/project/project.js";
 import { resetSafelistDiscoveryCache } from "../../src/scanner/package-discovery.js";
-import { optionsFor } from "../helpers/cli.js";
-import { captureTerminal } from "../helpers/console.js";
+import { captureCommands, optionsFor } from "../helpers/cli.js";
+import { expectRules } from "../helpers/compiled-css.js";
 import { codesOf, messagesOf, throwsDiagnostic, withCode } from "../helpers/diagnostics.js";
 import { consumer, dependency } from "../helpers/package-layout.js";
-import { ACTIVATE, testProject } from "../helpers/test-project.js";
+import { entry, testProject } from "../helpers/test-project.js";
 
-const out = captureTerminal();
-
-/** The context a command runs with in `root`, printing into `out`. */
-const contextIn = (root: string) => cliContext(root, { stdio: out });
+const cli = captureCommands();
 
 /** Build `root` with `extra` over the parser's defaults. */
 const build = (root: string, extra: Partial<BuildOptions> = {}) =>
-	buildCSS(optionsFor("build", extra), contextIn(root));
+	buildCSS(optionsFor("build", extra), cli.contextIn(root));
 
 afterEach(() => {
 	resetSafelistDiscoveryCache();
@@ -39,7 +36,7 @@ afterEach(() => {
 describe("buildCSS reads the entry as the project's lookup does", () => {
 	it("reads an explicit --css file, its BOM stripped", async () => {
 		const root = testProject({
-			"src/app.css": `﻿${ACTIVATE}@color { brand: oklch(0.7 0.2 250); }\n`,
+			"src/app.css": `\uFEFF${entry("@color { brand: oklch(0.7 0.2 250); }\n")}`,
 			"src/App.tsx": '<div className="bg-brand" />',
 		});
 		const built = await build(root, { cssFile: "src/app.css", globs: ["src/**/*.tsx"] });
@@ -63,7 +60,7 @@ describe("buildCSS reads the entry as the project's lookup does", () => {
 	});
 
 	it("rejects a CSS file over the size limit", async () => {
-		const root = testProject({ "big.css": "a".repeat(5_242_881) });
+		const root = testProject({ "big.css": "a".repeat(MAX_DIRECTIVE_INPUT_SIZE + 1) });
 		await expect(build(root, { cssFile: "big.css" })).rejects.toThrow(
 			throwsDiagnostic("RI-1019", "exceeds 5 MB limit"),
 		);
@@ -73,13 +70,13 @@ describe("buildCSS reads the entry as the project's lookup does", () => {
 		const root = testProject({ "src/App.tsx": '<div className="p-4" />' });
 		const built = await build(root);
 		expect(built).toMatchObject({ cssFile: null, imports: [], restsOn: [] });
-		expect(built.css).toContain(".p-4");
+		expectRules(built.css, ["p-4"]);
 		expect(readProjectEntry(nodeReading(root)).findings).toEqual([]);
 	});
 
 	it("auto-detects a candidate that activates Rainbow Index, and lists what it imports", async () => {
 		const root = testProject({
-			"src/index.css": `${ACTIVATE}@import "./theme.css";\n`,
+			"src/index.css": entry('@import "./theme.css";\n'),
 			"src/theme.css": "@color { brand: oklch(0.7 0.2 250); }\n",
 		});
 		const built = await build(root);
@@ -93,18 +90,18 @@ describe("buildCSS reads the entry as the project's lookup does", () => {
 		expect((await build(root)).cssFile).toBeNull();
 		// The unreadable candidate (RI-1404), what the lookup found, ahead of
 		// what an empty project says.
-		expect(out.printedCodes()).toEqual(["RI-1404", "RI-1401", "RI-1603"]);
+		expect(cli.printedCodes()).toEqual(["RI-1404", "RI-1401", "RI-1603"]);
 	});
 });
 
 describe("loadProjectAnalysis", () => {
 	it("resolves directives, and names the entry from the project root", async () => {
 		const root = testProject({
-			"src/app.css": `${ACTIVATE}@weight { bold: 700; }\n@fluid { min: 20rem; }\n`,
+			"src/app.css": entry("@weight { bold: 700; }\n@fluid { min: 20rem; }\n"),
 		});
 		const { analysis, source } = await loadProjectAnalysis(
 			{ cssFile: "src/app.css" },
-			contextIn(root),
+			cli.contextIn(root),
 		);
 		expect(analysis.theme.weights).toEqual({ bold: 700 });
 		expect(analysis.theme.fluid.min).toBe("20rem");
@@ -115,19 +112,19 @@ describe("loadProjectAnalysis", () => {
 		// Where every surface merges them: the import's after the analysis's own,
 		// through the entry's `ri-disable` comments (compile/analyze.ts).
 		const root = testProject({
-			"src/app.css": `${ACTIVATE}@import "./gone.css";\n@color { brand: nonsense; }\n`,
+			"src/app.css": entry('@import "./gone.css";\n@color { brand: nonsense; }\n'),
 		});
-		const { analysis } = await loadProjectAnalysis({ cssFile: "src/app.css" }, contextIn(root));
+		const { analysis } = await loadProjectAnalysis({ cssFile: "src/app.css" }, cli.contextIn(root));
 		// Each message once, and under the first message of each code, its page.
-		const messages = out.printed();
+		const messages = cli.printed();
 		expect(codesOf(messages).at(-1)).toBe("RI-1041");
 		expect(messagesOf(analysis).length).toBeGreaterThan(1);
 		expect(messages).toEqual(messagesOf(analysis));
-		expect(out.errors.at(-1)).toBe(`  ${diagnosticUrl("RI-1041")}`);
+		expect(cli.errors.at(-1)).toBe(`  ${diagnosticUrl("RI-1041")}`);
 	});
 
 	it("says there was no entry when none is found", async () => {
-		expect((await loadProjectAnalysis({}, contextIn(testProject()))).source).toBe(
+		expect((await loadProjectAnalysis({}, cli.contextIn(testProject()))).source).toBe(
 			"no CSS entry found",
 		);
 	});
@@ -137,42 +134,51 @@ describe("buildCSS", () => {
 	it("compiles the classes its @source finds", async () => {
 		const root = testProject({
 			"src/App.tsx": '<div className="flex p-4" />',
-			"src/index.css": `${ACTIVATE}@source "./src/**/*.tsx";\n`,
+			"src/index.css": entry('@source "./src/**/*.tsx";\n'),
 		});
 		const result = await build(root, { cssFile: "src/index.css" });
-		expect(result.css).toContain(".flex");
+		expectRules(result.css, ["flex", "p-4"]);
 		expect(result.cssFile).toBe(join(root, "src/index.css"));
 	});
 
 	it("reports a glob it will not scan", async () => {
 		const root = testProject({ "src/App.tsx": '<div className="flex" />' });
 		await build(root, { globs: ["../outside/**/*.tsx", "src/**/*.tsx"] });
-		expect(out.printedCodes()).toEqual(["RI-1404"]);
-		expect(withCode(out.printed(), "RI-1404")).toEqual([
+		expect(cli.printedCodes()).toEqual(["RI-1404"]);
+		expect(withCode(cli.printed(), "RI-1404")).toEqual([
 			expect.stringContaining("CLI glob pattern rejected"),
 		]);
+	});
+
+	it("lets the entry's ri-disable silence a glob it will not scan, as any build warning", async () => {
+		const root = testProject({
+			"src/App.tsx": '<div className="flex" />',
+			"src/index.css": `/* ri-disable RI-1404 */\n${entry()}`,
+		});
+		await build(root, { cssFile: "src/index.css", globs: ["../outside/**/*.tsx"] });
+		expect(cli.printedCodes()).toEqual([]);
 	});
 
 	it("warns that the CLI cannot expand @apply", async () => {
 		const root = testProject({
 			"src/App.tsx": '<div className="flex" />',
-			"src/index.css": `${ACTIVATE}.card { @apply flex; }\n`,
+			"src/index.css": entry(".card { @apply flex; }\n"),
 		});
 		await build(root, { cssFile: "src/index.css", globs: ["src/**/*.tsx"] });
-		expect(out.printedCodes()).toEqual(["RI-1009"]);
+		expect(cli.printedCodes()).toEqual(["RI-1009"]);
 	});
 
 	it("explains an empty build with no globs and no @source", async () => {
 		await build(testProject());
-		expect(withCode(out.printed(), "RI-1603")).toEqual([
+		expect(withCode(cli.printed(), "RI-1603")).toEqual([
 			expect.stringContaining("No source files were scanned"),
 		]);
 	});
 
 	it("explains an empty build when the patterns match nothing, naming the entry", async () => {
-		const root = testProject({ "src/index.css": `${ACTIVATE}@source "./nothing/**/*.tsx";\n` });
+		const root = testProject({ "src/index.css": entry('@source "./nothing/**/*.tsx";\n') });
 		await build(root, { cssFile: "src/index.css" });
-		expect(withCode(out.printed(), "RI-1603")).toEqual([
+		expect(withCode(cli.printed(), "RI-1603")).toEqual([
 			expect.stringMatching(/No utility classes were found[\s\S]*CSS input:/),
 		]);
 	});
@@ -186,7 +192,6 @@ describe("buildCSS", () => {
 			"src/App.tsx": '<div className="p-4" />',
 		});
 		const { css } = await build(root);
-		expect(css).toContain(".p-4");
-		expect(css).toContain(".underline");
+		expectRules(css, ["p-4", "underline"]);
 	});
 });

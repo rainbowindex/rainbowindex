@@ -22,32 +22,29 @@ import {
 	applyVariantWrappers,
 	type VariantWrapper,
 } from "../cascade/wrappers.js";
-import type { Declaration as CSSDeclaration } from "../css/rule-body.js";
+import type { Declaration } from "../css/rule-body.js";
 import type { Diagnostic } from "../diagnostics.js";
-import { parseCustomVariantDirective } from "../directives/custom.js";
 import { extractDirectives } from "../directives/extract.js";
+import { readDirective } from "../directives/reading.js";
 import { resolveDirectives } from "../directives/resolver.js";
+import { lazy } from "../memo.js";
 import { collect, DISCARD } from "../report.js";
 import type { DarkVariantStrategy } from "../theme/dark-mode.js";
+import { defaultTheme } from "../theme/defaults.js";
 import type { CustomVariant, ResolvedTheme } from "../theme/resolved-theme.js";
 import { resolveUtility } from "../utilities/index.js";
 import { parseUtility } from "../utilities/parser.js";
 import { encodeArbitraryValue } from "../vocabulary/rule-text.js";
 import type { Bucket, Entry } from "./model.js";
 import { printBucket, printDarkBlock, printScaleEntry, printSourceBlock } from "./print.js";
-import { PRESET_BREAKPOINTS } from "./preset-scales.js";
-
-let empty: ResolvedTheme | undefined;
+import { PRESET_BREAKPOINTS } from "./preset-scales.generated.js";
 
 /**
  * The theme an entry with no directives resolves to, which a question about a
  * value alone is asked under. Built on first use: a translation that asks
  * nothing of the engine never builds it.
  */
-function resolvedEmptyTheme(): ResolvedTheme {
-	empty ??= resolveDirectives([]);
-	return empty;
-}
+const resolvedEmptyTheme = lazy(() => resolveDirectives([]));
 
 /** Directive `text` as the compiler resolves it, and what the resolver said about it. */
 function resolveDirectiveText(text: string): {
@@ -67,7 +64,7 @@ function resolveDirectiveText(text: string): {
 export function arbitraryUtilityBody(
 	utility: string,
 	value: string,
-): readonly CSSDeclaration[] | null {
+): readonly Declaration[] | null {
 	// The question is only what the class emits; a value it cannot read emits
 	// nothing, which answers it.
 	const result = resolveUtility(
@@ -83,47 +80,51 @@ export function saidOfEntry(directive: string, name: string, entry: Entry): read
 	return resolveDirectiveText(printBucket(`@${directive}`, new Map([[name, entry]]))).said;
 }
 
-/** The variant a `@custom` statement declares, read as the compiler reads it, or null where it refuses it. */
+/**
+ * The variant a `@custom` statement declares, or null where the compiler
+ * refuses it: the directive read (reading.ts) and merged by its row, as the
+ * resolver does. Asked before the finished theme drops a `@custom` whose name a
+ * built-in answers (RI-1017), because that declaration is the one the migrator
+ * compares with the built-in ({@link builtInDoesTheSame}).
+ */
 export function declaredCustomVariant(statement: string): CustomVariant | null {
 	const [directive] = extractDirectives(statement, DISCARD);
-	return directive?.type === "custom"
-		? parseCustomVariantDirective(directive.body, directive.modifier, DISCARD)
-		: null;
+	const reading = directive?.type === "custom" ? readDirective(directive, DISCARD) : null;
+	if (reading === null) return null;
+	const theme = defaultTheme();
+	reading.spec.resolve({ ...reading, theme });
+	return theme.customVariants[0] ?? null;
 }
 
 /**
- * The theme a variant name is asked of in the migrated entry, as the compiler
- * resolves the text that decides it: the preset's breakpoints and then the
- * file's own `@breakpoint` block, removals included; the `@color dark` setting;
- * and the file's own `@custom` statements, which a prefix family reads after
- * its prefix (`group-stylus` is the built-in `group-` test of a `stylus`
- * declared beside it).
+ * The theme a variant name is asked of in a migrated entry with `breakpoints`,
+ * `dark` and the `@custom` statements `customs`, as the compiler resolves the
+ * text that decides it: the preset's breakpoints and then the file's own
+ * `@breakpoint` block, removals included; the `@color dark` setting; and the
+ * file's own `@custom` statements, which a prefix family reads after its prefix
+ * (`group-stylus` is the built-in `group-` test of a `stylus` declared beside
+ * it).
  */
-export interface VariantProbe {
-	readonly theme: ResolvedTheme;
-}
-
-/** The {@link VariantProbe} of a migrated entry with `breakpoints`, `dark` and the `@custom` statements `customs`. */
-export function variantProbe(
+export function variantTheme(
 	breakpoints: Bucket | undefined,
 	dark: DarkVariantStrategy | null,
 	customs: readonly string[],
-): VariantProbe {
+): ResolvedTheme {
 	const text = [
 		printSourceBlock(
 			"@breakpoint",
-			[...PRESET_BREAKPOINTS].map(([name, value]) => printScaleEntry(name, value)),
+			Object.entries(PRESET_BREAKPOINTS).map(([name, value]) => printScaleEntry(name, value)),
 		),
 		breakpoints === undefined ? "" : printBucket("@breakpoint", breakpoints),
 		dark?.kind === "selector" ? printDarkBlock(dark.selector) : "",
 		...customs,
 	].join("\n");
-	return { theme: resolveDirectiveText(text).theme };
+	return resolveDirectiveText(text).theme;
 }
 
-/** Whether a built-in variant answers `name` in the migrated entry, where it is asked before any `@custom`. */
-export function builtInAnswers(name: string, probe: VariantProbe): boolean {
-	return isBuiltInVariant(name, probe.theme);
+/** Whether a built-in variant answers `name` in the migrated entry's `theme` ({@link variantTheme}), where it is asked before any `@custom`. */
+export function builtInAnswers(name: string, theme: ResolvedTheme): boolean {
+	return isBuiltInVariant(name, theme);
 }
 
 /** Whether two applications of a variant put a rule under the same selector and the same at-rules. */
@@ -150,8 +151,8 @@ function sameEffect(a: VariantWrapper | null, b: VariantWrapper | null): boolean
 export function builtInDoesTheSame(
 	name: string,
 	variant: CustomVariant,
-	probe: VariantProbe,
+	theme: ResolvedTheme,
 ): boolean {
 	const own = compileCustomVariant(variant);
-	return sameEffect(resolveVariant(name, probe.theme), "wrapper" in own ? own.wrapper : null);
+	return sameEffect(resolveVariant(name, theme), "wrapper" in own ? own.wrapper : null);
 }

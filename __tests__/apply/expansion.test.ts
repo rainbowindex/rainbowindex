@@ -9,15 +9,25 @@
 import { describe, expect, it } from "vitest";
 import { createCompiler } from "../../src/engine/index.js";
 import { applyTo } from "../helpers/apply.js";
-import { collapse, ruleBody } from "../helpers/compiled-css.js";
-import { compileClasses, ruleText } from "../helpers/rules.js";
-import { expectInOrder } from "../helpers/rows.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
+import {
+	collapse,
+	nestedRules,
+	ownDeclarations,
+	type PlacedDeclaration,
+	placedDeclarations,
+	readRules,
+	ruleBody,
+	ruleShapes,
+} from "../helpers/compiled-css.js";
+import { withCode } from "../helpers/diagnostics.js";
+import { expectInOrder } from "../helpers/order.js";
+import { compileClasses, compiledRuleText } from "../helpers/rules.js";
 import { themeOf } from "../helpers/theme.js";
 import {
-	APPLY_ENTRY,
+	applyChain,
 	applyDepthLimit,
 	applyEntry,
+	applyEntryText,
 	CYCLE,
 	circularApply,
 	markupBody,
@@ -26,8 +36,19 @@ import {
 	utilityRule,
 } from "./kit.js";
 
-/** A rule emitted with no selector at all — never valid output. */
-const EMPTY_SELECTOR = /(^|\n)\s*\{/;
+/**
+ * What `css` places on `subject` and the rules nested in or composed from it,
+ * CSS nesting resolved and `subject` written `&`: what an `@apply` in a rule on
+ * `subject` wrote, without the utilities the compile emits for the same classes.
+ */
+const placedOn = (css: string, subject: string): PlacedDeclaration[] =>
+	placedDeclarations(css, subject).filter(({ selector }) => selector.includes("&"));
+
+/** The selectors of the rules in `css` with no selector at all — never valid output. */
+const unselected = (css: string): string[] =>
+	readRules(css)
+		.filter(({ selector }) => selector === "")
+		.map(({ node }) => node.toString());
 
 describe("a utility that targets children", () => {
 	it("is a sibling rule after the parent", async () => {
@@ -40,39 +61,84 @@ describe("a utility that targets children", () => {
 
 	it("stays inside its variant's rule", async () => {
 		const { css } = await applyEntry(".row { @apply hover:space-x-4; }");
-		expect(css).toContain(".row:hover");
-		expect(css).toContain(":where(& > :not(:last-child))");
+		const placed = placedOn(css, ".row");
+		expect(new Set(placed.map(({ selector }) => selector))).toEqual(
+			new Set([":where(&:hover > :not(:last-child))"]),
+		);
+		expect(placed.map(({ declaration }) => declaration).join("; ")).toBe(markupBody("space-x-4"));
+	});
+
+	it("fills the child selector with each branch of a selector list", async () => {
+		const { css, warnings } = await applyEntry(".a, .b {\n\t@apply space-x-4;\n}\n");
+		expect(warnings).toEqual([]);
+		expect(ruleBody(css, ":where(.a > :not(:last-child)), :where(.b > :not(:last-child))")).toBe(
+			markupRuleBody("space-x-4"),
+		);
+		// One `:where()` around the whole list matched `.a` itself.
+		expect(ruleBody(css, ":where(.a, .b > :not(:last-child))")).toBe("");
 	});
 
 	it("shares one rule with another that targets the same children", async () => {
 		const { css } = await applyEntry(".row { @apply space-x-4 divide-x; }");
-		expect(css.match(/\.row > :not\(:last-child\)/g)).toHaveLength(1);
+		const children = ":where(.row > :not(:last-child))";
+		expect(readRules(css).filter(({ selector }) => selector === children)).toHaveLength(1);
+		expect(ruleBody(css, children)).toBe(markupRuleBody(["space-x-4", "divide-x"]));
+	});
+});
+
+describe("the `&` a nested utility fills with its rule's selector", () => {
+	/** The rules of `css` whose selector holds `[data-note="&"]`: a subject's `$&` read as a replacement pattern. */
+	const misread = (css: string) =>
+		readRules(css).filter(({ selector }) => selector.includes('[data-note="&"]'));
+
+	it("copies a subject holding `$&` as written", async () => {
+		// `space-x-*` emits a sibling rule from a template with `&` in it. Filled
+		// through a replacement string, `$&` in the subject spelled the match —
+		// the `&` itself — so `[data-note="$&"]` became `[data-note="&"]`.
+		const { css } = await applyEntry('[data-note="$&"] { @apply space-x-4; }');
+		expect(ruleBody(css, ':where([data-note="$&"] > :not(:last-child))')).toBe(
+			markupRuleBody("space-x-4"),
+		);
+		expect(misread(css)).toEqual([]);
+	});
+
+	it("resolves a nested rule's own selector the same way", async () => {
+		// The rule a `group-*` variant is emitted for at the document root has its
+		// selector composed from its ancestors', `&` and all.
+		const { css } = await applyEntry(
+			'[data-note="$&"] { @apply group; .child { @apply group-hover:underline; } }',
+		);
+		expect(ruleBody(css, '[data-note="$&"]:hover .child')).toBe(markupRuleBody("underline"));
+		expect(misread(css)).toEqual([]);
 	});
 });
 
 describe("a variant on an applied class", () => {
 	it("wraps a responsive class in its media query", async () => {
-		expect((await applyEntry(".x { @apply md:flex; }")).css).toMatch(
-			/@media[^{]*\{[\s\S]*\.x[\s\S]*display:\s*flex/,
-		);
+		const { css } = await applyEntry(".x { @apply md:flex; }");
+		expect(placedOn(css, ".x")).toEqual([
+			{ wrappers: ["@media (min-width: 48rem)"], selector: "&", declaration: markupBody("flex") },
+		]);
 	});
 
 	it("emits a starting-style class as a nested @starting-style block", async () => {
-		expect((await applyEntry(".x { @apply starting:opacity-0; }")).css).toMatch(
-			/@starting-style[\s\S]*opacity/,
-		);
+		const { css } = await applyEntry(".x { @apply starting:opacity-0; }");
+		expect(placedOn(css, ".x")).toEqual([
+			{ wrappers: ["@starting-style"], selector: "&", declaration: markupBody("opacity-0") },
+		]);
+		const [x] = readRules(css).filter(({ selector, flat }) => selector === ".x" && !flat);
+		expect(ownDeclarations(x.node)).toEqual({});
 	});
 
 	it("keeps distinct variant stacks in separate rules", async () => {
 		const { css } = await applyEntry(".x { @apply hover:flex focus:grid; }");
-		expect(css).toContain(".x:hover");
-		expect(css).toContain(".x:focus");
+		expect(ruleBody(css, ".x:hover")).toBe(markupRuleBody("flex"));
+		expect(ruleBody(css, ".x:focus")).toBe(markupRuleBody("grid"));
 	});
 
 	it("carries `!` into the declarations it emits", async () => {
-		expect((await applyEntry(".x { @apply hover:flex!; }")).css).toMatch(
-			/display:\s*flex\s*!important/,
-		);
+		const { css } = await applyEntry(".x { @apply hover:flex!; }");
+		expect(ruleBody(css, ".x:hover")).toBe(markupRuleBody("flex!"));
 	});
 
 	// The `!` after a group is the group's, so every class in it is important.
@@ -80,20 +146,21 @@ describe("a variant on an applied class", () => {
 	it("carries a group's `!` into every class of the group, a nested group's too", async () => {
 		const { css, codes } = await applyEntry(".x { @apply hover:(p-4 md:(m-2)! flex)!; }");
 		expect(codes).toEqual([]);
-		for (const declaration of [
-			/padding:[^;]*!important/,
-			/margin:[^;]*!important/,
-			/display:\s*flex\s*!important/,
-		]) {
-			expect(css).toMatch(declaration);
-		}
-		expect(css).not.toMatch(/!important\s*!important/);
+		expect(placedOn(css, ".x")).toEqual([
+			{ wrappers: [], selector: "&:hover", declaration: markupBody("flex!") },
+			{ wrappers: [], selector: "&:hover", declaration: markupBody("p-4!") },
+			{
+				wrappers: ["@media (min-width: 48rem)"],
+				selector: "&:hover",
+				declaration: markupBody("m-2!"),
+			},
+		]);
 	});
 
 	// A brace ends the statement where CSS ends an at-rule's prelude, and what
 	// stands before it is a class nothing answers.
 	it("applies nothing past a brace after a variant's colon", async () => {
-		const compiled = await compileStylesheet(`${APPLY_ENTRY}.x { @apply hover:{p-4}! m-1; }`);
+		const compiled = await applyEntryText(".x { @apply hover:{p-4}! m-1; }");
 		expect(compiled.codes).toEqual(["RI-1005"]);
 		expect(compiled.classNames).not.toContain("hover:p-4");
 	});
@@ -103,8 +170,10 @@ describe("a variant on an applied class in a rule with a comma-separated selecto
 	it("is applied to every branch, as a suffix", () => {
 		const { css, codes } = applyTo("a, button { @apply hover:text-white; }");
 		expect(codes).toEqual([]);
-		expect(css).toMatch(/a:hover\s*,\s*button:hover\s*\{/);
-		expect(css).not.toMatch(/(^|\n)\s*a\s*,\s*button:hover\s*\{/);
+		expect(ruleShapes(css).map(({ selector }) => selector)).toEqual([
+			"a, button",
+			"a:hover, button:hover",
+		]);
 	});
 
 	it("is applied to every branch, as a @custom variant's `&` replacement", () => {
@@ -113,9 +182,10 @@ describe("a variant on an applied class in a rule with a comma-separated selecto
 			themeOf("@custom hocus { &:hover, &:focus { @slot; } }"),
 		);
 		expect(codes).toEqual([]);
-		for (const selector of ["a:hover", "button:hover", "a:focus", "button:focus"]) {
-			expect(css).toContain(selector);
-		}
+		expect(ruleShapes(css).map(({ selector }) => selector)).toEqual([
+			"a, button",
+			"a:hover, a:focus, button:hover, button:focus",
+		]);
 	});
 });
 
@@ -126,15 +196,16 @@ describe("a group-* variant", () => {
 		);
 		// The rule is emitted at the document root with the group root's real
 		// selector, not the literal `.group` class.
-		expect(css).toContain('[data-slot="card"]:hover .title');
+		expect(ruleBody(css, '[data-slot="card"]:hover .title')).toBe(markupRuleBody("underline"));
 	});
 
 	it("takes one branch per selector of a comma-separated group root", async () => {
 		const { css } = await applyEntry(
 			".card, .panel {\n\t@apply group;\n\t.title { @apply group-hover:underline; }\n}",
 		);
-		expect(css).toContain(".card:hover");
-		expect(css).toContain(".panel:hover");
+		expect(ruleBody(css, ".card:hover .title, .panel:hover .title")).toBe(
+			markupRuleBody("underline"),
+		);
 	});
 
 	it("lands on the element itself when the group marker is in the same rule", async () => {
@@ -144,22 +215,22 @@ describe("a group-* variant", () => {
 		const { css, codes } = await applyEntry(".self { @apply group group-hover:underline; }");
 		expect(codes).toEqual([]);
 		expect(ruleBody(css, ".self:hover")).toBe(markupRuleBody("underline"));
-		expect(css).not.toMatch(EMPTY_SELECTOR);
+		expect(unselected(css)).toEqual([]);
 	});
 
 	it("lands on the group root from a nested `&` block of it", async () => {
 		// The same shape reached by climbing instead of matching in place.
 		const { css } = await applyEntry(".card { @apply group; & { @apply group-hover:underline; } }");
 		expect(ruleBody(css, ".card:hover")).toBe(markupRuleBody("underline"));
-		expect(css).not.toMatch(EMPTY_SELECTOR);
+		expect(unselected(css)).toEqual([]);
 	});
 
 	it("hoists a variant that shares its @apply, so source order decides the cascade", async () => {
 		const { css } = await applyEntry(
 			".card {\n\t@apply group;\n\t.title { @apply group-hover:underline hover:italic; }\n}",
 		);
-		expect(css).toContain(".card:hover .title");
-		expect(css).toContain(".card .title:hover");
+		expect(ruleBody(css, ".card:hover .title")).toBe(markupRuleBody("underline"));
+		expect(ruleBody(css, ".card .title:hover")).toBe(markupRuleBody("italic"));
 	});
 
 	// The state goes onto the group root where it stands in the nesting chain,
@@ -193,43 +264,46 @@ describe("a group-* variant", () => {
 		const { root, codes } = applyTo(stylesheet);
 		expect(codes).toEqual([]);
 		// Emitted at the document root, the one rule there that declares anything.
-		const placed = root.nodes.flatMap((node) =>
-			node.type === "rule" && node.some((child) => child.type === "decl") ? [node.selector] : [],
-		);
-		expect(placed).toEqual([selector]);
+		const declaring = readRules(root).filter((rule) => rule.top && rule.declarations.length > 0);
+		expect(declaring.map((rule) => rule.selector)).toEqual([selector]);
 	});
 
 	it("is left against `.group` when no ancestor declares the marker", async () => {
-		expect((await applyEntry(".title { @apply group-hover:underline; }")).css).toContain(
-			".group:hover",
-		);
+		const { css } = await applyEntry(".title { @apply group-hover:underline; }");
+		expect(ruleBody(css, ".group:hover .title")).toBe(markupRuleBody("underline"));
 	});
 });
 
 describe("an applied custom utility", () => {
 	it("expands its body once, not twice", async () => {
 		const { css } = await applyEntry("@utility card { @apply flex; }\n.x { @apply card; }");
-		expect(ruleBody(css, ".x").match(/display: flex/g)).toHaveLength(1);
+		expect(ruleBody(css, ".x")).toBe(markupRuleBody("flex"));
 	});
 
 	it("emits its nested block as native CSS nesting, inside a variant wrapper too", async () => {
 		const panel = "@utility panel { color: red; &:hover { color: blue; } }";
-		const plain = (await applyEntry(`${panel}\n.x { @apply panel; }`)).css;
-		expect(plain).toContain("&:hover");
-		expect(plain).toContain("color: blue");
-		expect((await applyEntry(`${panel}\n.x { @apply md:panel; }`)).css).toMatch(
-			/@media[\s\S]*&:hover[\s\S]*color: blue/,
-		);
+		for (const [cls, wrappers] of [
+			["panel", []],
+			["md:panel", ["@media (min-width: 48rem)"]],
+		] as const) {
+			const { css } = await applyEntry(`${panel}\n.x { @apply ${cls}; }`);
+			expect(placedOn(css, ".x"), cls).toEqual([
+				{ wrappers, selector: "&", declaration: "color: red" },
+				{ wrappers, selector: "&:hover", declaration: "color: blue" },
+			]);
+			const [x] = readRules(css).filter(({ selector, flat }) => selector === ".x" && !flat);
+			expect([...nestedRules(x.node).keys()], cls).toEqual(["&:hover"]);
+		}
 	});
 
 	it("expands an @apply inside its nested block", async () => {
-		expect(
-			(
-				await applyEntry(
-					"@utility panel { color: red; &:hover { @apply flex; } }\n.x { @apply panel; }",
-				)
-			).css,
-		).toMatch(/\.x \{[\s\S]*&:hover \{[\s\S]*display: flex/);
+		const { css } = await applyEntry(
+			"@utility panel { color: red; &:hover { @apply flex; } }\n.x { @apply panel; }",
+		);
+		expect(placedOn(css, ".x")).toEqual([
+			{ wrappers: [], selector: "&", declaration: "color: red" },
+			{ wrappers: [], selector: "&:hover", declaration: markupBody("flex") },
+		]);
 	});
 
 	it("reports a circular @apply between two (RI-1005)", async () => {
@@ -238,18 +312,12 @@ describe("an applied custom utility", () => {
 	});
 
 	it("reports nesting past the depth limit (RI-1005)", async () => {
-		const chain = Array.from(
-			{ length: 8 },
-			(_, i) => `@utility u${i} { color: red; @apply u${i + 1}; }`,
-		).join("\n");
-		const { warnings } = await applyEntry(
-			`${chain}\n@utility u8 { color: green; }\n.x { @apply u0; }`,
-		);
+		const { warnings } = await applyEntry(`${applyChain(8)}\n.x { @apply u0; }`);
 		expect(warnings).toEqual([applyDepthLimit("u5")]);
 	});
 });
 
-describe("an @apply in an @utility body, compiled as a class", () => {
+describe("what an @apply in an @utility body expands to, compiled as a class", () => {
 	it("gives each variant stack its own block, and keeps unvarianted classes on the rule", () => {
 		expect(
 			utilityRule(
@@ -283,16 +351,16 @@ describe("an @apply in an @utility body, compiled as a class", () => {
 		// resolver handed `hover:(underline)` whole resolves nothing: the group
 		// used to vanish from the utility, leaving only the classes beside it.
 		const rule = (body: string) =>
-			ruleText("card", scalesTheme(`@utility card { @apply ${body}; }`));
+			compiledRuleText("card", scalesTheme(`@utility card { @apply ${body}; }`));
 		expect(rule("p-4 hover:(underline)")).toBe(rule("p-4 hover:underline"));
 		expect(rule("hover:(underline p-8)")).toBe(rule("hover:underline hover:p-8"));
 	});
 
 	// The rules a body's variant classes emit, by body: one block per variant
 	// stack of one statement, holding its classes in cascade order, as a
-	// stylesheet `@apply` emits one rule (cascade/apply.ts,
-	// `bucketAppliedClasses`). A block per class would give `refused:(a b)` two
-	// blocks of one selector. The body's own nested rules come after the
+	// stylesheet `@apply` emits one rule (cascade/apply-plan.ts, `planApply`). A
+	// block per class would give `refused:(a b)` two blocks of one selector.
+	// The body's own nested rules come after the
 	// applied ones, wherever they are written: the parsed body keeps a level's
 	// statements and its blocks in two lists. The theme declares a state of its
 	// own and a utility that nests a block; the scales fixture holds the
@@ -412,7 +480,7 @@ describe("the font weights an @apply lists", () => {
 
 	/** The RI-1504 lines a build of `body` under the fixture fonts reports. */
 	const weightWarnings = async (body: string) =>
-		(await applyEntry(FONTS + body)).warnings.filter((w) => w.startsWith("[RI-1504]"));
+		withCode(await applyEntry(FONTS + body), "RI-1504");
 
 	it("are reported when the applied family cannot render the applied weight", async () => {
 		expect(await weightWarnings(".a { @apply font-mono font-550; }")).toEqual([
@@ -435,7 +503,7 @@ describe("the font weights an @apply lists", () => {
 		// `compileProject` checks a stylesheet's own `@apply` through the same step
 		// the PostCSS pass expands it with (cascade/apply.ts), statement by
 		// statement, so the per-family check runs there too.
-		const compiled = await compileStylesheet(`${FONTS}.a { @apply font-mono font-550; }`);
+		const compiled = await applyEntryText(`${FONTS}.a { @apply font-mono font-550; }`);
 		expect(compiled.codes).toEqual(["RI-1504"]);
 		expect(await weightWarnings(".a { @apply font-mono font-550; }")).toEqual(
 			compiled.warnings.map((message) => expect.stringContaining(message)),

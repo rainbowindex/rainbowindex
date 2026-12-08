@@ -44,7 +44,23 @@ node examples/verify.mjs                                # or name the apps to ch
 `examples:build` also runs `tsc` in `vite-react`, `react-router` and `sveltekit`,
 and `next build` type-checks `nextjs`, so the examples use the public types from a
 consumer's position. `tsc` does not read `.svelte` files: in `sveltekit` it checks
-`vite.config.ts`.
+`vite.config.ts`. Nothing type-checks `astro`. `astro build` does not, and
+`astro check` needs `@astrojs/check`, a dependency the example does not take on:
+its only TypeScript is one string constant in its frontmatter.
+
+## This workspace's pnpm store
+
+This repository sets `enableGlobalVirtualStore` in `pnpm-workspace.yaml`, so on a
+developer's machine pnpm links each dependency from the user's own store,
+outside the workspace. A plain install, which is what CI does, keeps them inside
+it. Two examples carry a setting for that and for nothing else, and a project of
+your own leaves both out:
+
+- `nextjs`: `workspace-root.mjs` and the two keys `next.config.mjs` sets from it,
+  `turbopack.root` and `outputFileTracingRoot`. Turbopack resolves nothing
+  outside its root, so the root has to hold both the workspace and `next`.
+- `react-router`: `preserveSymlinks` in `tsconfig.json`. From `react-router`'s
+  real path in the store, its types cannot see `@types/react`.
 
 ## They are not published
 

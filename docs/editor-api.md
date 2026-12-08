@@ -98,7 +98,7 @@ Each entry says one thing a copy has. `EditorCapability` is their union, so a mi
 - **Before it:** for an entry that marks a changed shape, what a copy without it had instead, the shape a host's fallback reads.
 - **Superseded by:** for an entry a later one supersedes, that later entry.
 
-Retire a fallback once the copy it falls back to has the capability. A superseded entry stays in the list, and each export it names keeps working. At 1.0 the roster restarts: every 1.0 copy has every 1.0 capability, so the shape changes and the superseded entries go together ([stability](stability.md#the-editor-api)).
+Retire a fallback once the copy it falls back to has the capability. A superseded entry stays in the list, and each export it names keeps working. The shape-change and superseded entries stay through 1.x: an entry leaves only in a major, with what it names ([stability](stability.md#the-editor-api)).
 
 A host works through the session, and detects what the installed copy's session can do through the same list. What the session wraps (the inspector, the enumeration, the merge analysis, the class checks, the renderer and the sort) isn't exported on its own. [Exports beside the session](#exports-beside-the-session) lists what is.
 
@@ -134,7 +134,7 @@ inspector.explain("px-4");
 - `css` is the complete rule text, wrapping at-rules included.
 - `marker: true` marks a class such as `group`, which is valid and has no CSS of its own. `declarations` is empty, `css` is `""` and `selector` is the anchor a `group-*` or `peer-*` variant matches.
 
-`explain()` returns `null` for an invalid class, and for a defined class that declares nothing, which `validate()` accepts.
+`explain()` returns `null` for an invalid class, and only for one. A valid class that declares nothing, such as a custom utility an `@apply` cycle left empty, gets `declarations: []` and `css: ""`, with the `selector` its rule would have had.
 
 `variants()` returns every variant the theme resolves, each `{ name, kind, wraps }`. `kind` is `pseudo-class`, `pseudo-element`, `media`, `breakpoint`, `container`, `special`, `custom` or `pattern`. For a `pattern`, `name` is the family prefix and `wraps` describes the accepted form.
 
@@ -379,7 +379,7 @@ A variant prefix isn't a candidate of its own: `sm:hover:flex` comes back whole 
 | `attribute` | A class attribute value the attribute collector read. | Yes |
 | `helper` | An argument literal of a recognized class helper. | Yes |
 | `safelist` | A `safelist(...)` argument literal. | Yes |
-| `expression` | A string literal in a JavaScript position that can't be a class list: an equality operand, a computed member key. | No |
+| `expression` | A string literal in a JavaScript position that can't be a class list: an equality operand, a computed member key, an option's value in a call to a function that isn't a class helper. | No |
 | `plain` | Only the whole-file scan found it. | No |
 
 Don't test `origin !== "plain"` to mean "this is a class", because `expression` passes it. Test for the origins you trust.
@@ -393,7 +393,7 @@ ri(mode === "default" ? "fill-white" : "fill-black")
 // fill-white, fill-black -> helper
 ```
 
-**`expression`** marks a literal that's an operand of `==` or `!=` (so also `===` and `!==`), and one used as a computed member key: `styles["card-title"]`, `` styles[`card`] ``, `row?.["x"]` and whatever stands between the brackets, a ternary's strings included, in a helper call, a `cva()` config or a `className` expression alike. Assignment isn't matched, because `const base = "px-2"` is an ordinary class list, and neither is an array, because `cn(["p-2", on && "flex"])` holds 2. The value is still extracted, since dropping it would change the generated CSS, so don't report it as a bad class.
+**`expression`** marks a literal that's an operand of `==` or `!=` (so also `===` and `!==`), and one used as a computed member key: `styles["card-title"]`, `` styles[`card`] ``, `row?.["x"]` and whatever stands between the brackets, a ternary's strings included, in a helper call, a `cva()` config or a `className` expression alike. It also marks an option's value in a call to a function that isn't a class helper: `quiet` in `button({ tone: "quiet", class: "p-2" })` names a variant, and only `class` holds classes. That holds wherever the call is written: `className={…}`, a Svelte `class={…}` or quoted `class="{…}"`, or a `safelist(…)` argument. Assignment isn't matched, because `const base = "px-2"` is an ordinary class list, and neither is an array, because `cn(["p-2", on && "flex"])` holds 2. The value is still extracted, since dropping it would change the generated CSS, so don't report it as a bad class.
 
 **Svelte** writes code inside a quoted value, and the braces are read as the expression they are. In `class="p-2 {mode === 'a' ? 'flex' : ''} btn-{variant}"`, `p-2` and `flex` are `attribute`, `'a'` is `expression`, and `mode` and `variant` stay `plain`. So does `btn-`: a word an expression runs into is a class only the running code completes. Inside the braces only the string literals are classes, so an object's keys there aren't, and `hover:{extra}` gets no candidate and no warning. In other dialects a `{` in a quoted value isn't code, so `hover:{px-2 py-1}` in HTML is a brace group: no candidate, and `[RI-1413]`.
 
@@ -669,7 +669,7 @@ const found = lookUpAccepted({
 if (found.kind === "answered") found.entry; // "/app/app/globals.css", or null
 ```
 
-It takes `lookUpEntry`'s options but `resolve`, and `accepts(css)`. The file you name, `css` in `rainbowindex.json` and `fallback` are taken whatever their text says. Otherwise the first stage that accepts a stylesheet decides: the candidate paths, then the walk, and the first accepted file in that stage's order is the answer. It stops as `lookUpEntry` stops, and an answer holds `entry` as a path, `unreadable`, `secondEntries`, the other files accepted in the stage that decided, and `found`. Feature-detect it with `accepted-lookup`.
+It takes `lookUpEntry`'s options but `resolve`, and `accepts(css)`. The file you name, `css` in `rainbowindex.json` and `fallback` are taken whatever their text says. Otherwise the first stage that accepts a stylesheet decides: the candidate paths, then the walk, and the first accepted file in that stage's order is the answer. It stops as `lookUpEntry` stops, and an answer holds `entry` as a path, `passedOver`, always `null` here, `unreadable`, `secondEntries`, the other files accepted in the stage that decided, and `found`. Feature-detect it with `accepted-lookup`.
 
 ## Stylesheets that are not the entry
 

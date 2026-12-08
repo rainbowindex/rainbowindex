@@ -7,7 +7,8 @@
  * `dist/`, so a generated file never waits on a build. Node runs the `.ts` files
  * through type stripping, which is why those generators need Node >= 22.18; the
  * sources import each other by the `.js` specifiers TypeScript writes, so this
- * module installs a resolve hook that maps each one to the `.ts` file beside it.
+ * module installs a resolve hook that loads the file each one names
+ * (`sourceOfSpecifier`): the `.ts` beside it.
  *
  * It is preloaded, before the script's module graph is linked:
  *
@@ -29,25 +30,28 @@
  * `module.registerHooks` (20.19), where nothing could load a `.ts` file anyway.
  * So preloading it is harmless everywhere; a generator that reads no engine
  * source runs the same with it or without. CI runs every generator under vitest
- * (`__tests__/generated.test.ts`) on each Node it tests, where vite resolves the
+ * (`__tests__/core/generated.test.ts`) on each Node it tests, where vite resolves the
  * sources and this hook stays off — which is also why `generated.mjs` stays
  * free of it.
  */
 
-import { existsSync } from "node:fs";
 import * as nodeModule from "node:module";
-import { fileURLToPath } from "node:url";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { sourceOfSpecifier } from "./repo.mjs";
 
 if (!process.env.VITEST && typeof nodeModule.registerHooks === "function") {
 	nodeModule.registerHooks({
 		resolve(specifier, context, next) {
-			if (
-				specifier.endsWith(".js") &&
-				(specifier.startsWith(".") || specifier.startsWith("/")) &&
-				context.parentURL?.startsWith("file:")
-			) {
-				const url = new URL(`${specifier.slice(0, -".js".length)}.ts`, context.parentURL);
-				if (existsSync(fileURLToPath(url))) return next(url.href, context);
+			const parent = context.parentURL;
+			if (parent?.startsWith("file:")) {
+				const from = fileURLToPath(parent);
+				const source = sourceOfSpecifier(from, specifier);
+				// Only a specifier that names another file than its own path is
+				// redirected: the rest resolve as Node resolves them.
+				if (source !== null && source !== resolve(dirname(from), specifier)) {
+					return next(pathToFileURL(source).href, context);
+				}
 			}
 			return next(specifier, context);
 		},

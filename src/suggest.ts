@@ -2,10 +2,8 @@
  * Typo suggestion helpers using optimal string alignment (OSA) distance —
  * Levenshtein plus adjacent transpositions, so `felx` → `flex` is distance 1.
  *
- * A leaf at the top of the tree, below every layer that suggests a name: the
- * class inspector (engine/), `--theme()` (theme/functions.ts) and the editor
- * entry. It sits here rather than in engine/ so that `--theme()` can
- * spell-check a variable name without importing the engine.
+ * A leaf at the root of the tree, below every layer that suggests a name, so
+ * a reader can spell-check a name without importing the layer that owns it.
  */
 
 /** The dp rows one search reuses: OSA needs one more than plain Levenshtein, for the transposition term. */

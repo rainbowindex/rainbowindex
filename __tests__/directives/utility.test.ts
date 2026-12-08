@@ -46,6 +46,35 @@ describe("an @utility", () => {
 		expect(readTheme(`@utility { x { ${comment} color: red; } }`).codes).toEqual([]);
 	});
 
+	it.each([
+		["a named utility's body", (body: string) => `@utility nb {${body}}`, "nb"],
+		["a block in a grouped @utility", (body: string) => `@utility {\n\tnb {${body}}\n}`, "nb"],
+		["a scale's utility block", (body: string) => `@rounded {\n\tnb {${body}}\n}`, "rounded-nb"],
+	])(
+		"measures %s against the RI-1015 limit without the CSS whitespace around it",
+		(_label, wrap, name) => {
+			// Each reader hands the parser the body with different whitespace around
+			// it, and the limit is the same for all three.
+			const body = (length: number) => `--x: ${"a".repeat(length - 17)};color: red;`;
+			const read = (length: number) => {
+				const read = readTheme(wrap(`\n\t\t${body(length)}\n\t`));
+				return {
+					codes: read.codes,
+					said: withCode(read, "RI-1015"),
+					names: read.theme.customUtilities.map((utility) => utility.name),
+				};
+			};
+			expect(body(10_000)).toHaveLength(10_000);
+
+			expect(read(10_000)).toEqual({ codes: [], said: [], names: [name] });
+			expect(read(10_001)).toEqual({
+				codes: ["RI-1015"],
+				said: [expect.stringMatching(/body exceeds 10000 characters \(10001\)/)],
+				names: [],
+			});
+		},
+	);
+
 	it("keeps an unquoted url(https://…) and the declaration after it", () => {
 		expect(
 			utilityOf("background: url(https://cdn.x/bg.png); color: red;", "hero").utility?.body,
@@ -117,6 +146,20 @@ describe("an @utility name", () => {
 
 	it("in lower case is not reported", () => {
 		expect(utilityOf("color: red;", "card-header")).toMatchObject({ codes: [] });
+	});
+
+	// A name is bare: a leading dot is a selector's, and names no utility.
+	it.each([
+		["@utility .card { background: red; }", []],
+		[
+			"@utility .a { color: red; }\n@utility b { color: blue; }",
+			[{ name: "b", functional: false, body: "color: blue;" }],
+		],
+		["@utility .tab-size-* { x: 1; }", []],
+	])("with a leading dot defines nothing, and is refused (RI-1035): %s", (css, defined) => {
+		const { theme, codes } = readTheme(css);
+		expect(codes).toEqual(["RI-1035"]);
+		expect(theme.customUtilities).toEqual(defined);
 	});
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { copiesIn, ruleFailures } from "./policy.js";
+import { copiesIn, holdKnown, ruleFailures } from "./policy.js";
 
 const hit = (where: string, text?: string, line?: number) => ({ where, text, line });
 
@@ -10,7 +10,7 @@ describe("ruleFailures", () => {
 				allowed: [{ where: "a.ts", text: "x =", why: "the owner" }],
 				pending: [{ where: "b.ts", count: 2, to: "the owner" }],
 			}),
-		).toEqual({ unexpected: [], recount: [], stale: [] });
+		).toEqual({ unexpected: [], recount: [], stale: [], missing: [] });
 	});
 
 	it("reports a hit no entry covers, with its line", () => {
@@ -55,6 +55,32 @@ describe("ruleFailures", () => {
 		expect(recount).toEqual([]);
 	});
 
+	it("exempts every hit a scope holds, a file or a folder's, and nothing beside it", () => {
+		const scope = [
+			{ under: "scanner/", why: "reads no CSS" },
+			{ under: "paths.ts", why: "reads paths" },
+		];
+		const { unexpected } = ruleFailures(
+			[hit("scanner/a.ts"), hit("paths.ts"), hit("paths.tsx"), hit("scanners.ts")],
+			{ scope },
+		);
+		expect(unexpected).toEqual(["paths.tsx", "scanners.ts"]);
+	});
+
+	it("reports a scope that holds nothing the guard looked at: its hits, or the places it names", () => {
+		const scope = [{ under: "gone/", why: "old" }];
+		expect(ruleFailures([hit("a.ts")], { scope }).stale).toEqual(["gone/ (old)"]);
+		expect(ruleFailures([], { scope }, ["gone/x.ts"]).stale).toEqual([]);
+	});
+
+	it("reports a known hit the reader did not find, exempt or not", () => {
+		const { missing } = ruleFailures([hit("a.ts", "kept")], {
+			allowed: [{ where: "a.ts", why: "stands" }],
+			known: ["a.ts", { where: "a.ts", text: "kept" }, { where: "a.ts", text: "gone" }, "b.ts"],
+		});
+		expect(missing).toEqual(["a.ts: gone", "b.ts"]);
+	});
+
 	it("refuses a place pending twice, or a count below one", () => {
 		const twice = [
 			{ where: "a.ts", count: 1, to: "x" },
@@ -64,6 +90,13 @@ describe("ruleFailures", () => {
 		expect(() => ruleFailures([], { pending: [{ where: "a.ts", count: 0, to: "x" }] })).toThrow(
 			/at least 1/,
 		);
+	});
+});
+
+describe("holdKnown", () => {
+	it("passes when the reader found each known place or hit, and fails naming the rest", () => {
+		holdKnown(["a.ts", hit("b.ts", "x = 1")], ["a.ts", { where: "b.ts", text: "x =" }]);
+		expect(() => holdKnown(["a.ts"], ["a.ts", "b.ts"])).toThrow(/b\.ts/);
 	});
 });
 
@@ -84,6 +117,8 @@ describe("copiesIn", () => {
 		`const keep = ${KEEP}; const again = ${KEEP};`,
 		'import { a as b } from "./a.js";',
 		'const { a } = await import("./a.js");',
+		'import { collect } from "../../src/report.js";',
+		"const { theme } = readTheme(css); const { theme: t, codes } = readTheme(css);",
 	].join("\n");
 	const at = (shape: Parameters<typeof copiesIn>[0]) =>
 		copiesIn(shape, text, "suite.ts").map(({ line }) => line);
@@ -96,7 +131,7 @@ describe("copiesIn", () => {
 	it("finds a call by its name, a dotted callee's last name, or a pattern, and its arguments", () => {
 		expect(at({ call: "spyOn" })).toEqual([5, 6]);
 		expect(at({ call: "vi.spyOn", args: (args) => args[0] === "console" })).toEqual([5]);
-		expect(at({ call: /^readTheme$/ })).toEqual([7]);
+		expect(at({ call: /^readTheme$/ })).toEqual([7, 14, 14]);
 	});
 
 	it("finds a member access by how it ends, or a pattern", () => {
@@ -114,8 +149,30 @@ describe("copiesIn", () => {
 		expect(at({ imports: /^b$/ })).toEqual([]);
 	});
 
-	it("finds each match of a pattern on a line of code", () => {
+	it("finds an import from a specifier it matches, with `from`", () => {
+		expect(at({ imports: "collect" })).toEqual([13]);
+		expect(at({ imports: "collect", from: /src\/report\.js$/ })).toEqual([13]);
+		expect(at({ imports: "collect", from: /helpers/ })).toEqual([]);
+	});
+
+	it("finds each match of a pattern on a line of code, or each line once, as its text", () => {
 		expect(at({ code: /\(fonts\) => fonts/ })).toEqual([10, 10]);
 		expect(at({ code: /in a comment/ })).toEqual([]);
+		expect(copiesIn({ code: /\(fonts\) => fonts/, line: true }, text, "suite.ts")).toEqual([
+			{ text: `const keep = ${KEEP}; const again = ${KEEP};`, line: 10 },
+		]);
+	});
+
+	it("finds a property taken off a call's result with its report unread", () => {
+		const shape = { takes: "theme", from: "readTheme", unread: ["codes"] };
+		expect(at(shape)).toEqual([7, 14]);
+		expect(at({ ...shape, unread: [] })).toEqual([7, 14, 14]);
+	});
+
+	it("refuses a shape that names no kind, or two", () => {
+		expect(() => copiesIn({} as never, text, "suite.ts")).toThrow(/names 0/);
+		expect(() => copiesIn({ call: "f", member: "g" } as never, text, "suite.ts")).toThrow(
+			/names 2/,
+		);
 	});
 });

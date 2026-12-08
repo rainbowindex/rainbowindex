@@ -1,13 +1,11 @@
 /**
  * One stylesheet as `project/` reads it: where it is, its text, its `@import`s
- * inlined, and what those reached. The kind decision (entry-kind.ts), the entry
- * lookup (entry-lookup.ts), the project model (project.ts), the PostCSS pass and
- * every compile of an entry (compile/pipeline.ts) hand this shape along. It is
- * read one of two ways: whole now ({@link wholeStylesheet}), as a lookup reads
- * what a project keeps, or on first use ({@link stylesheetOf}), as a pass reads
- * a text most of whose questions need no `@import`. Which stylesheets one span
- * of reading shares is its session's (read-session.ts). IO-free: the caller
- * passes the resolver.
+ * inlined, and what those reached — the one shape every reader of a stylesheet
+ * hands along, its `@import`s read once whoever asks first. It is read one of
+ * two ways: whole now ({@link wholeStylesheet}), as a lookup reads what a
+ * project keeps, or on first use ({@link stylesheetOf}), as a pass reads a text
+ * most of whose questions need no `@import`. IO-free: the caller passes the
+ * resolver.
  */
 
 import {
@@ -97,10 +95,11 @@ export interface Stylesheet {
 	readonly relation: EntryRelation;
 }
 
+/** A {@link Stylesheet} whose `path` is known to be `P`: a file's when `P` is `string`. */
+export type SheetAt<P extends string | undefined> = Stylesheet & { readonly path: P };
+
 /** A stylesheet that is a file: the entry as the lookup read it, so nothing reads it a second time. */
-export interface EntrySheet extends Stylesheet {
-	readonly path: string;
-}
+export type EntrySheet = SheetAt<string>;
 
 /** Nothing was read, because nothing needed to be. */
 const NOTHING: readonly never[] = Object.freeze([]);
@@ -146,24 +145,14 @@ function relationOf(sheet: Pick<Stylesheet, "text" | "inlined">): EntryRelation 
  * `@import` read; and how a compile reads one, since it may never ask what the
  * text reached.
  */
-export function stylesheetOf(
+export function stylesheetOf<P extends string | undefined>(
 	text: string,
-	path: string,
+	path: P,
 	resolve: ImportResolver | null,
-): EntrySheet;
-export function stylesheetOf(
-	text: string,
-	path: string | undefined,
-	resolve: ImportResolver | null,
-): Stylesheet;
-export function stylesheetOf(
-	text: string,
-	path: string | undefined,
-	resolve: ImportResolver | null,
-): Stylesheet {
+): SheetAt<P> {
 	let inlined: InlineImportsResult | undefined;
 	let relation: EntryRelation | undefined;
-	const sheet: Stylesheet = {
+	const sheet: SheetAt<P> = {
 		path,
 		text,
 		get inlined() {
@@ -188,17 +177,11 @@ export function stylesheetOf(
  * the project that keeps the answer is stamped with what it read before
  * anything else asks; frozen, as the answer is.
  */
-export function wholeStylesheet(text: string, path: string, resolve: ImportResolver): EntrySheet;
-export function wholeStylesheet(
+export function wholeStylesheet<P extends string | undefined>(
 	text: string,
-	path: string | undefined,
+	path: P,
 	resolve: ImportResolver,
-): Stylesheet;
-export function wholeStylesheet(
-	text: string,
-	path: string | undefined,
-	resolve: ImportResolver,
-): Stylesheet {
+): SheetAt<P> {
 	const inlined = inlineDirectiveImports(text, { resolve, from: path });
 	return Object.freeze({ path, text, inlined, relation: relationOf({ text, inlined }) });
 }

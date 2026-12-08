@@ -23,8 +23,9 @@
 }
 
 /* The weight and the shadow the components in lib/ write (`font-medium`,
-   `shadow-md`). Rainbow Index ships no scales of its own, so a package that
-   ships components ships every token they read. */
+   `shadow-md`). Rainbow Index ships no weights, and its shadow scale is
+   numbered, so neither name means anything until a stylesheet declares it. A
+   package that ships components ships every token they read. */
 @weight {
 	medium: 500;
 }

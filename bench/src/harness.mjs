@@ -1,17 +1,18 @@
 // @ts-check
 
 /**
- * How a scenario opens an engine over a fixture tree: the setup every adapter
- * is constructed from, and the session every rebuild scenario edits and
- * rebuilds, on either tier.
+ * How a measurement opens an engine over a fixture tree: the setup every
+ * adapter is constructed from, the two tiers an engine is driven on, and the
+ * session a tier's scenarios edit and rebuild, proven fresh before anything is
+ * timed.
  */
 
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { hasRuleFor } from "../../scripts/lib/class-rule.mjs";
-import { ENGINES, engineVersion } from "./engines/index.mjs";
-import { editStream } from "./mutate.mjs";
-import { EDIT_TARGET, loadSources } from "./tree.mjs";
+import { EDIT_TARGET } from "./edit-target.mjs";
+import { ENGINES } from "./engines/index.mjs";
+import { loadSources } from "./tree.mjs";
 
 /** @typedef {import("./engines/index.mjs").EngineId} EngineId */
 /** @typedef {import("./engines/index.mjs").Setup} Setup */
@@ -29,8 +30,6 @@ export async function loadEngine(id) {
 	const adapter = await spec.adapter();
 	return {
 		id,
-		label: spec.label,
-		version: engineVersion(id),
 		adapter,
 		/**
 		 * The tree read into memory and the engine's file read off disk: what an
@@ -52,7 +51,7 @@ export async function loadEngine(id) {
 /**
  * Each tier's engine over the tree, as a session drives it: `build` compiles
  * the tree as it now stands, and `save` writes a file of it the way an editor
- * would.
+ * would. The library tier also has `scan`, extraction alone.
  */
 const TIERS = Object.freeze({
 	/**
@@ -79,6 +78,7 @@ const TIERS = Object.freeze({
 	/**
 	 * The watched tier: the path the engine's own watch mode runs, over the tree
 	 * on disk. An edit writes the file and tells the engine what a watcher would.
+	 * A build's CSS is null when the engine skipped it.
 	 *
 	 * @param {LoadedEngine} engine
 	 * @param {Setup} setup
@@ -102,30 +102,17 @@ const TIERS = Object.freeze({
 export const TIER_IDS = /** @type {Tier[]} */ (Object.keys(TIERS));
 
 /**
- * An engine opened over a tree, on one tier, and proven fresh.
+ * An engine opened over a tree on tier `T`, and proven fresh: what that tier's
+ * engine does, with `edit`, which saves the next edit to the edit target, and
+ * `close`, which puts the edit target's baseline back, in place of `save`.
  *
- * @typedef {object} Session
- * @property {() => Promise<{ css: string | null }>} build Compiles the tree as it
- *   now stands. The watched tier's CSS is null when the engine skipped the build.
- * @property {() => Promise<void>} edit Saves the next edit to `EDIT_TARGET`.
- * @property {() => Promise<void>} close Puts `EDIT_TARGET`'s baseline back.
+ * @template {Tier} [T=Tier]
+ * @typedef {Omit<Awaited<ReturnType<(typeof TIERS)[T]>>, "save"> & {
+ *   edit(): Promise<void>;
+ *   close(): Promise<void>;
+ * }} Session
  */
 
-/**
- * @overload
- * @param {LoadedEngine} engine
- * @param {string} dir
- * @param {"library"} tier
- * @returns {Promise<Session & { scan(): void | Promise<void> }>} With `scan`:
- *   extraction alone, over the tree as it now stands.
- */
-/**
- * @overload
- * @param {LoadedEngine} engine
- * @param {string} dir
- * @param {Tier} tier
- * @returns {Promise<Session>}
- */
 /**
  * An engine over the fixture tree in `dir`, in the state a dev server is in
  * once the first build has finished — and proven, before anything is timed: one
@@ -133,26 +120,27 @@ export const TIER_IDS = /** @type {Tier[]} */ (Object.keys(TIERS));
  * engine here is trusted with a cache, and a cache that goes stale shows up as a
  * very good number rather than as a failure, on either tier.
  *
- * The edits all land in `EDIT_TARGET`, the same edits on both tiers, and the
- * session makes them. Closing it puts the file's baseline back; `ensureFixtures`,
- * which precedes every read of a tree, writes it too, so a session that was
- * killed before it closed leaves nothing behind either.
+ * The edits all land in the edit target, the same edits on both tiers, and the
+ * session makes them. Closing it writes the file's baseline back to disk.
+ * Preparing a tree writes it too, so a session killed before it closed leaves
+ * nothing behind for the next run either.
  *
+ * @template {Tier} T
  * @param {LoadedEngine} engine
  * @param {string} dir
- * @param {Tier} tier
- * @returns {Promise<Session & { scan?(): void | Promise<void> }>}
+ * @param {T} tier
+ * @returns {Promise<Session<T>>}
  */
 export async function openSession(engine, dir, tier) {
 	const setup = await engine.setup(dir);
-	const opened = await TIERS[tier](engine, setup);
+	const { save, ...opened } = await TIERS[tier](engine, setup);
 
-	const edits = editStream();
+	const edits = EDIT_TARGET.edits();
 	const path = join(dir, EDIT_TARGET.path);
 	/** Saves the next edit, and returns the class it added. */
 	const edit = async () => {
 		const { content, added } = edits.next();
-		await opened.save(path, content);
+		await save(path, content);
 		return added;
 	};
 
@@ -165,14 +153,13 @@ export async function openSession(engine, dir, tier) {
 				"path is serving a stale result, and anything measured over it would be a lie.",
 		);
 	}
-	return {
-		build: opened.build,
+	// What `TIERS[tier]` opened is tier `T`'s, which the compiler cannot follow
+	// through a generic key.
+	return /** @type {Session<T>} */ ({
+		...opened,
 		edit: async () => {
 			await edit();
 		},
-		scan: "scan" in opened ? opened.scan : undefined,
-		close: async () => {
-			await opened.save(path, EDIT_TARGET.baseline);
-		},
-	};
+		close: () => EDIT_TARGET.restore(dir),
+	});
 }
