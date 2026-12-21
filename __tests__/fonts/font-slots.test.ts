@@ -9,14 +9,14 @@ import { createThemeSnapshot } from "../../src/engine/theme-snapshot.js";
 import { fontOutputOf } from "../../src/fonts/emit.js";
 import { BUILT_IN_FONT_SLOTS, systemStack } from "../../src/fonts/model.js";
 import { enumerateClassNames } from "../../src/utilities/enumerate.js";
-import { declaredProperties, parsed } from "../helpers/css-parse.js";
-import { parseFontBody } from "../helpers/directive-bodies.js";
-import type { Heard } from "../helpers/diagnostics.js";
-import { themeRefuses, themeValue } from "../helpers/functions.js";
-import { declsOf } from "../helpers/resolve.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
-import { entry } from "../helpers/test-project.js";
-import { shippedDefaults, themeOf } from "../helpers/theme.js";
+import { declaredProperties, parsed } from "../helpers/kit/css-parse.js";
+import { parseFontBody } from "../helpers/engine/directive-bodies.js";
+import type { Heard } from "../helpers/kit/diagnostics.js";
+import { themeRefuses, themeValue } from "../helpers/engine/functions.js";
+import { declsOf } from "../helpers/engine/resolve.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
+import { entry } from "../helpers/fs/test-project.js";
+import { shippedDefaults, themeOf } from "../helpers/engine/theme.js";
 
 /** The `--font-*` declarations a block's slots emit, and what reading it reported. */
 function stacks(body: string): { variables: TokenDeclaration[] } & Heard {

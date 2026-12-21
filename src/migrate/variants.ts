@@ -37,15 +37,11 @@ import type {
 	StepOutput,
 	Theme,
 } from "./model.js";
-import {
-	builtInAnswers,
-	builtInDoesTheSame,
-	declaredCustomVariant,
-	variantTheme,
-} from "./oracle.js";
+import { builtInDoesTheSame, declaredCustomVariant, variantTheme } from "./oracle.js";
 import { printCustom } from "./print.js";
 import { removeStatement } from "./statements.js";
 import { type ManualStep, manualStep } from "./steps.js";
+import { isBuiltInVariant } from "../cascade/variants.js";
 
 /** Where a variant's name ends in its prelude: at whitespace, or its `(`. */
 const NAME_END_RE = new RegExp(`[${CSS_WHITESPACE_CHARS}(]`);
@@ -156,7 +152,7 @@ export function settleCustomVariants(
 	found.forEach(({ variant, comments }, index) => {
 		const { name } = variant;
 		const authored = own[index];
-		if (authored === null || !builtInAnswers(name, resolved)) {
+		if (authored === null || !isBuiltInVariant(name, resolved)) {
 			write(comments, statements[index]);
 			return;
 		}
@@ -173,7 +169,7 @@ export function settleCustomVariants(
 
 		// Kept as `@custom <renamed>`, or left out where that name is taken.
 		const renamed = `${RENAMED_PREFIX}${name}`;
-		const taken = names.has(renamed) || builtInAnswers(renamed, resolved);
+		const taken = names.has(renamed) || isBuiltInVariant(renamed, resolved);
 		if (!taken) write(comments, printCustom(variant, renamed));
 		steps.push(
 			manualStep(

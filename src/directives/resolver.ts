@@ -10,8 +10,8 @@
  * they reach the utility engine; and every row's `settled`.
  */
 
-import { placedAt, type Span } from "../diagnostics.js";
-import { DISCARD, type Report } from "../report.js";
+import type { Span } from "../diagnostics.js";
+import { DISCARD, placed, type Report } from "../report.js";
 import { defaultTheme } from "../theme/defaults.js";
 import type { ResolvedTheme, WritableTheme } from "../theme/resolved-theme.js";
 import { finishedColors } from "./color-entry-value.js";
@@ -90,10 +90,8 @@ export function resolveDirectives(
 	// Where a warning about `directive` goes. Each directive has its own, so
 	// which directive a warning is filed under is fixed when the report is made,
 	// never read off a cursor.
-	const fileUnder = (directive: ParsedDirective | undefined): Report => {
-		const span = directive?.span;
-		return { report: (found) => report.report(span === undefined ? found : placedAt(found, span)) };
-	};
+	const fileUnder = (directive: ParsedDirective | undefined): Report =>
+		placed(report, directive?.span);
 	// A warning about a name is about the entry that declared it last, and
 	// spans it where its code is entry-precise (report.ts); otherwise its
 	// directive.

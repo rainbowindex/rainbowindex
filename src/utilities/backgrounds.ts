@@ -40,6 +40,9 @@ const { prefix: STOPS } = BACKGROUND_STOPS;
 const GRADIENT_POSITION = "--ri-gradient-position";
 
 // Gradient stops composition — flat values with no nested var() fallback commas.
+/** The slot that holds a gradient function's whole argument list. */
+const GRADIENT_STOPS = "--ri-gradient-stops";
+
 // --ri-gradient-stops holds the complete argument list for the gradient function,
 // including the direction. This avoids commas inside var() fallbacks which some
 // CSS processors (Vite, esbuild) incorrectly strip.
@@ -86,7 +89,7 @@ function backgroundStop(end: StopEnd): RootRow {
 			stopPosition(GRADIENT_STOP_POSITION, (at) => single(stopPositionSlot(STOPS, end), at)),
 			colorReading({
 				property: (color) =>
-					multi([stopColorSlot(STOPS, end), color], ["--ri-gradient-stops", STOP_LIST[end]]),
+					multi([stopColorSlot(STOPS, end), color], [GRADIENT_STOPS, STOP_LIST[end]]),
 				own: NON_COLOR_TYPES["gradient-stop"],
 			}),
 		],
@@ -198,7 +201,7 @@ function directionPosition(
 	return { reading: { css, form }, after: "" };
 }
 
-const LINEAR_IMAGE = "linear-gradient(var(--ri-gradient-stops))";
+const LINEAR_IMAGE = `linear-gradient(var(${GRADIENT_STOPS}))`;
 
 const GRADIENT_DIRS: Readonly<Record<string, string>> = Object.freeze({
 	t: "to top",
@@ -230,14 +233,14 @@ const resolveLinear = gradientDirection({
 /** `bg-conic`, `bg-conic-{angle}` (from that angle) and `bg-conic-[arbitrary]`;
  *  the integer angle is the only form `-bg-conic-*` has. */
 const resolveConic = gradientDirection({
-	image: "conic-gradient(var(--ri-gradient-stops))",
+	image: `conic-gradient(var(${GRADIENT_STOPS}))`,
 	angle: "from ",
 	bare: true,
 });
 
 /** `bg-radial` and `bg-radial-[arbitrary]`: no angle, and no negative. */
 const resolveRadial = gradientDirection({
-	image: "radial-gradient(var(--ri-gradient-stops))",
+	image: `radial-gradient(var(${GRADIENT_STOPS}))`,
 	bare: true,
 });
 
@@ -279,10 +282,7 @@ const BACKGROUND_STATICS = staticTable(
 	],
 	{
 		// Clears the middle stop.
-		"via-none": multi(
-			[stopColorSlot(STOPS, "via"), "initial"],
-			["--ri-gradient-stops", GRADIENT_STOPS_2],
-		),
+		"via-none": multi([stopColorSlot(STOPS, "via"), "initial"], [GRADIENT_STOPS, GRADIENT_STOPS_2]),
 	},
 );
 
@@ -336,6 +336,7 @@ export const BACKGROUNDS: Family = {
 	support: [
 		{
 			// A gradient image built directly wants its stop positions too.
+			id: "gradient",
 			registrations: GRADIENT_SLOTS,
 			test: (css) =>
 				css.includes("--ri-gradient-") ||

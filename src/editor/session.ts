@@ -31,7 +31,7 @@ import {
 	createClassInspector,
 } from "../engine/inspector.js";
 import { createThemeSnapshot } from "../engine/theme-snapshot.js";
-import { weakMemo } from "../memo.js";
+import { lastOf, weakMemo } from "../memo.js";
 import { analyzeMerge, type MergeAnalysis } from "../merge/analyze.js";
 import type { CompilationSnapshot } from "../merge/snapshot.js";
 import type { ImportResolver } from "../project/resolver.js";
@@ -66,9 +66,9 @@ export interface EditorSession {
 	readonly css: string;
 	/**
 	 * Swap the CSS input; all theme-derived caches invalidate together. A no-op
-	 * when the text is unchanged, unless `reread` says the entry is to be read
-	 * again anyway — {@link invalidate} in the same call, for a host that learnt
-	 * the entry or what it imports changed and holds the text it has now.
+	 * when the text is unchanged. `reread` is `setCss(css)` and then
+	 * {@link invalidate} in one call, kept for a host that learnt the entry or
+	 * what it imports changed and holds the text it has now.
 	 */
 	setCss(css: string, options?: SetCssOptions): void;
 	/**
@@ -186,8 +186,6 @@ export function createEditorSession(options: EditorSessionOptions = {}): EditorS
 	const imports = options.resolveImport ?? null;
 	const given = options.diagnostics ?? [];
 	let analysis: EntryAnalysis | null = null;
-	/** The last text the class checks were asked about, and its authored candidates: both checks of one file read it once. */
-	let authored: { content: string; path?: string; candidates: ClassCandidate[] } | null = null;
 
 	const ensureAnalysis = (): EntryAnalysis => {
 		// Import problems are diagnostics like any other, merged the way every
@@ -217,12 +215,10 @@ export function createEditorSession(options: EditorSessionOptions = {}): EditorS
 			analyzeMerge: (classes) => mergeUnder(entry.theme, classes),
 		};
 	});
-	const authoredIn = (content: string, path: string | undefined): ClassCandidate[] => {
-		if (authored === null || authored.content !== content || authored.path !== path) {
-			authored = { content, path, candidates: authoredCandidates({ content, path }) };
-		}
-		return authored.candidates;
-	};
+	/** The authored candidates of the last file the class checks were asked about: both checks of one file read it once. */
+	const authoredIn = lastOf((content: string, path: string | undefined): ClassCandidate[] =>
+		authoredCandidates({ content, path }),
+	);
 	/** Everything derived from the analysis or its theme is keyed by it, so it goes with the analysis. */
 	const invalidate = (): void => {
 		analysis = null;
@@ -232,10 +228,12 @@ export function createEditorSession(options: EditorSessionOptions = {}): EditorS
 		get css() {
 			return css;
 		},
-		setCss(next: string, setOptions: SetCssOptions = {}): void {
-			if (next === css && setOptions.reread !== true) return;
-			css = next;
-			invalidate();
+		setCss(next, setOptions = {}) {
+			if (next !== css) {
+				css = next;
+				invalidate();
+			}
+			if (setOptions.reread === true) invalidate();
 		},
 		invalidate,
 		get theme() {
@@ -247,16 +245,10 @@ export function createEditorSession(options: EditorSessionOptions = {}): EditorS
 		get inspector() {
 			return createClassInspector(theme());
 		},
-		enumerate(): ClassEnumeration {
-			return classEnumerationOf(theme());
-		},
-		tokens(): ThemeTokens {
-			return tokensOf(theme());
-		},
+		enumerate: () => classEnumerationOf(theme()),
+		tokens: () => tokensOf(theme()),
 		snapshot: () => createThemeSnapshot(theme()),
-		analyzeMerge(classes: readonly string[]): MergeAnalysis {
-			return mergeUnder(theme(), classes);
-		},
+		analyzeMerge: (classes) => mergeUnder(theme(), classes),
 		get importedFiles() {
 			return ensureAnalysis().inlined.files;
 		},
@@ -271,19 +263,10 @@ export function createEditorSession(options: EditorSessionOptions = {}): EditorS
 		classConflicts(content, path, checkOptions = {}) {
 			return classConflictsOf(authoredIn(content, path), judgeOf(ensureAnalysis()), checkOptions);
 		},
-		swatch(name: string, stop?: number): ColorSwatch | null {
-			return resolveColorSwatch(theme(), name, stop);
-		},
-		sortClasses(classNames: readonly string[]): string[] {
-			return [...classNames].sort(compareClassesUnder(theme()));
-		},
-		compareClasses(a: string, b: string): number {
-			return compareClassesUnder(theme())(a, b);
-		},
-		render(
-			classNames: Iterable<string>,
-			renderOptions: RenderStylesheetOptions = {},
-		): RenderedStylesheet {
+		swatch: (name, stop) => resolveColorSwatch(theme(), name, stop),
+		sortClasses: (classNames) => [...classNames].sort(compareClassesUnder(theme())),
+		compareClasses: (a, b) => compareClassesUnder(theme())(a, b),
+		render(classNames, renderOptions = {}) {
 			const entry = ensureAnalysis();
 			return renderStylesheet(
 				entry.theme,

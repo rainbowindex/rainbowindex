@@ -43,21 +43,29 @@
 
 import { mkdirSync, readFileSync, symlinkSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import type { BuildResult } from "../../../src/cli/build.js";
 import type { Diagnostic } from "../../../src/diagnostics.js";
 import { scopeOf } from "../../../src/project/entry-kind.js";
 import { answered, entrySheetOf } from "../../../src/project/entry-lookup.js";
-import { forgetProjects, nodeReading, type Project } from "../../../src/project/project.js";
-import { createNodeImportResolver } from "../../../src/project/resolve-import.js";
-import { buildIn } from "../../helpers/cli.js";
-import { declared, expectRules, lastResetHeadings } from "../../helpers/compiled-css.js";
-import { codesOf, withCode } from "../../helpers/diagnostics.js";
-import { entryOnDisk, findCSSEntry, stylesheetKind } from "../../helpers/entry.js";
-import { expectInOrder } from "../../helpers/order.js";
-import { type PostcssOutput, postcssSession, runPostcssFile } from "../../helpers/postcss.js";
-import { testProject } from "../../helpers/test-project.js";
-import { resolvedConfig, vitePlugin } from "../../helpers/vite.js";
+import {
+	createProjectShelf,
+	nodeReading,
+	type Project,
+} from "../../../src/project/node/project.js";
+import { createNodeImportResolver } from "../../../src/project/node/resolve-import.js";
+import { buildIn } from "../../helpers/engine/cli.js";
+import { declared, expectRules, lastResetHeadings } from "../../helpers/engine/compiled-css.js";
+import { codesOf, withCode } from "../../helpers/kit/diagnostics.js";
+import { entryOnDisk, findCSSEntry, stylesheetKind } from "../../helpers/engine/entry.js";
+import { expectInOrder } from "../../helpers/kit/order.js";
+import {
+	type PostcssOutput,
+	postcssSession,
+	runPostcssFile,
+} from "../../helpers/engine/postcss.js";
+import { testProject } from "../../helpers/fs/test-project.js";
+import { resolvedConfig, vitePlugin } from "../../helpers/engine/vite.js";
 import { assemble, inliningLikeVite, marks, opens } from "./bundler.js";
 import { H1, type Shape, SHAPES } from "./shapes.js";
 import {
@@ -144,8 +152,11 @@ async function underVite(
 }
 
 async function runShape(shape: Shape, cwd: string): Promise<Run> {
+	// The row's lint lookups keep their project on a shelf of the row's own, so
+	// the next row's surfaces read theirs again rather than this row's.
+	const shelf = createProjectShelf();
 	const { value: resolved, found: lookupSaid } = entryOnDisk(cwd);
-	const found = findCSSEntry(cwd);
+	const found = findCSSEntry(cwd, shelf);
 
 	// One PostCSS pass per file, the way a per-file pipeline hands each over.
 	const passes = new Map<string, PostcssOutput>();
@@ -167,15 +178,14 @@ async function runShape(shape: Shape, cwd: string): Promise<Run> {
 	);
 
 	const build = await buildIn(cwd, { globs: ["src/**/*.tsx"] });
-	const theme = lintSession(cwd);
+	const theme = lintSession(cwd, undefined, shelf);
 
-	// The row's project is read again by the next row's surfaces, not kept from this one's.
-	forgetProjects();
 	return {
 		found: found === null ? null : relative(cwd, found),
 		resolved: resolved === null ? null : relative(cwd, resolved),
 		lookupSaid,
-		project: nodeReading(cwd).project(),
+		// Read whole, on a shelf nothing above kept a project on.
+		project: nodeReading(cwd, {}, createProjectShelf()).project(),
 		passes,
 		handedOver,
 		bundle: assemble(opens(join(cwd, shape.linked)), compiled, cwd),
@@ -276,9 +286,6 @@ describe.each(Object.entries(SHAPES))("%s", (_name, shape) => {
 			run = await runShape(shape, cwd);
 			want = expectationsOf(shape, cwd);
 		});
-		afterAll(() => {
-			forgetProjects();
-		});
 
 		it("is named the entry by both lookups, and by the project read from it", () => {
 			// A failure says why the row's answer is the entry: the row's own words.
@@ -290,7 +297,7 @@ describe.each(Object.entries(SHAPES))("%s", (_name, shape) => {
 		it("gives each stylesheet the kind the row says", () => {
 			// Asked by the path the project spells each file with. The editor API is
 			// IO-free and compares the identities its caller hands it, so a second
-			// spelling is the caller's to resolve (src/project/file-identity.ts); the
+			// spelling is the caller's to resolve (src/project/node/file-identity.ts); the
 			// Node surfaces resolve it themselves, and the passes hand them both.
 			const resolve = createNodeImportResolver({ cwd });
 			const project = scopeOf(entrySheetOf(run.project.lookup));

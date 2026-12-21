@@ -1,6 +1,6 @@
 /**
  * What the compiler says about an `@import` it could not read: RI-1041, and the
- * fix RI-1620 repeats. IO-free.
+ * fix RI-1620 repeats.
  */
 
 import { type Diagnostic, diagnostic } from "../diagnostics.js";

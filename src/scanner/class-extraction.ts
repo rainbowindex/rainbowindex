@@ -2,23 +2,22 @@
 // Per-filetype extractors — the scanner's public entry points
 // ---------------------------------------------------------------------------
 // How a file of each type is read: the class-list sites its dialect writes
-// (dialects.ts), one table per dialect, read in one walk in source order, each
-// by the collector that knows it, over the file's regions as its dialect reads
-// them (regions.ts); and then what is left of its text, its code and tags
-// blanked.
+// (its row of dialect-registry.ts' `DIALECTS`), read in one walk in source
+// order, each by the collector that knows it, over the file's regions as its
+// dialect reads them (regions.ts); and then what is left of its text, its code
+// and tags blanked where its row says so.
 
 import { type Diagnostic, diagnostic } from "../diagnostics.js";
-import { DISCARD, type Report } from "../report.js";
-import { blank } from "../text.js";
-import { MARKUP_ATTRIBUTES, OBJECT_KEY, SCRIPT_ATTRIBUTES } from "./attribute-sites.js";
-import { type Dialect, dialectOfExtension, type Markup } from "./dialects.js";
-import { HELPER_SITES, SAFELIST_SITE } from "./helper-collectors.js";
 import { isClassKeyName } from "../js/chars.js";
 import { isObjectKeyAt, prevNonSpaceIndex } from "../js/scan.js";
+import { DISCARD, type Report, replay } from "../report.js";
+import { blank } from "../text.js";
+import { DIALECTS, type DialectSpec } from "./dialect-registry.js";
+import { type Dialect, dialectOfExtension } from "./dialects.js";
+import { dropLongLines } from "./long-lines.js";
 import { forEachMatchInOrder } from "./regex-drive.js";
 import type { RegionKind } from "./region-reader.js";
-import { DIALECTS, Regions } from "./regions.js";
-import { type HelperCall, insideCalls, type SiteKind, type SiteReading } from "./sites.js";
+import { Regions } from "./regions.js";
 import {
 	CandidateCollector,
 	type CandidateSink,
@@ -26,9 +25,9 @@ import {
 	FileReport,
 	SetSink,
 } from "./sinks.js";
+import { type HelperCall, insideCalls, type SiteReading } from "./sites.js";
 import { sourceFileExtension } from "./source-files.js";
 import { blankSvgGeometry } from "./svg-geometry.js";
-import { dropLongLines } from "./long-lines.js";
 import { MAX_LINE_LENGTH, TOKEN_WORD_RE } from "./token-grammar.js";
 import { scanText } from "./token-scan.js";
 
@@ -37,51 +36,13 @@ export interface SourceExtractionInput {
 	content: string;
 }
 
-/** How a file of one type is read. */
-interface FileType {
-	/** What its regions are written in: null for a file with no type, one code region. */
-	readonly dialect: Dialect | null;
-	/** Its class-list sites, in the order a tie between two at one place goes. */
-	readonly sites: readonly SiteKind[];
-	/** The sites' patterns, in the same order. */
-	readonly patterns: readonly RegExp[];
-}
-
-function fileType(dialect: Dialect | null, sites: readonly SiteKind[]): FileType {
-	return { dialect, sites, patterns: sites.map((site) => site.re) };
-}
-
-/** Script: its attributes, its helper calls, its `className:` keys, and `safelist()`. */
-const script = (dialect: Dialect): FileType =>
-	fileType(dialect, [...SCRIPT_ATTRIBUTES, ...HELPER_SITES, OBJECT_KEY, SAFELIST_SITE]);
-/** Markup: its attributes, its helper calls and `safelist()`. Its `class:` is no object key. */
-const markup = (dialect: Markup): FileType =>
-	fileType(dialect, [...MARKUP_ATTRIBUTES[dialect], ...HELPER_SITES, SAFELIST_SITE]);
-
-/** How a file of each dialect is read: Markdown as script, for the JSX and HTML it holds. */
-const FILE_TYPES: Readonly<Record<Dialect, FileType>> = {
-	script: script("script"),
-	jsx: script("jsx"),
-	markdown: script("markdown"),
-	mdx: script("mdx"),
-	html: markup("html"),
-	vue: markup("vue"),
-	svelte: markup("svelte"),
-	astro: markup("astro"),
-};
-
 /**
- * A file with no type, or no path: one code region, read whole by the
- * whole-file scan, its code unblanked, and only for its `safelist()` calls
- * besides — the most permissive reading, since nothing says what its text is.
- * Its SVG geometry is told apart as markup's.
+ * The dialect of the file at `path`: its extension's, or "untyped" when the
+ * scanner has no reading of such a file, or there is no path.
  */
-const UNTYPED: FileType = fileType(null, [SAFELIST_SITE]);
-
-/** The type of the file at `path`: its dialect's, or {@link UNTYPED} when the scanner has no reading of such a file, or there is no path. */
-function fileTypeOf(path: string | undefined): FileType {
+function dialectOfPath(path: string | undefined): Dialect {
 	const extension = path === undefined ? null : sourceFileExtension(path);
-	return extension === null ? UNTYPED : FILE_TYPES[dialectOfExtension(extension)];
+	return extension === null ? "untyped" : dialectOfExtension(extension);
 }
 
 /**
@@ -122,10 +83,9 @@ function readableText(
 	content: string,
 	regions: Regions,
 	calls: readonly HelperCall[],
-	dialect: Dialect,
+	{ prose }: DialectSpec,
 ): string {
 	const inConfig = insideCalls(calls, true);
-	const { prose } = DIALECTS[dialect];
 	return content.replace(TOKEN_WORD_RE, (word: string, at: number) => {
 		if (!inConfig(at)) {
 			const region = regions.regionAt(at);
@@ -148,11 +108,12 @@ function readableText(
  * what is left of its text.
  */
 function extractInto(sink: CandidateSink, input: SourceExtractionInput): number {
-	const file = fileTypeOf(input.path);
-	const regions = new Regions(input.content, file.dialect);
+	const dialect = dialectOfPath(input.path);
+	const file = DIALECTS[dialect];
+	const regions = new Regions(input.content, dialect);
 	const content = blankSvgGeometry(
 		input.content,
-		file.dialect === null ? new Regions(input.content, "html") : regions,
+		file.geometry === dialect ? regions : new Regions(input.content, file.geometry),
 	);
 	const calls: HelperCall[] = [];
 	const reading: SiteReading = {
@@ -169,8 +130,7 @@ function extractInto(sink: CandidateSink, input: SourceExtractionInput): number 
 	forEachMatchInOrder(file.patterns, content, (which, match) =>
 		file.sites[which].read(reading, match),
 	);
-	const text =
-		file.dialect === null ? content : readableText(content, regions, calls, file.dialect);
+	const text = file.blanksCode ? readableText(content, regions, calls, file) : content;
 	const lines = dropLongLines(text);
 	scanText(sink, lines);
 	return lines.dropped;
@@ -212,7 +172,7 @@ export function scanFile(input: SourceExtractionInput): FileScan {
  * Report what a file's reading raised: RI-1411 first, as the file is read, unless
  * `longLines` is false, then the rest in order.
  */
-export function replay(
+export function replayScan(
 	report: Report,
 	path: string | undefined,
 	scan: Omit<FileScan, "classes">,
@@ -221,7 +181,7 @@ export function replay(
 	if (longLines && scan.longLinesDropped > 0) {
 		report.report(longLinesDropped(path, scan.longLinesDropped));
 	}
-	for (const found of scan.diagnostics) report.report(found);
+	replay(scan.diagnostics, report);
 }
 
 /**
@@ -234,7 +194,7 @@ export function extractClassesFromSource(
 	report: Report = DISCARD,
 ): Set<string> {
 	const scan = scanFile(input);
-	replay(report, input.path, scan);
+	replayScan(report, input.path, scan);
 	return scan.classes;
 }
 
@@ -253,7 +213,7 @@ export function extractClassCandidates(
 	const found = new FileReport();
 	const collector = new CandidateCollector(found, input.path);
 	const longLinesDropped = extractInto(collector, input);
-	replay(report, input.path, { diagnostics: found.diagnostics, longLinesDropped });
+	replayScan(report, input.path, { diagnostics: found.diagnostics, longLinesDropped });
 	return collector.finish();
 }
 
@@ -272,11 +232,11 @@ export interface SourceRegion {
  * code. `null` for an offset outside the file. For an editor that asks whether
  * the cursor is in a string, a comment or JSX text, answered by the reading the
  * class scan itself takes, rather than by a lexer of its own. A file whose path
- * names no dialect the scanner reads is one code region.
+ * names no dialect the scanner reads is untyped: one code region.
  */
 export function sourceRegionAt(input: SourceExtractionInput, offset: number): SourceRegion | null {
 	if (!Number.isInteger(offset) || offset < 0 || offset >= input.content.length) return null;
-	const regions = new Regions(input.content, fileTypeOf(input.path).dialect);
+	const regions = new Regions(input.content, dialectOfPath(input.path));
 	const region = regions.regionAt(offset);
 	return { kind: regions.kindOf(region), span: [regions.startOf(region), regions.endOf(region)] };
 }

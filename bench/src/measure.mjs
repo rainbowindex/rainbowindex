@@ -51,13 +51,6 @@ import { fixtureClasses, SIZE_IDS, sourceBytes } from "./tree.mjs";
  */
 
 /**
- * What a scenario runs: `fn` is the timed window, and `beforeEach` stages the
- * iteration outside it.
- *
- * @typedef {{ fn: () => unknown; options?: { beforeEach(): void | Promise<void> } }} Run
- */
-
-/**
  * Minify with one minifier for every engine, so the byte counts compare.
  *
  * @param {string} css
@@ -107,25 +100,22 @@ export async function measureCold({ engine, dir, subject }) {
 }
 
 /**
- * What each scenario times, by its task, over a session on the scenario's tier:
- * `fn` is the timed window, and `beforeEach` stages the iteration outside it.
+ * What a scenario of `session`'s tier times: its `build`, or its `scan`, which
+ * only the library tier's session has (harness.mjs). A scenario names its tier,
+ * so one that times `scan` is on that tier; one that is not is a table error.
  *
- * Both rebuilds after an edit stage the edit outside the window. Writing a file
- * is the editor's cost, not the compiler's, and it is a constant of a few
- * milliseconds: inside the window it would be a bigger share of the fast
- * engines' figures than of the slow ones'. The edits are the same on both tiers.
- *
- * @type {{ [S in Scenario as S["task"]]: (session: Session<S["tier"]>) => Run }}
+ * @param {Session} session
+ * @param {Scenario["times"]} times
+ * @param {string} task
+ * @returns {() => unknown}
  */
-const RUNS = {
-	"rebuild-watched": (session) => ({ fn: session.build, options: { beforeEach: session.edit } }),
-	"rebuild-unchanged": (session) => ({ fn: session.build }),
-	"rebuild-incremental": (session) => ({
-		fn: session.build,
-		options: { beforeEach: session.edit },
-	}),
-	scan: (session) => ({ fn: session.scan }),
-};
+function timedBy(session, times, task) {
+	if (times === "build") return session.build;
+	if ("scan" in session && typeof session.scan === "function") {
+		return /** @type {() => unknown} */ (session.scan);
+	}
+	throw new Error(`${task} times a scan, which its tier's session has none of.`);
+}
 
 /**
  * A tier's scenarios, each the latency of its task.
@@ -139,10 +129,13 @@ export async function measureTimed(context, tier) {
 	const bench = timedBench(context);
 	try {
 		// In the order the scenarios are listed, which is the order tinybench runs
-		// them in. A scenario of this tier has a run over this tier's session.
-		for (const { task } of SCENARIOS.filter((scenario) => scenario.tier === tier)) {
-			const run = /** @type {(session: Session) => Run} */ (RUNS[task])(session);
-			bench.add(task, run.fn, run.options);
+		// them in, each timing its session's `build` or `scan`.
+		for (const { task, times, edits } of SCENARIOS.filter((scenario) => scenario.tier === tier)) {
+			bench.add(
+				task,
+				timedBy(session, times, task),
+				edits ? { beforeEach: session.edit } : undefined,
+			);
 		}
 		await bench.run();
 	} finally {

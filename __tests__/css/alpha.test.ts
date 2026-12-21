@@ -13,8 +13,8 @@ import { describe, expect, it } from "vitest";
 import { parseAlphaPercent, readAlpha } from "../../src/css/alpha.js";
 import { mixColorAlpha } from "../../src/theme/color/color-mix.js";
 import { readAlphaModifier } from "../../src/utilities/modifier.js";
-import { functionValue } from "../helpers/functions.js";
-import { themeOf } from "../helpers/theme.js";
+import { functionValue } from "../helpers/engine/functions.js";
+import { themeOf } from "../helpers/engine/theme.js";
 
 const THEME = themeOf("@color { red: 0.2 20; }");
 

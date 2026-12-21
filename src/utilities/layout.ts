@@ -317,10 +317,14 @@ const autoTrack = (property: string): Ladder => ({
 	keywords: { auto: "auto", min: "min-content", max: "max-content", fr: "minmax(0, 1fr)" },
 });
 
+/** The slots `border-spacing-x-*` and `border-spacing-y-*` write. */
+const BORDER_SPACING_X = "--ri-border-spacing-x";
+const BORDER_SPACING_Y = "--ri-border-spacing-y";
+
 /** The composed `border-spacing` both axes feed. */
 const BORDER_SPACING = fallbackSlots("border-spacing", [
-	["--ri-border-spacing-x", "0"],
-	["--ri-border-spacing-y", "0"],
+	[BORDER_SPACING_X, "0"],
+	[BORDER_SPACING_Y, "0"],
 ]);
 
 const LAYOUT_LADDERS = {
@@ -359,7 +363,7 @@ const LAYOUT_LADDERS = {
 	...axes(
 		"border-spacing",
 		BORDER_SPACING,
-		{ x: { slot: "--ri-border-spacing-x" }, y: { slot: "--ri-border-spacing-y" } },
+		{ x: { slot: BORDER_SPACING_X }, y: { slot: BORDER_SPACING_Y } },
 		{ spacing: true },
 	),
 	// `aspect-16/9`, or an arbitrary ratio; the named ratios are statics. A ratio

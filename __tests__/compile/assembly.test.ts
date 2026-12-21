@@ -8,6 +8,7 @@
 
 import { describe, expect, it } from "vitest";
 import { assembleStylesheet } from "../../src/compile/assembly.js";
+import { sectionTexts } from "../../src/compile/layers.js";
 import type { FontSlot } from "../../src/fonts/model.js";
 import { DISCARD } from "../../src/report.js";
 import {
@@ -19,13 +20,13 @@ import {
 	rulesFor,
 	type RuleShape,
 	ruleShapes,
-} from "../helpers/compiled-css.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { googleFace, googleSlot } from "../helpers/fonts.js";
-import { compileClasses } from "../helpers/rules.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
-import { shippedDefaults } from "../helpers/theme.js";
-import { tokenSection } from "./compiled.js";
+} from "../helpers/engine/compiled-css.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { googleFace, googleSlot } from "../helpers/engine/fonts.js";
+import { compileClasses } from "../helpers/engine/rules.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
+import { shippedDefaults } from "../helpers/engine/theme.js";
+import { sectionOf, tokenSection } from "./compiled.js";
 
 describe("@property blocks", () => {
 	/** The name of each `@property` block `css` holds, in order. */
@@ -53,11 +54,11 @@ describe("@property blocks", () => {
 describe("sections", () => {
 	it("keeps each base section its own where no layer wraps the base", async () => {
 		for (const cascade of ["", "@cascade { utilities: utilities; }\n"]) {
-			const { sections, css, userCSS } = await compileStylesheet(`${cascade}${BRAND_COLOR}`, [
-				"text-brand-500",
-				"p-4",
-			]);
-			expect(tokenSection({ sections }), cascade).toBeDefined();
+			const { kinded, sections, css, userCSS } = await compileStylesheet(
+				`${cascade}${BRAND_COLOR}`,
+				["text-brand-500", "p-4"],
+			);
+			expect(tokenSection({ kinded }), cascade).toBeDefined();
 			expect(css).toBe([...sections, ...(userCSS ? [userCSS] : [])].join("\n\n"));
 		}
 	});
@@ -105,14 +106,11 @@ describe("@cascade wrapping", () => {
 
 describe("the corner-shape section", () => {
 	/**
-	 * The rules of the section the assembly writes for `css` compiled for
-	 * `classes` — the one that sets `corner-shape` — or null when it writes none.
+	 * The rules of the corner-shape section the assembly writes for `css`
+	 * compiled for `classes`, or null when it writes none.
 	 */
 	const cornerShape = async (css: string, classes: string[] = []): Promise<RuleShape[] | null> => {
-		const { sections } = await compileStylesheet(css, classes);
-		const section = sections.find((text) =>
-			readRules(text).some(({ own }) => "corner-shape" in own),
-		);
+		const section = sectionOf(await compileStylesheet(css, classes), "corner-shape");
 		return section === undefined ? null : ruleShapes(section);
 	};
 
@@ -194,7 +192,7 @@ describe("font output per slot", () => {
 	const assembled = (sans: FontSlot, mono: FontSlot): string => {
 		const fontTheme = { ...shippedDefaults(), fonts: [sans, mono] };
 		const compilation = compileClasses(["font-sans", "font-mono"], fontTheme);
-		return assembleStylesheet(compilation, fontTheme, DISCARD).join("\n\n");
+		return sectionTexts(assembleStylesheet(compilation, fontTheme, DISCARD)).join("\n\n");
 	};
 
 	/** What each `@import` a stylesheet carries imports, in order. */

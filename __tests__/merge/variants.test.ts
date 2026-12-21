@@ -10,8 +10,8 @@ import { listVariants } from "../../src/cascade/variants/listing.js";
 import { applyVariantWrappers } from "../../src/cascade/wrappers.js";
 import { FIXED_VARIANTS } from "../../src/cascade/variants/fixed.js";
 import { PSEUDO_ELEMENT_VARIANT_NAMES } from "../../src/vocabulary/pseudo-elements.js";
-import { type Merge, merges, overTheWire, riFor, snapshotOf } from "../helpers/merge.js";
-import { shippedDefaults } from "../helpers/theme.js";
+import { type Merge, merges, overTheWire, riFor, snapshotOf } from "../helpers/engine/merge.js";
+import { shippedDefaults } from "../helpers/engine/theme.js";
 
 const ri = riFor();
 

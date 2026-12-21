@@ -169,3 +169,22 @@ export class GenerationalMap<K, V> {
 		this.previous.clear();
 	}
 }
+
+/**
+ * `fn`, remembering its last call: asked again with the same arguments (each
+ * `===` the last), it answers what it answered then, and any other call
+ * replaces what it remembers. For a reader asked about one input many times
+ * in a row — an editor's checks of the file in front of the author — where a
+ * keyed memo would keep every file it was ever asked about.
+ */
+export function lastOf<A extends readonly unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
+	let last: { readonly args: A; readonly result: R } | null = null;
+	return (...args: A): R => {
+		const same =
+			last !== null &&
+			last.args.length === args.length &&
+			last.args.every((arg, index) => arg === args[index]);
+		if (!same || last === null) last = { args, result: fn(...args) };
+		return last.result;
+	};
+}

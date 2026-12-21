@@ -8,10 +8,9 @@
  * (cli/say.ts, docs/cli.md#exit-codes); a diagnostic said on the way fails
  * nothing. This is the one suite that says which ending exits how.
  *
- * Each row runs the binary's whole run (`main`, src/cli/main.ts, through
- * `runCli`) on a real command line in a project of its own, with a context of
+ * Each row runs the binary's whole run (`main`, src/cli/main.ts) on a real command line in a project of its own, with a context of
  * the test's: installs and scaffolds are recorded, and what the command prints
- * goes to stdio the test reads (`captureCommands`, helpers/cli.ts). A crash
+ * goes to stdio the test reads (`captureCommands`, helpers/engine/cli.ts). A crash
  * is a context that throws a `TypeError` on first use, so it is raised inside
  * the command itself, as a bug in a planner would be.
  *
@@ -29,10 +28,11 @@ import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Subcommand } from "../../src/cli/commands.js";
-import { pastLineLimit } from "../helpers/candidates.js";
-import { captureCommands, runCli } from "../helpers/cli.js";
-import { captureConsole } from "../helpers/console.js";
-import { entry, type ProjectFiles, testProject } from "../helpers/test-project.js";
+import { pastLineLimit } from "../helpers/engine/candidates.js";
+import { main } from "../../src/cli/main.js";
+import { captureCommands } from "../helpers/engine/cli.js";
+import { captureConsole } from "../helpers/kit/console.js";
+import { entry, type ProjectFiles, testProject } from "../helpers/fs/test-project.js";
 import { APPS, CRASH_BANNER, crashingContext } from "./cli-kit.js";
 
 /** What the command printed, through its context. */
@@ -51,8 +51,8 @@ interface Ending {
 const CRASHING = crashingContext(new TypeError("The context has no part this run read"));
 
 /** Run `args` in the project at `root`, as `rainbowindex …` there would. */
-async function runCLI(root: string, args: readonly string[], crash = false): Promise<Ending> {
-	const exit = await runCli(args, root, undefined, crash ? CRASHING : cli.contextIn);
+async function endingOf(root: string, args: readonly string[], crash = false): Promise<Ending> {
+	const exit = await main(args, root, undefined, crash ? CRASHING : cli.contextIn);
 	return { exit, stderr: [...cli.printedCodes(), ...ending.printedCodes()] };
 }
 
@@ -288,6 +288,6 @@ describe("how each command ends: the exit code, and what goes to stderr", () => 
 	it.each(CASES)("%s", async (_name, ending, { args, files = {}, setup, expected }) => {
 		const root = testProject(files, { perTest: true });
 		setup?.(root);
-		expect(await runCLI(root, args, ending === "crash")).toEqual(expected);
+		expect(await endingOf(root, args, ending === "crash")).toEqual(expected);
 	});
 });

@@ -1,7 +1,7 @@
 /**
  * "This variant writes this selector or at-rule", as a table: each row a class
  * and a piece of the one rule it compiles to, run the way `merges()` runs a
- * merge table (helpers/merge.ts).
+ * merge table (helpers/engine/merge.ts).
  *
  * Each row is a test named `cls writes text`. A class listed twice under one
  * theme, in one family or across two, fails the suite as it is collected: the
@@ -10,9 +10,9 @@
  */
 
 import { describe, expect } from "vitest";
-import { rows } from "../helpers/rows.js";
-import { compiledRuleText } from "../helpers/rules.js";
-import type { ThemeSource } from "../helpers/theme.js";
+import { rows } from "../helpers/kit/rows.js";
+import { compiledRuleText } from "../helpers/engine/rules.js";
+import type { ThemeSource } from "../helpers/engine/theme.js";
 
 /** A class, and text the one rule it compiles to holds: a selector, an at-rule, or a piece of either. */
 export type Writes = readonly [cls: string, text: string];

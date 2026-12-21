@@ -19,13 +19,14 @@
 import { describe, expect, it } from "vitest";
 import { createThemeSnapshot } from "../../../src/engine/theme-snapshot.js";
 import type { ResolvedTheme } from "../../../src/theme/resolved-theme.js";
-import { withCode } from "../../helpers/diagnostics.js";
-import { claimsFor, riFor } from "../../helpers/merge.js";
-import type { Emitted } from "../../helpers/resolve.js";
-import { resolveClass } from "../../helpers/resolve.js";
-import { emitted, rows } from "../../helpers/rows.js";
-import { compileStylesheet } from "../../helpers/stylesheet.js";
-import { readTheme, themeOf } from "../../helpers/theme.js";
+import { withCode } from "../../helpers/kit/diagnostics.js";
+import { claimsFor, riFor } from "../../helpers/engine/merge.js";
+import type { Emitted } from "../../helpers/engine/resolve.js";
+import { resolveClass } from "../../helpers/engine/resolve.js";
+import { rows } from "../../helpers/kit/rows.js";
+import { emitted } from "../../helpers/engine/emits.js";
+import { compileStylesheet } from "../../helpers/engine/stylesheet.js";
+import { readTheme, themeOf } from "../../helpers/engine/theme.js";
 import { SHEETS, sheetTheme } from "./sheets.js";
 
 /** What one sheet is asked: a column per question, left out where the sheet is not asked it. */

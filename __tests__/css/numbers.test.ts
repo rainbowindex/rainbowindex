@@ -15,7 +15,7 @@ import {
 	startsWithNumber,
 } from "../../src/css/numbers.js";
 import { readFaceWeight } from "../../src/fonts/face-grammar.js";
-import { readTheme } from "../helpers/theme.js";
+import { readTheme } from "../helpers/engine/theme.js";
 
 describe("readNumber", () => {
 	it.each([

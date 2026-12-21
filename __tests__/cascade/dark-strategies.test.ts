@@ -8,9 +8,9 @@
 
 import { describe, expect, it } from "vitest";
 import { hasRuleFor } from "../../scripts/lib/class-rule.mjs";
-import { readRules } from "../helpers/compiled-css.js";
-import { BRAND_THEME } from "../helpers/fixture-css.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
+import { readRules } from "../helpers/engine/compiled-css.js";
+import { BRAND_THEME } from "../helpers/fixtures/fixture-css.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
 
 /** The rules of `css` for `cls`, in order, each as its selector and the at-rules around it. */
 const rulesFor = (css: string, cls: string) =>

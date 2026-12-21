@@ -6,8 +6,8 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { withCode } from "../helpers/diagnostics.js";
-import { readTheme, themeOf } from "../helpers/theme.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { readTheme, themeOf } from "../helpers/engine/theme.js";
 import { ownEntries } from "./kit.js";
 
 describe("an @rounded prelude", () => {

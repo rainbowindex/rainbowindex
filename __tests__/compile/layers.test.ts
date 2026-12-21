@@ -5,12 +5,12 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { layeredSections, type SectionParts } from "../../src/compile/layers.js";
+import { layeredSections, type SectionParts, sectionTexts } from "../../src/compile/layers.js";
 import type { LayerConfig } from "../../src/theme/resolved-theme.js";
 
 const PARTS: SectionParts = {
 	imports: null,
-	base: [":root {}"],
+	base: [{ kind: "tokens", css: ":root {}" }],
 	preflight: "* {}",
 	utilities: ".p-4 {}",
 };
@@ -37,11 +37,13 @@ describe("layeredSections", () => {
 		],
 		["a split without one", split(null), [":root {}", "@layer base {\n* {}\n}", ".p-4 {}"]],
 	])("places the preflight under %s", (_, layer, sections) => {
-		expect(layeredSections(PARTS, layer)).toEqual(sections);
+		expect(sectionTexts(layeredSections(PARTS, layer))).toEqual(sections);
 	});
 
 	it("writes a base layer for the preflight alone", () => {
 		const parts = { ...PARTS, base: [], utilities: null };
-		expect(layeredSections(parts, split("tokens"))).toEqual(["@layer tokens {\n  * {}\n}"]);
+		expect(sectionTexts(layeredSections(parts, split("tokens")))).toEqual([
+			"@layer tokens {\n  * {}\n}",
+		]);
 	});
 });

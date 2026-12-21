@@ -10,7 +10,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { nestedAtRule, nestedRules, ownDeclarations } from "../../helpers/compiled-css.js";
+import { nestedAtRule, nestedRules, ownDeclarations } from "../../helpers/engine/compiled-css.js";
 import { expectStatesInOrder, paintOf, part, state, statesOf } from "./reader.js";
 
 const READ_WRITE = "&:hover:where(:read-write, button:enabled)";

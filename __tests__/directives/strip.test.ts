@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from "vitest";
 import { hasOwnCSSRules, isStrippedAtRule, stripRIDirectives } from "../../src/directives/strip.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
 
 describe("stripRIDirectives", () => {
 	const css = [

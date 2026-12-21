@@ -8,10 +8,10 @@
 import { chmodSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { captureCommands } from "../helpers/cli.js";
-import { installedEngine } from "../helpers/package-layout.js";
-import { readRepoFile } from "../helpers/repo.js";
-import { read, testProject } from "../helpers/test-project.js";
+import { captureCommands } from "../helpers/engine/cli.js";
+import { installedEngine } from "../helpers/fs/package-layout.js";
+import { readRepoFile } from "../helpers/checkout/repo.js";
+import { read, testProject } from "../helpers/fs/test-project.js";
 import { tailwindApp } from "./cli-kit.js";
 
 const cli = captureCommands();

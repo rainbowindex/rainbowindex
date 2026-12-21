@@ -18,16 +18,15 @@ import { readdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { stop } from "../diagnostics.js";
 import { stripBOM } from "../io.js";
-import { animatedByImports, type AuthoredClasses, checkClasses } from "../migrate/check.js";
+import { type AuthoredClasses, animatedByImports, checkClasses } from "../migrate/check.js";
 import { detectTailwind, isTailwindEntry, notAV4Entry } from "../migrate/detect.js";
 import { buildReport, REPORT_TITLE, summary } from "../migrate/report.js";
 import { migrateTailwindCSS } from "../migrate/tailwind.js";
 import { CSS_ENTRY_WALK } from "../project/css-entry.js";
-import { stylesheetToRewrite } from "../project/css-files.js";
-import { collect } from "../report.js";
+import { stylesheetToRewrite } from "../project/node/css-files.js";
+import { replay } from "../report.js";
 import { authoredCandidates } from "../scanner/candidates.js";
-import { readSource } from "../scanner/read-source.js";
-import { globSource, resolveSourceFilesAsync } from "../scanner/sources.js";
+import { readSourceFiles } from "../scanner/sources.js";
 import type { CliContext } from "./context.js";
 import { blockComment, generatedFile, markdownTitle } from "./generated.js";
 import { type FileEdit, type Plan, plan, withBackup } from "./plan.js";
@@ -60,17 +59,11 @@ async function scanAuthoredClasses(
 	{ cwd, out }: CliContext,
 ): Promise<AuthoredClasses> {
 	if (globs.length === 0) return { classes: new Set(), files: 0 };
-	const { files: found } = await resolveSourceFilesAsync(globs.map(globSource), cwd);
-	const reads = await Promise.all(
-		found.map(async (path) => {
-			const heard = collect();
-			return { path, content: await readSource(path, heard), heard };
-		}),
-	);
+	const reads = await readSourceFiles(globs, cwd, { excludes: "project" });
 	const classes = new Set<string>();
 	let files = 0;
-	for (const { path, content, heard } of reads) {
-		for (const said of heard.found) out.report(said);
+	for (const { path, content, found } of reads) {
+		replay(found, out);
 		if (content === null) continue;
 		files++;
 		for (const candidate of authoredCandidates({ content, path })) classes.add(candidate.value);

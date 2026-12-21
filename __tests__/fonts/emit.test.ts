@@ -10,7 +10,7 @@ import { printTokenBlock } from "../../src/css/print.js";
 import { fontOutputOf } from "../../src/fonts/emit.js";
 import { slotFaces } from "../../src/fonts/faces.js";
 import { systemStack } from "../../src/fonts/model.js";
-import { fileFace, googleSlot, localSlot, stackSlot, systemSlot } from "../helpers/fonts.js";
+import { fileFace, googleSlot, localSlot, stackSlot, systemSlot } from "../helpers/engine/fonts.js";
 
 /** The value of a slot's `--font-<slot>` stack. */
 function stackOf(slot: Parameters<typeof fontOutputOf>[0]): string {

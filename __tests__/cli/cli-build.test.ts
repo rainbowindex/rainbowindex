@@ -9,29 +9,24 @@
 
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { type BuildOptions, buildCSS } from "../../src/cli/build.js";
 import { loadProjectAnalysis } from "../../src/cli/theme-read.js";
 import { readProjectEntry } from "../../src/compile/client-theme.js";
 import { diagnosticUrl } from "../../src/diagnostics.js";
 import { MAX_DIRECTIVE_INPUT_SIZE } from "../../src/directives/extract.js";
-import { nodeReading } from "../../src/project/project.js";
-import { resetSafelistDiscoveryCache } from "../../src/scanner/package-discovery.js";
-import { captureCommands, optionsFor } from "../helpers/cli.js";
-import { expectRules } from "../helpers/compiled-css.js";
-import { codesOf, messagesOf, throwsDiagnostic, withCode } from "../helpers/diagnostics.js";
-import { consumer, dependency } from "../helpers/package-layout.js";
-import { entry, testProject } from "../helpers/test-project.js";
+import { nodeReading } from "../../src/project/node/project.js";
+import { captureCommands, optionsFor } from "../helpers/engine/cli.js";
+import { expectRules } from "../helpers/engine/compiled-css.js";
+import { codesOf, messagesOf, throwsDiagnostic, withCode } from "../helpers/kit/diagnostics.js";
+import { consumer, dependency } from "../helpers/fs/package-layout.js";
+import { entry, testProject } from "../helpers/fs/test-project.js";
 
 const cli = captureCommands();
 
 /** Build `root` with `extra` over the parser's defaults. */
 const build = (root: string, extra: Partial<BuildOptions> = {}) =>
 	buildCSS(optionsFor("build", extra), cli.contextIn(root));
-
-afterEach(() => {
-	resetSafelistDiscoveryCache();
-});
 
 describe("buildCSS reads the entry as the project's lookup does", () => {
 	it("reads an explicit --css file, its BOM stripped", async () => {

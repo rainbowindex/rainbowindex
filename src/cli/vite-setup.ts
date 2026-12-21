@@ -8,7 +8,7 @@ import { readdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { docsUrl, stop } from "../diagnostics.js";
 import { decodePreset } from "../project/preset.js";
-import { stylesheetToRewrite } from "../project/css-files.js";
+import { stylesheetToRewrite } from "../project/node/css-files.js";
 import type { CliContext } from "./context.js";
 import { commandLine, getCreateCommand, getInstallCommand } from "./package-manager.js";
 import { importedFiles, importsKind, toImportPath } from "./paths.js";

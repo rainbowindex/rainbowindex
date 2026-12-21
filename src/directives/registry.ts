@@ -47,6 +47,7 @@ import {
 	options,
 	READS_PRELUDE,
 	REGISTRATIONS,
+	readsText,
 	raw,
 	SOURCES,
 	scale,
@@ -185,8 +186,11 @@ export const DIRECTIVES = {
 		resolve: readUtilityGroup,
 	},
 	custom: raw(
-		appends(CUSTOM_VARIANTS, ({ prelude, raw: body, report }) =>
-			optional(parseCustomVariantDirective(body?.text ?? "", prelude, report)),
+		appends(
+			CUSTOM_VARIANTS,
+			readsText(({ prelude, raw: body, report }) =>
+				optional(parseCustomVariantDirective(body.text, prelude, report)),
+			),
 		),
 		{
 			preludeName: CUSTOM_VARIANT_NAME,

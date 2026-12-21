@@ -10,55 +10,27 @@
 import { describe, expect, it } from "vitest";
 import { GROUPED_PROPERTIES, PROPERTY_GROUPS } from "../../src/cascade/property-groups.js";
 import { SLOT_READERS } from "../../src/cascade/slot-readers.generated.js";
-import { enumerateClassNames } from "../../src/utilities/enumerate.js";
-import type { CSSDeclaration, UtilityNestedBlock } from "../../src/utilities/result.js";
-import { FAMILY_PROBE_VALUES } from "../../src/utilities/custom-probes.js";
+import { declarationsOf, PROBE_THEME_CSS, probeSurface } from "../../src/utilities/probe.js";
 import { SHORTHANDS } from "../../src/vocabulary/properties.js";
-import { cascadeKeyOf } from "../helpers/cascade.js";
-import { expectAscending } from "../helpers/order.js";
-import { declsOf, resolveClass } from "../helpers/resolve.js";
-import { rootClasses } from "../helpers/roots.js";
-import { presetTheme } from "../helpers/shipped-styles.js";
+import { cascadeKeyOf } from "../helpers/engine/cascade.js";
+import { expectAscending } from "../helpers/kit/order.js";
+import { declsOf } from "../helpers/engine/resolve.js";
+import { presetTheme } from "../helpers/engine/shipped-styles.js";
 
 /**
  * Every property a built-in class emits, with a class that emits it: the
- * enumerated class surface under the Tailwind preset, and every root under the
- * engine's family probes and an arbitrary value of each shape a family reads,
- * signed where the root negates, and every root's `-physical-` spelling under
- * the probes: the infix writes properties no logical class does.
+ * engine's probe surface (utilities/probe.ts) under the Tailwind preset, every
+ * class signed, and every root's `-physical-` spelling under the family probes
+ * too, since the infix writes properties no logical class does. A nested
+ * block's declarations count: the cascade orders them as well.
  */
 function emittedProperties(): Map<string, string> {
-	const theme = presetTheme(
-		"@fluid { min: 20rem; max: 80rem; }\n@fluid card { min: 20rem; max: 60rem; }",
-	);
-	const enumerated = enumerateClassNames(theme)
-		.classes.filter((c) => c.kind !== "custom")
-		.map((c) => c.name);
-	const shapes = ["[3px]", "[50%]", "[1.5]", "[45deg]", "[red]", "(--x)", "[url(/a.png)]"];
-	const values = [
-		...FAMILY_PROBE_VALUES,
-		...shapes,
-		"[0_1px_2px_red]",
-		"[to_bottom]",
-		...FAMILY_PROBE_VALUES.map((value) => `physical-${value}`),
-	];
-	const names = new Set([
-		...enumerated.flatMap((name) => [name, `-${name}`]),
-		...rootClasses(values, { signed: true }),
-	]);
+	const theme = presetTheme(PROBE_THEME_CSS);
 	const emitted = new Map<string, string>();
-	const visit = (
-		name: string,
-		declarations: readonly CSSDeclaration[],
-		nested: readonly UtilityNestedBlock[] = [],
-	) => {
-		for (const { property } of declarations)
+	for (const name of probeSurface(theme, { signed: true, physical: true })) {
+		for (const { property } of declarationsOf(theme, name, { nested: true }) ?? []) {
 			if (!emitted.has(property)) emitted.set(property, name);
-		for (const block of nested) visit(name, block.declarations, block.nested);
-	};
-	for (const name of names) {
-		const { result } = resolveClass(name, theme);
-		if (result !== null) visit(name, result.declarations, result.nested);
+		}
 	}
 	return emitted;
 }

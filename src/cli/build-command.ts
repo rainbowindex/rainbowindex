@@ -6,7 +6,7 @@
 import { writeFileAtomic } from "./atomic-write.js";
 import { type BuildOptions, buildCSS, type BuildResult } from "./build.js";
 import type { CliContext } from "./context.js";
-import { PREFIX } from "./say.js";
+import { PREFIX } from "../runtime.js";
 
 /** Minify when requested. Lazy: loading lightningcss pulls in a native
  *  binding — only pay for it (and only risk its platform-support failure

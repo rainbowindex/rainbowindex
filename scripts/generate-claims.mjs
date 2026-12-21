@@ -10,8 +10,8 @@
  * (utilities/statics.ts) and every whole name a resolver answers is resolved
  * through the engine under the bare theme, and claims what it emits. Then every
  * root is resolved under the probe theme (lib/claims.mjs) with its probes —
- * `rootProbes`, every class the theme enumerates under it, and the modifier
- * shapes below: `readingOf` (merge/resolve.ts) — the function `ri()` runs —
+ * `rootProbes` (utilities/probe.ts) with its `/modifier` forms, and every class
+ * the theme enumerates under it: `readingOf` (merge/resolve.ts) — the function `ri()` runs —
  * says which reading each probe is, and the reading claims the properties its
  * probes emit. A name
  * the first pass claims is never a root's probe, because `ri()` reads it from the
@@ -31,14 +31,10 @@ import { createThemeSnapshot } from "../src/engine/theme-snapshot.js";
 import { prefixKey } from "../src/merge/claim-codec.js";
 import { readingOf } from "../src/merge/resolve.js";
 import { enumerateClassNames } from "../src/utilities/enumerate.js";
+import { rootProbes } from "../src/utilities/probe.js";
 import { wholeNamesOf } from "../src/utilities/roots/index.js";
 import { STATIC_CLASS_NAMES } from "../src/utilities/statics.js";
-import {
-	acceptsBareModifier,
-	acceptsNegative,
-	longestRoot,
-	ROOTS,
-} from "../src/vocabulary/roots.js";
+import { acceptsNegative, longestRoot, ROOTS } from "../src/vocabulary/roots.js";
 import { PREFIX_LEDGER, STATIC_LEDGER } from "./claims/ledgers.mjs";
 import {
 	claimLedger,
@@ -47,14 +43,10 @@ import {
 	emittedProperties,
 	groupByClaim,
 	probeTheme,
-	rootProbes,
 } from "./lib/claims.mjs";
 import { command, moduleDoc } from "./lib/generated.mjs";
 import { constList } from "./lib/layout.mjs";
 import { compareCodeUnits } from "./lib/text.mjs";
-
-/** What a root with a modifier and no value is probed with. */
-const SLASH_SHAPES = ["/20", "/oklab", "/main"];
 
 // ---------------------------------------------------------------------------
 // The static table
@@ -148,7 +140,7 @@ function deriveReadings(theme, statics) {
 
 	/** Root → the classes it is probed by: the shared probes, then every class the theme enumerates under it. */
 	/** @type {Map<string, Set<string>>} */
-	const probed = new Map(ROOTS.map((root) => [root, new Set(rootProbes(root))]));
+	const probed = new Map(ROOTS.map((root) => [root, new Set(rootProbes(root, { slashes: true }))]));
 	for (const { name } of enumerateClassNames(theme).classes) {
 		const root = longestRoot(name);
 		if (root === null || name.charCodeAt(root.length) !== CC_HYPHEN) continue;
@@ -160,9 +152,7 @@ function deriveReadings(theme, statics) {
 	/** @type {Set<string>} */
 	const readings = new Set();
 	for (const [root, rootNames] of probed) {
-		const names = [...rootNames];
-		if (acceptsBareModifier(root)) names.push(...SLASH_SHAPES.map((shape) => `${root}${shape}`));
-		for (const name of names) {
+		for (const name of rootNames) {
 			if (statics.has(name) || longestRoot(name) !== root) continue;
 			const reading = readingOf(name, root, snapshot);
 			if (reading === null) continue;

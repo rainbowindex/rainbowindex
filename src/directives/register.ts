@@ -16,6 +16,7 @@ import {
 	readOptions,
 	unknownKey,
 } from "./options.js";
+import { isCustomPropertyName } from "../css/names.js";
 
 /** A registration's descriptors, as `@property` names them. */
 interface Descriptors {
@@ -93,7 +94,7 @@ export function readRegister({ prelude, entries, report }: ResolveContext): Prop
 		keyValueEntries(entries, report, {
 			stray: ({ text }) => ({ say: unknownKey(REGISTER_OPTIONS, text, "", report.directive) }),
 			empty: (entry) =>
-				entry.key.startsWith("--")
+				isCustomPropertyName(entry.key)
 					? { read: entry }
 					: { say: emptyEntry(report.directive, entry.key) },
 		}),
@@ -109,7 +110,7 @@ export function readRegister({ prelude, entries, report }: ResolveContext): Prop
 	// Dedup (last-wins) is applied globally in the resolver so it spans multiple
 	// @register directives, not just repeats within a single block.
 	const add = (name: string, initial: string | undefined) => {
-		if (!name.startsWith("--")) {
+		if (!isCustomPropertyName(name)) {
 			report.report(
 				diagnostic(
 					"RI-1028",

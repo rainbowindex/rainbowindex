@@ -30,21 +30,19 @@ import {
 } from "../../src/entries/editor.js";
 import { CSS_ENTRY_CANDIDATES as PROJECT_CANDIDATES } from "../../src/project/css-entry.js";
 import { extractClassesFromSource } from "../../src/scanner/class-extraction.js";
-import {
-	answered,
-	type EntryLookupFiles,
-	lookUpEntry as PROJECT_LOOKUP,
-} from "../../src/project/entry-lookup.js";
+import { lookUpEntry as PROJECT_LOOKUP } from "../../src/project/compiler-entry.js";
+import { answered } from "../../src/project/entry-lookup.js";
+import type { EntryLookupFiles } from "../../src/project/host-files.js";
 import * as themeScales from "../../src/theme/scales.js";
 import * as grammar from "../../src/vocabulary/grammar.js";
 import * as groups from "../../src/vocabulary/groups.js";
-import { codesOf, hearing, ownCodes } from "../helpers/diagnostics.js";
-import { BRAND_COLOR as BRAND } from "../helpers/fixture-css.js";
-import { memoryTree } from "../helpers/memory-tree.js";
-import { freshImport } from "../helpers/modules.js";
-import { publishedNames } from "../helpers/repo.js";
-import { spanned } from "../helpers/spans.js";
-import { ACTIVATE } from "../helpers/test-project.js";
+import { codesOf, hearing, ownCodes } from "../helpers/kit/diagnostics.js";
+import { BRAND_COLOR as BRAND } from "../helpers/fixtures/fixture-css.js";
+import { memoryTree } from "../helpers/fs/memory-tree.js";
+import { freshImport } from "../helpers/fs/modules.js";
+import { publishedNames } from "../helpers/checkout/repo.js";
+import { spanned } from "../helpers/kit/spans.js";
+import { ACTIVATE } from "../helpers/fs/test-project.js";
 
 /** The editor entry as a host loads it. */
 type EditorEntry = typeof entry;
@@ -233,7 +231,15 @@ const PROMISES: { readonly [C in EditorCapability]: (e: EditorEntry) => void } =
 		expect(a.list).toEqual(b.list);
 		expect(c.list).not.toEqual(a.list);
 	},
-	"candidate-groups": (e) => expectPublishes(e, applyStatements, ["extractApplyStatements"]),
+	"candidate-groups": (e) => {
+		// `p-2` in `sm:(hover:(p-2))` stands in 2 groups, outermost first.
+		const [{ classes }] = e.extractApplyStatements(".a { @apply sm:(hover:(p-2)); }");
+		expect(classes.map(({ value }) => value)).toEqual(["sm:hover:p-2"]);
+		expect(classes[0].groups).toEqual([
+			{ start: 12, open: 15, close: 27 },
+			{ start: 16, open: 22, close: 26 },
+		]);
+	},
 	"written-parts": (e) => {
 		expect(e.parseUtility("sm:hover:p-4!")).toMatchObject({
 			variantPrefix: "sm:hover:",
@@ -254,7 +260,15 @@ const PROMISES: { readonly [C in EditorCapability]: (e: EditorEntry) => void } =
 		expect(said.code).toBe("RI-1620");
 		expect(said.message).toContain('"/p/src/index.css" was passed over');
 	},
-	"important-groups": (e) => expectPublishes(e, applyStatements, ["extractApplyStatements"]),
+	"important-groups": (e) => {
+		// A group's `!` marks every member, and each member keeps its own span.
+		const [{ classes }] = e.extractApplyStatements(".a { @apply hover:(p-4 p-2)!; }");
+		expect(classes.map(({ value }) => value)).toEqual(["hover:p-4!", "hover:p-2!"]);
+		expect(classes.map(({ start, end }) => [start, end])).toEqual([
+			[19, 22],
+			[23, 26],
+		]);
+	},
 	"class-lists-without-groups": (e) => {
 		const content = '<div class="hover:{p-4 p-2} m-1"></div>';
 		const { codes } = hearing((report) =>
@@ -285,7 +299,26 @@ const PROMISES: { readonly [C in EditorCapability]: (e: EditorEntry) => void } =
 		expectPublishes(e, themeScales, ["BARE_SCALE_KEY"]);
 	},
 	"declaration-sites": (e) => expectPublishes(e, declarations, ["declarationSites"]),
-	"css-reread": (e) => expectSessionHas(e, "setCss"),
+	"css-reread": (e) => {
+		// Unchanged text is read again only when `reread` asks: the resolver says when.
+		let reads = 0;
+		const css = '@import "./tokens.css";';
+		const session = e.createEditorSession({
+			css,
+			cssPath: "/p/index.css",
+			resolveImport: () => {
+				reads++;
+				return { path: "/p/tokens.css", content: "" };
+			},
+		});
+		void session.theme;
+		session.setCss(css);
+		void session.theme;
+		expect(reads).toBe(1);
+		session.setCss(css, { reread: true });
+		void session.theme;
+		expect(reads).toBe(2);
+	},
 	"class-map-helper-names": (e) => {
 		expect(e.CLASS_MAP_HELPER_NAMES).toContain("classMap");
 	},
@@ -302,7 +335,22 @@ const PROMISES: { readonly [C in EditorCapability]: (e: EditorEntry) => void } =
 		expect(e.sourceRegionAt(input, 20)).toEqual({ kind: "comment", span: [18, 26] });
 		expect(e.sourceRegionAt(input, input.content.length)).toBeNull();
 	},
-	"declaration-values": (e) => expectPublishes(e, declarations, ["declarationSites"]),
+	"declaration-values": (e) => {
+		// A `key: value` token carries its value's span, and a light/dark pair its halves.
+		const [token, utility] = e.declarationSites(
+			"@color {\n\tbrand: red / blue;\n}\n@utility glow { color: red; }\n",
+		);
+		expect(token).toMatchObject({
+			name: "brand",
+			value: [17, 27],
+			halves: [
+				[17, 20],
+				[23, 27],
+			],
+		});
+		expect(utility).toMatchObject({ kind: "utility", name: "glow" });
+		expect("value" in utility).toBe(false);
+	},
 	"diagnostic-places": (e) => {
 		// The build's RI-1413 carries its place as fields, as the editor's does: the
 		// file it names, and its span in that file's text, which `placeKey` reads.
@@ -472,7 +520,7 @@ describe("rainbowindex/editor entry", () => {
 	});
 
 	test("CSS entry candidates are shared with the CLI's detection order", () => {
-		// The very list every command's lookup probes (project/css-files.ts).
+		// The very list every command's lookup probes (project/node/css-files.ts).
 		expect(CSS_ENTRY_CANDIDATES).toBe(PROJECT_CANDIDATES);
 		expect(CSS_ENTRY_CANDIDATES).toHaveLength(23);
 		expect(Object.isFrozen(CSS_ENTRY_CANDIDATES)).toBe(true);

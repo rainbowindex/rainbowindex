@@ -16,12 +16,12 @@
 import { describe, expect, test } from "vitest";
 import {
 	DIALECTS,
-	expectReading,
 	type Reading,
 	type ReadingRow,
 	readFile,
-} from "../helpers/candidates.js";
-import { rows } from "../helpers/rows.js";
+	readings,
+} from "../helpers/engine/candidates.js";
+import { rows } from "../helpers/kit/rows.js";
 
 /** A variant config whose key is a class name elsewhere: the prune drops a key nothing else quotes. */
 const CVA = 'const b = cva("p-2", { variants: { rounded: { true: "border" } } });';
@@ -129,34 +129,43 @@ const ROWS: readonly Row[] = [
  */
 describe("a file's dialect, by its extension", () => {
 	const content = 'const a = <p hidden="x"> flex </p>;\n';
-	test.each([
-		["a.ts", false],
-		["a.js", true],
-		["a.jsx", true],
-		["a.tsx", true],
-	])("%s reads JSX: %s", (path, jsx) => {
-		expect(readFile({ path, content }).classes.has("flex")).toBe(jsx);
+	describe("whether it reads JSX", () => {
+		rows(
+			[
+				["a.ts", false],
+				["a.js", true],
+				["a.jsx", true],
+				["a.tsx", true],
+			],
+			(path, jsx) => {
+				expect(readFile({ path, content }).classes.has("flex")).toBe(jsx);
+			},
+		);
 	});
 
-	test.each(["a.mjs", "a.cjs", "a.php", "a.css"])("%s has none, and is read whole", (path) => {
-		const { classes } = readFile({ path, content: "const resize = flex;" });
-		expect([...classes]).toEqual(expect.arrayContaining(["resize", "flex"]));
+	describe("has none, and is read whole", () => {
+		rows(
+			["a.mjs", "a.cjs", "a.php", "a.css"].map((path) => [path, path] as const),
+			(_name, path) => {
+				const { classes } = readFile({ path, content: "const resize = flex;" });
+				expect([...classes]).toEqual(expect.arrayContaining(["resize", "flex"]));
+			},
+		);
 	});
 });
 
 describe("the scanner, dialect by dialect", () => {
 	describe("reads each region as its dialect does", () => {
-		rows<ReadingRow>(
+		readings(
 			ROWS.map(({ dialect, region, content, values }): [string, ReadingRow] => [
 				`${dialect}: ${region}`,
 				{ path: DIALECTS[dialect].path, content, values },
 			]),
-			(_name, row) => expectReading(row),
 		);
 	});
 
 	test("asks every dialect it scans", () => {
-		// The kit's list (helpers/candidates.ts) is every dialect the other suites ask.
+		// The kit's list (helpers/engine/candidates.ts) is every dialect the other suites ask.
 		expect([...new Set(ROWS.map(({ dialect }) => dialect))].sort()).toEqual(
 			Object.keys(DIALECTS).sort(),
 		);

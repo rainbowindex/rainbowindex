@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { themeOf } from "../helpers/theme.js";
+import { themeOf } from "../helpers/engine/theme.js";
 
 const NBSP = " ";
 

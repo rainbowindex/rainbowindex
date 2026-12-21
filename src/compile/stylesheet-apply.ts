@@ -9,18 +9,8 @@ import { resolveAppliedClasses } from "../cascade/apply.js";
 import { applyClassLists } from "../directives/apply-statement.js";
 import type { Report } from "../report.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
-import { appliedMemo } from "../utilities/applied-memo.js";
+import { appliedUtilitiesFor } from "../utilities/applied-memo.js";
 import { parseUtility } from "../utilities/parser.js";
-
-/**
- * How many applied classes the compile keeps resolved per theme: well above
- * the classes a project's stylesheets apply, so only pathological input
- * reaches it.
- */
-const APPLIED_MEMO_CAP = 50_000;
-
-/** Each theme's `@apply` resolutions: each class resolved once per theme. */
-const appliedFor = appliedMemo(APPLIED_MEMO_CAP);
 
 /**
  * The classes a stylesheet's own `@apply` names that the compile reads.
@@ -47,7 +37,7 @@ export function appliedClassNames(
 	report: Report,
 	label: string | undefined,
 ): string[] {
-	const utilities = appliedFor(theme, report);
+	const utilities = appliedUtilitiesFor(theme, report);
 	const names: string[] = [];
 	for (const statement of applyClassLists(css, report, label)) {
 		const classes = statement.map((className) => parseUtility(className));

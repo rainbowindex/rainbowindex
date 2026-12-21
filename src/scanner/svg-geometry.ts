@@ -13,7 +13,7 @@
 // of elements could not say that, since a wrapper component (`<Glyph d=…>`) can
 // be called anything.
 
-import { blank } from "../text.js";
+import { blank, spliceSpans, type TextSpan } from "../text.js";
 import { forEachMatch } from "./regex-drive.js";
 import { closingMarkupQuote } from "./region-reader.js";
 import type { Regions } from "./regions.js";
@@ -23,20 +23,20 @@ const GEOMETRY_VALUE_RE = /(?<![\w-])(?:d|points)\s*=\s*["']/g;
 /**
  * Punctuation no start tag holds outside a value or an expression. Seeing it
  * means the `<` was an operator: `if (a <b && c) { let d = "flex" }` in a file
- * read as markup because it has no dialect.
+ * read as markup because it is untyped.
  */
 const NOT_IN_A_TAG_RE = /[;,)]/;
 
 /**
  * `content` with its geometry values blanked, `regions` saying what each part of
- * it is: a file with no dialect has to be handed a markup reading, since one
- * code region says nothing. Spaces, not removal: the replacement is the same
+ * it is: an untyped file has to be handed a markup reading, since one code
+ * region says nothing (its row's `geometry`, dialect-registry.ts). Spaces, not removal: the replacement is the same
  * length and keeps its line breaks, so every candidate span the editor path
  * reports still points at the original text, and the long-line guard counts the
  * source's lines.
  */
 export function blankSvgGeometry(content: string, regions: Regions): string {
-	const spans: Array<readonly [start: number, end: number]> = [];
+	const spans: TextSpan[] = [];
 	forEachMatch(GEOMETRY_VALUE_RE, content, (match) => {
 		const region = regions.regionAt(match.index);
 		const kind = regions.kindOf(region);
@@ -54,16 +54,9 @@ export function blankSvgGeometry(content: string, regions: Regions): string {
 			kind === "literal" ? regions.endOf(region) : content.length,
 		);
 		if (close === -1) return undefined;
-		spans.push([open + 1, close]);
+		const text = blank(content.slice(open + 1, close), { keepLineBreaks: true });
+		spans.push({ start: open + 1, end: close, text });
 		return close + 1;
 	});
-	if (spans.length === 0) return content;
-	let out = "";
-	let copied = 0;
-	for (const [start, end] of spans) {
-		out +=
-			content.slice(copied, start) + blank(content.slice(start, end), { keepLineBreaks: true });
-		copied = end;
-	}
-	return out + content.slice(copied);
+	return spans.length === 0 ? content : spliceSpans(content, spans);
 }

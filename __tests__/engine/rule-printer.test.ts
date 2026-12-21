@@ -1,7 +1,7 @@
 /**
  * How a class's rule is printed (engine/rule-printer.ts, on src/css/print.ts),
  * pinned here and in the golden fixtures, so a suite about what a class means
- * reads its rule by shape (`ruleShape`, helpers/rules.ts) and a change of
+ * reads its rule by shape (`ruleShape`, helpers/engine/rules.ts) and a change of
  * layout touches only these.
  *
  * And which colours a class writes as text — what the RI-1106 contrast check
@@ -11,9 +11,9 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { compileClasses, compiledRuleText } from "../helpers/rules.js";
-import { themeText } from "../helpers/shipped-styles.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
+import { compileClasses, compiledRuleText } from "../helpers/engine/rules.js";
+import { themeText } from "../helpers/engine/shipped-styles.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
 
 describe("a class's rule, as printed", () => {
 	it("is a block on its selector, a declaration a line, indented two spaces", () => {

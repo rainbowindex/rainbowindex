@@ -18,6 +18,7 @@ import {
 	isDigitCode,
 	isLetterCode,
 } from "../chars.js";
+import { escapeEnd } from "./escape.js";
 
 /** Whether a character continues a name: an ASCII letter, digit, `_` or `-`, or anything past ASCII. */
 export function isNameCode(code: number): boolean {
@@ -53,7 +54,7 @@ export function nameEnd(text: string, at: number): number {
 	let i = at;
 	while (i < text.length) {
 		const code = text.charCodeAt(i);
-		if (code === CC_BACKSLASH) i += 2;
+		if (code === CC_BACKSLASH) i = escapeEnd(text, i);
 		else if (isNameCode(code)) i++;
 		else break;
 	}
@@ -61,11 +62,21 @@ export function nameEnd(text: string, at: number): number {
 }
 
 /**
+ * Whether `name` is spelled as a custom property's: `--` and the rest, which
+ * CSS keeps case-sensitive and never folds. Whether the rest is a name is the
+ * caller's: a key that is no name at all is reported where it is read.
+ */
+export function isCustomPropertyName(name: string): boolean {
+	return name.startsWith("--");
+}
+
+/**
  * Whether all of `text` is one CSS identifier that more CSS can follow. A
- * backslash at its end is no escape here: it would take what comes next.
+ * backslash at its end is no escape here: it would take what comes next, the `]`
+ * this puts there. A space would not do: it is part of a hex escape it follows.
  */
 export function isIdentifier(text: string): boolean {
-	return nameEnd(`${text} `, 0) === text.length;
+	return nameEnd(`${text}]`, 0) === text.length;
 }
 
 /**

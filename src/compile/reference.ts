@@ -19,32 +19,15 @@
  */
 
 import { parseFileDisables } from "../directives/suppress.js";
-import type { Project } from "../project/project.js";
+import type { Project } from "../project/node/project.js";
 import type { ImportResolver } from "../project/resolver.js";
 import type { Stylesheet } from "../project/stylesheet.js";
-import type { ResolvedTheme } from "../theme/resolved-theme.js";
+import { replay } from "../report.js";
 import { DiagnosticSink } from "../sink.js";
+import type { StylesheetCompilation } from "./compilation.js";
 import { referencedTheme } from "./reference-theme.js";
 import { generateReferencedTokens } from "./reference-tokens.js";
-import { collect } from "../report.js";
-
-/**
- * What either compile of a stylesheet hands its surface — the entry's
- * (`EntryCompilation`, compile/scan.ts) or a referencing one's — so a surface
- * that runs either asks `kind` once and reads the rest the same way.
- */
-export interface StylesheetCompilation {
-	readonly kind: "entry" | "referencing";
-	/** The theme the stylesheet compiled against. */
-	readonly theme: ResolvedTheme;
-	/**
-	 * Where its diagnostics are, and where its surface reports what it finds
-	 * after: deduplicated, and silenced by its own `ri-disable`.
-	 */
-	readonly sink: DiagnosticSink;
-	/** The stylesheets its theme was read from, in first-visit order: dependencies of this file. */
-	readonly imports: readonly string[];
-}
+import { staged } from "./stages.js";
 
 /**
  * What the compile of a referencing stylesheet hands its surface: the theme its
@@ -77,11 +60,11 @@ export function compileReferencingStylesheet(
 	// The file's own `ri-disable` comments are the whole suppression surface here:
 	// a `ri-disable-next-line` guards a directive, and this stylesheet declares
 	// none. What reading them raises is said first, under the suppression it read,
-	// then the theme's problems.
-	const comments = collect();
-	const suppressed = parseFileDisables(sheet.text, comments);
-	const sink = new DiagnosticSink(suppressed);
-	for (const found of [...comments.found, ...problems]) sink.report(found);
+	// then the theme's problems (COMPILE_ORDER, compile/stages.ts).
+	const stages = staged("referencing");
+	replay(problems, stages.at("theme"));
+	const sink = new DiagnosticSink(parseFileDisables(sheet.text, stages.at("comments")));
+	stages.sayTo(sink);
 	return {
 		kind: "referencing",
 		theme,

@@ -14,10 +14,10 @@ import {
 } from "../../src/project/imports.js";
 import type { ImportResolver } from "../../src/project/resolver.js";
 import { unreadImportFix } from "../../src/project/unread-import.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { entry } from "../helpers/test-project.js";
-import { codesOf, messagesOf } from "../helpers/diagnostics.js";
-import { memoryTree } from "../helpers/memory-tree.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { entry } from "../helpers/fs/test-project.js";
+import { codesOf, messagesOf } from "../helpers/kit/diagnostics.js";
+import { memoryTree } from "../helpers/fs/memory-tree.js";
 
 /** A resolver a case asserts is never asked: the text holds nothing it must read. */
 const NEVER: ImportResolver = () => {

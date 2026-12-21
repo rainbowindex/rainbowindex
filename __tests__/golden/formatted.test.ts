@@ -39,9 +39,9 @@ import { join, relative } from "node:path";
 import * as prettier from "prettier";
 import { globSync } from "tinyglobby";
 import { beforeAll, describe, expect, it } from "vitest";
-import { normalized } from "../helpers/css-parse.js";
-import { REPO_ROOT, repoPath } from "../helpers/repo.js";
-import { testProject } from "../helpers/test-project.js";
+import { normalized } from "../helpers/kit/css-parse.js";
+import { REPO_ROOT, repoPath } from "../helpers/checkout/repo.js";
+import { testProject } from "../helpers/fs/test-project.js";
 import {
 	type CompiledReading,
 	compileSheet,

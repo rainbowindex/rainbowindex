@@ -10,12 +10,13 @@
 import { isDeepStrictEqual } from "node:util";
 import { describe, expect, it, test } from "vitest";
 import { negates, ROOTS } from "../../src/vocabulary/roots.js";
-import { colorVar } from "../helpers/emitted.js";
-import { riFor } from "../helpers/merge.js";
-import { resolveClass } from "../helpers/resolve.js";
-import { sweepRoots } from "../helpers/roots.js";
-import { type Emitted, emits, emitted, rows } from "../helpers/rows.js";
-import { themeOf, withFixtures } from "../helpers/theme.js";
+import { colorVar } from "../helpers/fixtures/emitted.js";
+import { riFor } from "../helpers/engine/merge.js";
+import { resolveClass } from "../helpers/engine/resolve.js";
+import { sweepRoots } from "../helpers/engine/roots.js";
+import { rows } from "../helpers/kit/rows.js";
+import { type Emitted, emits, emitted } from "../helpers/engine/emits.js";
+import { themeOf, withFixtures } from "../helpers/engine/theme.js";
 
 const theme = withFixtures(["colors", "scales", "typography"]);
 

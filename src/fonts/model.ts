@@ -11,6 +11,7 @@
 
 import { weakMemo } from "../memo.js";
 import { compareCodeUnits } from "../text.js";
+import { recordFromKeys } from "../records.js";
 
 /** Characters allowed in a font family name: the trust boundary every reader
  *  of a family name — the `@font` parser and the Google metadata reader —
@@ -51,9 +52,9 @@ function isBuiltInFontSlot(slot: string): slot is BuiltInFontSlot {
  * per slot, so that a memo keyed by the slot object answers it once.
  */
 const SYSTEM_SLOTS = Object.freeze(
-	Object.fromEntries(
-		BUILT_IN_FONT_SLOTS.map((slot) => [slot, Object.freeze<SystemSlot>({ kind: "system", slot })]),
-	) as Record<BuiltInFontSlot, SystemSlot>,
+	recordFromKeys(BUILT_IN_FONT_SLOTS, (slot) =>
+		Object.freeze<SystemSlot>({ kind: "system", slot }),
+	),
 );
 
 /** The built-in slots sorted by name: the order {@link themeSlots} lists the untouched ones in. */

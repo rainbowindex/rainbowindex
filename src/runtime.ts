@@ -33,6 +33,12 @@ export function devWarn(message: string): void {
 }
 
 /**
+ * The prefix on every line rainbowindex says about itself on a console — the
+ * CLI's, and the Vite plugin's through Vite's logger.
+ */
+export const PREFIX = "[rainbowindex] ";
+
+/**
  * An unnumbered console line — `[RI-DEV] text`, a problem in the developer's
  * setup, or `[RI-DEBUG] text`, an internal trace — as it prints. Neither label
  * has a row in docs/diagnostics.md or ever reaches a sink, so neither is a

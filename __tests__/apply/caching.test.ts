@@ -6,10 +6,10 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { applyTo } from "../helpers/apply.js";
-import { readRules, ruleBody } from "../helpers/compiled-css.js";
-import { expectInOrder } from "../helpers/order.js";
-import { shippedDefaults, themeOf } from "../helpers/theme.js";
+import { applyTo } from "../helpers/engine/apply.js";
+import { readRules, ruleBody } from "../helpers/engine/compiled-css.js";
+import { expectInOrder } from "../helpers/kit/order.js";
+import { shippedDefaults, themeOf } from "../helpers/engine/theme.js";
 import {
 	applyEntry,
 	CYCLE,

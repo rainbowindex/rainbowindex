@@ -17,7 +17,7 @@ import {
 	type PackageManager,
 } from "../../src/cli/package-manager.js";
 import { readProjectFacts } from "../../src/cli/project-info.js";
-import { type ProjectFiles, testProject } from "../helpers/test-project.js";
+import { type ProjectFiles, testProject } from "../helpers/fs/test-project.js";
 
 /** The manager a project with `files` uses, run where the agent is `agent`: as a command reads it. */
 function managerOf(files: ProjectFiles, agent?: string): PackageManager {

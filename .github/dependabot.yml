@@ -1,0 +1,12 @@
+# The workflows pin every action to a commit SHA, in several places each
+# (ci.yml, release.yml, actions/setup). One weekly update moves a pin
+# everywhere it is written, together.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

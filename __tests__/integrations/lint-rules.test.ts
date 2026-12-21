@@ -13,7 +13,7 @@
  * objects.
  *
  * What the two class rules answer about one class list is the shared table's
- * (helpers/class-check-cases.ts), which editor/host-parity.test.ts runs through
+ * (helpers/fixtures/class-check-cases.ts), which editor/host-parity.test.ts runs through
  * these rules and the editor entry alike. The cases here are what only a
  * linter shows — where a report lands, the fix a suggestion applies, a class
  * position the scanner reads, an option a linter hands over — and a sentence
@@ -21,7 +21,7 @@
  */
 
 import { RuleTester } from "eslint";
-import { afterAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import oxlintPlugin from "../../src/entries/oxlint.js";
 import eslintPlugin, { rules } from "../../src/integrations/lint/index.js";
 import {
@@ -30,11 +30,10 @@ import {
 	type LintRule,
 	preferRiRule,
 } from "../../src/integrations/lint/rules.js";
-import { forgetProjects } from "../../src/project/project.js";
-import { classCheckCase, overridden } from "../helpers/class-check-cases.js";
-import { throwsDiagnostic } from "../helpers/diagnostics.js";
-import { BRAND_THEME } from "../helpers/fixture-css.js";
-import { entry, testProject } from "../helpers/test-project.js";
+import { classCheckCase, overridden } from "../helpers/fixtures/class-check-cases.js";
+import { throwsDiagnostic } from "../helpers/kit/diagnostics.js";
+import { BRAND_THEME } from "../helpers/fixtures/fixture-css.js";
+import { entry, testProject } from "../helpers/fs/test-project.js";
 
 // ---------------------------------------------------------------------------
 // A project on disk, because that is what the rules read
@@ -76,10 +75,6 @@ const styled = testProject({
 	),
 });
 const styledOptions = [{ cwd: styled }];
-
-afterAll(() => {
-	forgetProjects();
-});
 
 // Without this, RuleTester falls back to running every case inline at import
 // time: the first mismatch throws during collection, the file reports "no

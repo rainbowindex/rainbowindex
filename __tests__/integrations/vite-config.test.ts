@@ -11,15 +11,15 @@ import { describe, expect, it, vi } from "vitest";
 import { MAX_DIRECTIVE_INPUT_SIZE } from "../../src/directives/extract.js";
 import { viteImportResolver } from "../../src/integrations/vite/resolver.js";
 import { isImportMiss, lookUpImport } from "../../src/project/resolver.js";
-import { declared } from "../helpers/compiled-css.js";
-import { postcssSession } from "../helpers/postcss.js";
-import { entry, testProject, write } from "../helpers/test-project.js";
+import { declared } from "../helpers/engine/compiled-css.js";
+import { postcssSession } from "../helpers/engine/postcss.js";
+import { entry, testProject, write } from "../helpers/fs/test-project.js";
 import {
 	type ConfigPatch,
 	configuredPlugin,
 	injectedPostcss,
 	vitePlugin,
-} from "../helpers/vite.js";
+} from "../helpers/engine/vite.js";
 
 /** The patch a fresh plugin's `config` hook makes for a project rooted at `root`. */
 async function patchFor(root: string, config: UserConfig = {}): Promise<ConfigPatch> {

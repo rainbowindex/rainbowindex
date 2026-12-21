@@ -9,10 +9,11 @@ import { assert, describe, expect, it } from "vitest";
 import { diagnostic } from "../../src/diagnostics.js";
 import { CLASS_COMPILE_MEMO_CAP, compileClassMemo } from "../../src/engine/class-entry.js";
 import { createCompiler } from "../../src/engine/index.js";
-import { codesOf, withCode } from "../helpers/diagnostics.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { compileClasses, rulesOf } from "../helpers/rules.js";
-import { shippedDefaults, themeOf, withFixtures } from "../helpers/theme.js";
+import { codesOf, withCode } from "../helpers/kit/diagnostics.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { compileClasses, rulesOf } from "../helpers/engine/rules.js";
+import { shippedDefaults, themeOf, withFixtures } from "../helpers/engine/theme.js";
+import { DEMAND_FAMILIES } from "../../src/theme/tokens/token-refs.js";
 
 /** A text size and a shadow, so a class can record a token and a support row. */
 const TOKENS = "@text { lg: 1.25rem, 1.4; }\n@shadow { md: 0 4px 8px oklch(0 0 0 / 0.15); }";
@@ -180,11 +181,11 @@ describe("the per-class memo", () => {
 		expect(codesOf(r1)).toEqual(["RI-1004"]);
 		expect(r2.diagnostics).toEqual(r1.diagnostics);
 		expect(r1.usedTextSizes.size + r1.usedShadows.size).toBeGreaterThan(0);
-		expect(r2.usedTextSizes).toEqual(r1.usedTextSizes);
-		expect(r2.usedShadows).toEqual(r1.usedShadows);
-		expect(r2.usedColorNames).toEqual(r1.usedColorNames);
-		expect(r2.usedFonts).toEqual(r1.usedFonts);
-		expect(r2.usedAnimations).toEqual(r1.usedAnimations);
+		// Every usage set the compile records, one per demand family.
+		for (const { write } of DEMAND_FAMILIES) {
+			expect(r2[write.demand], write.demand).toEqual(r1[write.demand]);
+		}
+		expect(r2.usedTextColorNames).toEqual(r1.usedTextColorNames);
 		expect(r2.keyframes).toEqual(r1.keyframes);
 		expect(r2.registrations).toEqual(r1.registrations);
 	});

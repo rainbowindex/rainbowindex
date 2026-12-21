@@ -10,7 +10,7 @@ import {
 	MULTIPLIED_COLOR_SLOTS,
 	withAlphaSlotFactor,
 } from "../../../src/utilities/effects/shadow-slots.js";
-import { bakedAlpha } from "../../helpers/emitted.js";
+import { bakedAlpha } from "../../helpers/fixtures/emitted.js";
 
 /** The alpha slot a colour class multiplies `--ri-shadow-color` by. */
 const SHADOW_ALPHA = ["--ri-shadow-alpha"];

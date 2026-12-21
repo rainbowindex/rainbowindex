@@ -17,8 +17,8 @@ import {
 	rewriteCalls,
 	wholeCall,
 } from "../../src/css/calls.js";
-import { functionValue } from "../helpers/functions.js";
-import { themeOf } from "../helpers/theme.js";
+import { functionValue } from "../helpers/engine/functions.js";
+import { themeOf } from "../helpers/engine/theme.js";
 
 const found = (value: string, names: string | readonly string[]) =>
 	balancedCalls(value, names).map(({ name, inner }) => [name, inner]);

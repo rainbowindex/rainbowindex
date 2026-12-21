@@ -27,7 +27,7 @@ const STATIC_CLASS_ATTRIBUTE_RE = /(?<![:\w-])class\s*=/g;
  *  always been a class attribute here, and a plain HTML file has no binding
  *  syntax that would make `-class` mean anything else. `:class` and
  *  `x-bind:class` are still excluded: those are expressions, and
- *  `collectBoundExpression` reads them. */
+ *  `CLASS_BINDING` reads them. */
 const HTML_CLASS_ATTRIBUTE_RE = /(?<![:\w])class\s*=/g;
 /** A class binding: Vue's `:class`/`v-bind:class`, Alpine's `:class`/`x-bind:class`.
  *  The long forms end in the short one, so one pattern reads all four. */
@@ -47,34 +47,21 @@ const SVELTE_CLASS_ATTRIBUTE_RE = /\bclass\s*=/g;
 /** Astro's `class:list=`, which takes the expressions a `clsx()` call does. */
 const ASTRO_CLASS_LIST_RE = /\bclass:list\s*=/g;
 
-/** Reads nothing: for a value that holds no class list unless it is quoted. */
-const NOOP_VISITOR: ValueVisitor = () => undefined;
-
 /**
- * What an assignment site was read to: no value ("none"); a value a comment or
- * prose only spells, read already as its sentence's words ("prose"); or a
- * value for the caller to read through `sink`, trimmed, and whether it is a
- * class list as written ("value"). Each but "none" says where the next site
- * of its kind may start: past the value.
+ * What a site is assigned, trimmed, for a reader to read through `sink`, and
+ * whether it is a class list as written.
  */
-type AssignedSite =
-	| { readonly kind: "none" }
-	| { readonly kind: "prose"; readonly next: number }
-	| {
-			readonly kind: "value";
-			readonly next: number;
-			readonly from: number;
-			readonly to: number;
-			readonly isClassList: boolean;
-			readonly sink: CandidateSink;
-	  };
-
-const NO_SITE: AssignedSite = { kind: "none" };
+interface AssignedValue {
+	readonly from: number;
+	readonly to: number;
+	readonly isClassList: boolean;
+	readonly sink: CandidateSink;
+}
 
 /**
  * The name a directive site captures — Svelte's `class:p-0.5={on}` names the
  * class `p-0.5` — as an attribute context and a class list; in a comment or
- * prose, as a sentence's words ({@link collectAssignedValue}).
+ * prose, as a sentence's words ({@link readAssigned}).
  */
 function collectDirectiveName({ sink, regions }: SiteReading, match: RegExpExecArray): void {
 	const name = match[1];
@@ -156,8 +143,9 @@ function scanQuotedValue(
 }
 
 /**
- * The non-empty value assigned after the site `match` found, for the caller to
- * read, and where the next site of its kind may start: past the value. The value span is recorded as an
+ * Hand `read` the non-empty value assigned after the site `match` found, and
+ * give where the next site of its kind may start: past the value, or anywhere
+ * past the match (undefined) when it had none. The value span is recorded as an
  * attribute context first.
  *
  * Where the match stands decides how it is read (`siteAt`, regions.ts). In
@@ -167,96 +155,72 @@ function scanQuotedValue(
  * template. In a comment or prose it is no site — a JSDoc paragraph, a `//`
  * aside, a documentation table — and its value, read within that comment or
  * paragraph, is downgraded rather than dropped: it takes no class context,
- * earns no diagnostic and is no value for the caller to read, but its tokens are still
+ * earns no diagnostic and is no value for `read`, but its tokens are still
  * read the way the whole-file scan reads the rest of the sentence. Dropping it
  * outright lost its classes wherever the whole-file scan could not cover for
  * it — over `MAX_LINE_LENGTH` that scan drops the line, so on such a line this
  * reading is the only one.
  */
-function readAssignedSite(reading: SiteReading, match: RegExpExecArray): AssignedSite {
+function readAssigned(
+	reading: SiteReading,
+	match: RegExpExecArray,
+	read: (value: AssignedValue) => void,
+): number | undefined {
 	const { source, regions } = reading;
 	const site = siteAt(regions, match.index);
 	const after = match.index + match[0].length;
-	if (site.written && !startsValue(regions, valueStartAfter(source, after, site))) return NO_SITE;
+	if (site.written && !startsValue(regions, valueStartAfter(source, after, site))) return undefined;
 	const parsed = readAssignedValue(reading, after, site);
-	if (!parsed) return NO_SITE;
-	const valueStart = parsed.valueStart;
+	if (!parsed) return undefined;
+	const { valueStart, isClassList } = parsed;
 	const end = valueStart + parsed.value.length;
 	const trimmed = trimmedRange(source, valueStart, end);
-	if (!trimmed) return NO_SITE;
-	const sink = openSite(reading.sink, site.written, valueStart, end, "attribute", null);
-	const next = parsed.end + 1;
-	if (!site.written) {
-		scanClassList(sink, source.slice(trimmed[0], trimmed[1]), trimmed[0]);
-		return { kind: "prose", next };
-	}
+	if (!trimmed) return undefined;
 	const [from, to] = trimmed;
-	return { kind: "value", next, from, to, isClassList: parsed.isClassList, sink };
-}
-
-/** Where the next site of a kind may start after `site`: past its value, or anywhere past the match when it had none. */
-function nextAfter(site: AssignedSite): number | undefined {
-	return site.kind === "none" ? undefined : site.next;
-}
-
-/**
- * The value assigned at the site `match` found — `class="…"`, `className: …` —
- * as an attribute context, and where the next site of its kind may start. A
- * quoted value, or a bare one in markup, IS a class list and is tokenized here;
- * a template, a bracketed value or a bare word in code carries code, which
- * `visitor` reads.
- */
-function collectAssignedValue(
-	reading: SiteReading,
-	match: RegExpExecArray,
-	visitor: ValueVisitor,
-): number | undefined {
-	const site = readAssignedSite(reading, match);
-	if (site.kind === "value") {
-		// A class list is tokenized here, and only here: the whole-file scan drops
-		// lines past MAX_LINE_LENGTH (a `className` sharing a line with inline SVG
-		// path data), and a token only that scan found is never eligible for an
-		// attribute or helper origin (CandidateCollector.add). The visitor reads
-		// code, so it never sees a class list — as code, the `hover:` of
-		// `hover:bg-red-500` is an object key.
-		const { sink, from, to } = site;
-		if (site.isClassList) scanQuotedValue(sink, reading, reading.source.slice(from, to), from);
-		else visitor(sink, reading, from, to);
-	}
-	return nextAfter(site);
+	const sink = openSite(reading.sink, site.written, valueStart, end, "attribute", null);
+	if (site.written) read({ from, to, isClassList, sink });
+	else scanClassList(sink, source.slice(from, to), from);
+	return parsed.end + 1;
 }
 
 /**
- * A binding's value — Vue's `:class`/`v-bind:class`, Alpine's
- * `:class`/`x-bind:class` — at the site `match` found, and where the next site
- * of its kind may start. The value is a JavaScript expression whatever quotes
- * it sits in, so unlike a `class="…"` value it is never a class list itself.
- * Reading `[active ? 'underline' : '', 'flex']` as one reported the whole array
- * as a class with whitespace in its brackets (RI-1412) and gave the identifier
- * in `active ? 'underline' : 'flex'` an attribute origin. Only the expression's
- * string literals and object keys are classes.
+ * Class attributes assigned at `re` — `class="…"`, `className: …`. A quoted
+ * value, or a bare one in markup, IS a class list and is tokenized here; a
+ * template, a bracketed value or a bare word in code carries code, which
+ * `visitor` reads, where the dialect writes any.
+ *
+ * A class list is tokenized here, and only here: the whole-file scan drops
+ * lines past MAX_LINE_LENGTH (a `className` sharing a line with inline SVG
+ * path data), and a token only that scan found is never eligible for an
+ * attribute or helper origin (CandidateCollector.add). The visitor never sees
+ * one — as code, the `hover:` of `hover:bg-red-500` is an object key.
  */
-function collectBoundExpression(reading: SiteReading, match: RegExpExecArray): number | undefined {
-	const site = readAssignedSite(reading, match);
-	if (site.kind === "value") collectClassishExpression(site.sink, reading, site.from, site.to);
-	return nextAfter(site);
-}
-
-/** Class attributes whose value is assigned at `re`, the value read by `visitor` when it is not quoted. */
-function assigned(re: RegExp, visitor: ValueVisitor = NOOP_VISITOR): SiteKind {
+function assigned(re: RegExp, visitor?: ValueVisitor): SiteKind {
 	return {
 		re,
-		read: (reading, match) => collectAssignedValue(reading, match, visitor),
+		read: (reading, match) =>
+			readAssigned(reading, match, ({ from, to, isClassList, sink }) => {
+				if (isClassList) scanQuotedValue(sink, reading, reading.source.slice(from, to), from);
+				else visitor?.(sink, reading, from, to);
+			}),
 	};
 }
 
 /**
- * A class binding — Alpine's `:class`/`x-bind:class`, Vue's `:class`. Its value
- * is an expression, whose literals and object keys are the classes.
+ * A class binding — Alpine's `:class`/`x-bind:class`, Vue's `:class`/`v-bind:class`.
+ * The value is a JavaScript expression whatever quotes it sits in, so unlike a
+ * `class="…"` value it is never a class list itself. Reading
+ * `[active ? 'underline' : '', 'flex']` as one reported the whole array as a
+ * class with whitespace in its brackets (RI-1412) and gave the identifier in
+ * `active ? 'underline' : 'flex'` an attribute origin. Only the expression's
+ * string literals and object keys are classes.
  */
 const CLASS_BINDING: SiteKind = {
 	re: CLASS_BINDING_RE,
-	read: collectBoundExpression,
+	read: (reading, match) =>
+		readAssigned(reading, match, ({ from, to, sink }) =>
+			collectClassishExpression(sink, reading, from, to),
+		),
 };
 
 /** Svelte's `class:` directive, which names its class. */
@@ -268,13 +232,13 @@ const SVELTE_DIRECTIVE: SiteKind = {
 	},
 };
 
+const ASSIGNED_KEY = assigned(OBJECT_KEY_RE, collectClassishExpression);
+
 /** A `className:`/`class:` object key, outside the helper calls whose readers own the keys inside them. */
 export const OBJECT_KEY: SiteKind = {
 	re: OBJECT_KEY_RE,
 	read: (reading, match) =>
-		reading.inCall(match.index)
-			? undefined
-			: collectAssignedValue(reading, match, collectClassishExpression),
+		reading.inCall(match.index) ? undefined : ASSIGNED_KEY.read(reading, match),
 };
 
 /** `className=`, `class=`, `tw=` and `classList=`, in script, and in Markdown's raw markup. */
@@ -283,13 +247,26 @@ export const SCRIPT_ATTRIBUTES: readonly SiteKind[] = [
 	assigned(CLASS_LIST_ATTRIBUTE_RE, collectClassishExpression),
 ];
 
-/** Each markup dialect's attribute sites, in the order a tie between two at one place goes. */
-export const MARKUP_ATTRIBUTES = {
-	html: [assigned(HTML_CLASS_ATTRIBUTE_RE), CLASS_BINDING],
-	vue: [CLASS_BINDING, assigned(STATIC_CLASS_ATTRIBUTE_RE)],
-	svelte: [SVELTE_DIRECTIVE, assigned(SVELTE_CLASS_ATTRIBUTE_RE, collectClassishExpression)],
-	astro: [
-		assigned(STATIC_CLASS_ATTRIBUTE_RE, collectClassishExpression),
-		assigned(ASTRO_CLASS_LIST_RE, collectClassishExpression),
-	],
-} as const satisfies Readonly<Record<string, readonly SiteKind[]>>;
+// Each markup dialect's attribute sites, in the order a tie between two at one
+// place goes. Which dialect writes which is its row's, in dialect-registry.ts.
+
+/** HTML's: `class=` and the `-class=` idiom, and Alpine's `:class` binding. */
+export const HTML_ATTRIBUTES: readonly SiteKind[] = [
+	assigned(HTML_CLASS_ATTRIBUTE_RE),
+	CLASS_BINDING,
+];
+/** Vue's: its `:class` binding, then a static `class=`. */
+export const VUE_ATTRIBUTES: readonly SiteKind[] = [
+	CLASS_BINDING,
+	assigned(STATIC_CLASS_ATTRIBUTE_RE),
+];
+/** Svelte's: its `class:` directive, then `class=`, whose value may be an expression. */
+export const SVELTE_ATTRIBUTES: readonly SiteKind[] = [
+	SVELTE_DIRECTIVE,
+	assigned(SVELTE_CLASS_ATTRIBUTE_RE, collectClassishExpression),
+];
+/** Astro's: `class=` and `class:list=`, each value read as an expression where it is one. */
+export const ASTRO_ATTRIBUTES: readonly SiteKind[] = [
+	assigned(STATIC_CLASS_ATTRIBUTE_RE, collectClassishExpression),
+	assigned(ASTRO_CLASS_LIST_RE, collectClassishExpression),
+];

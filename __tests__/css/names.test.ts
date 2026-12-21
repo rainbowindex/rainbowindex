@@ -17,8 +17,8 @@ import {
 import { readPreamble } from "../../src/directives/font-family.js";
 import { DISCARD } from "../../src/report.js";
 import { VARIABLE_REF_RE } from "../../src/theme/tokens/token-refs.js";
-import { withCode } from "../helpers/diagnostics.js";
-import { readTheme, themeOf } from "../helpers/theme.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { readTheme, themeOf } from "../helpers/engine/theme.js";
 
 describe("where a name ends", () => {
 	it.each([
@@ -139,5 +139,28 @@ describe("a name past ASCII, at each reader that splices the name class", () => 
 		// Still a trust boundary: nothing that could leave the declaration.
 		expect(kind("var(--x;})")).not.toBe("reference");
 		expect(kind("var(--x, a}b)")).not.toBe("reference");
+	});
+});
+
+/**
+ * A hex escape is a `\`, up to six hex digits and the one whitespace that ends
+ * them (escapeEnd, src/css/escape.ts), and a name runs on through all of it: the
+ * space inside `\31 23` is the escape's, not the end of the name.
+ */
+describe("where a name ends, inside a hex escape", () => {
+	it.each([
+		[String.raw`\31 23 x`, 6],
+		// A hex escape needs no space before a non-hex character.
+		[String.raw`\31x y`, 4],
+	] as const)("%j: %i", (text, end) => {
+		expect(nameEnd(text, 0)).toBe(end);
+	});
+
+	it("tells `\\31 23` is one identifier", () => {
+		expect(isIdentifier(String.raw`\31 23`)).toBe(true);
+	});
+
+	it("tells a name its hex escape ends is one identifier", () => {
+		expect([String.raw`\31`, String.raw`a\31`].map(isIdentifier)).toEqual([true, true]);
 	});
 });

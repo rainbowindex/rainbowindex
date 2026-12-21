@@ -9,7 +9,7 @@
  *
  * Every build here goes through the kit's `compileStylesheet`, its options
  * passed through, and is read by `codes` and `withCode(result, code)`, and its
- * stylesheet parsed (helpers/compiled-css.ts).
+ * stylesheet parsed (helpers/engine/compiled-css.ts).
  */
 
 import { describe, expect, it } from "vitest";
@@ -24,12 +24,12 @@ import {
 	ruleBody,
 	rulesFor,
 	ruleShapes,
-} from "../helpers/compiled-css.js";
-import { parseError, ruleKinds } from "../helpers/css-parse.js";
-import { withCode } from "../helpers/diagnostics.js";
-import { rows } from "../helpers/rows.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
-import { entry } from "../helpers/test-project.js";
+} from "../helpers/engine/compiled-css.js";
+import { parseError, ruleKinds } from "../helpers/kit/css-parse.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { rows } from "../helpers/kit/rows.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
+import { entry } from "../helpers/fs/test-project.js";
 
 /** Every declaration `css` holds, at any depth, as the printer writes it. */
 const declarationsIn = (css: string): string[] =>

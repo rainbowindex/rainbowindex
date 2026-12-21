@@ -10,8 +10,8 @@ import { createCompiler } from "../../src/engine/index.js";
 import { createThemeSnapshot } from "../../src/engine/theme-snapshot.js";
 import { createRi } from "../../src/merge/index.js";
 import { MAX_CUSTOM_APPLY_DEPTH } from "../../src/utilities/custom.js";
-import { compileClasses } from "../helpers/rules.js";
-import { readTheme, themeOf } from "../helpers/theme.js";
+import { compileClasses } from "../helpers/engine/rules.js";
+import { readTheme, themeOf } from "../helpers/engine/theme.js";
 
 /**
  * The claim the snapshot records for the `@utility` called `name` in `css`

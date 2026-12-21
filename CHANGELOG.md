@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1] - 2026-12-20
+
+### Fixed
+
+- **`ri()` tells a project's `@utility` names apart as the build does.** With `@utility ratio-*` and `@utility ratio-16` both declared, `ratio-16/9` is the `ratio-*` utility in `ri()` too, not `ratio-16` with a modifier, so it conflicts with what it sets.
+- **A class under a project's `@utility` that has no usable value no longer drops one that works.** `glow-` and `glow-[a;b]` under `@utility glow-*`, and `card/` under `@utility card`, compile to nothing, so `ri("p-4 card/")` keeps `p-4`.
+- **`migrate tailwind` matches an animation to a `@keyframes` name written with a hex escape.** `--animate-x: a\31 b 1s` finds `@keyframes a\31 b` and is translated to `@animate`, rather than left as a manual step: the space after `\31` ends the escape, not the name.
+- **`RI-1047` no longer warns about text in a string.** An `animation` or `animation-name` inside a string in an `@animate` body, such as `content: "my animation: x"`, is not a declaration. One in a nested block still warns.
+- **`init` places its import after a comment that ends the last one.** With a comment over several lines between the last import of `vite.config` and its `;`, the plugin's import goes after the statement, rather than inside the comment.
+- **`rainbowindex scan` and `migrate` skip a source file over 1 MB with `RI-1405`, as the build does.** They read sources themselves, and read one of any size before.
+
+### Changed
+
+- **The browser build reads `RI_DOCS_ORIGIN` when it first writes a diagnostic link, not when it is imported.** A change made after import and before the first diagnostic now takes effect there.
+
 ## [1.1.0] - 2026-12-08
 
 ### Added

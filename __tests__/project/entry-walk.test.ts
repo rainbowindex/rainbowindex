@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 import { CSS_ENTRY_WALK, entryWalkThrough, listedFolders } from "../../src/project/css-entry.js";
 import { type FolderLister, walkStylesheets } from "../../src/project/folders.js";
-import { memoryTree } from "../helpers/memory-tree.js";
+import { memoryTree } from "../helpers/fs/memory-tree.js";
 
 /**
  * A tree of files under `/r`, listed a folder at a time, in reverse name order

@@ -8,14 +8,8 @@
 
 import type { Diagnostic } from "../../diagnostics.js";
 import type { Report } from "../../report.js";
-import type { ScannedEntry } from "./scan.js";
-import {
-	applyReading,
-	declarationOf,
-	type MalformedReading,
-	type MalformedPolicy,
-	asDeclaration,
-} from "./policy.js";
+import { isKeyed, type ScannedEntry } from "./scan.js";
+import { applyReading, type KindPolicy, readAsDeclaration, readingOf } from "./policy.js";
 
 /**
  * What a nested `name { … }` block reserves: the slots it states by a key of
@@ -30,8 +24,14 @@ export interface EntryBlockSpec<S extends string> {
 	 * closes, says, and whether its value is read. Left out, either is read as
 	 * the declaration it states, in silence.
 	 */
-	readonly malformed?: Partial<Pick<MalformedPolicy, "blocked" | "unclosed">>;
+	readonly malformed?: Partial<SlotPolicy>;
 }
+
+/** What a slot's key in a malformed shape reads as: the two kinds that state a key and a value besides a declaration. */
+type SlotPolicy = Pick<KindPolicy, "blocked" | "unclosed">;
+
+/** A slot's key in either malformed shape, read as the declaration it states, in silence. */
+const READ_SLOT: SlotPolicy = { blocked: readAsDeclaration, unclosed: readAsDeclaration };
 
 /** A nested block, read: the value of each slot it states, the last one winning, and every other entry. */
 export interface EntryBlock<S extends string> {
@@ -61,20 +61,15 @@ function readEntryBlock<S extends string>(
 	const slots: { [K in S]?: string } = {};
 	const rest: ScannedEntry[] = [];
 	let stated = false;
+	const malformed: SlotPolicy = { ...READ_SLOT, ...spec.malformed };
 	for (const entry of entries) {
-		const declared = declarationOf(entry);
-		const slot = declared === null ? undefined : slotOf.get(declared.key);
-		if (declared === null || slot === undefined) {
+		const slot = isKeyed(entry) ? slotOf.get(entry.key) : undefined;
+		if (!isKeyed(entry) || slot === undefined) {
 			rest.push(entry);
 			if (entry.kind !== "removal" || !slotOf.has(entry.key)) stated = true;
 			continue;
 		}
-		const reading: MalformedReading =
-			declared.kind === "blocked"
-				? (spec.malformed?.blocked?.(declared) ?? { read: asDeclaration(declared) })
-				: declared.kind === "unclosed"
-					? (spec.malformed?.unclosed?.(declared) ?? { read: asDeclaration(declared) })
-					: { read: declared };
+		const reading = entry.kind === "declaration" ? { read: entry } : readingOf(malformed, entry);
 		const read = applyReading(reading, report, entry.at);
 		if (read !== undefined) slots[slot] = read.value;
 	}

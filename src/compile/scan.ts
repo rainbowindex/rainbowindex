@@ -7,14 +7,14 @@
  * warnings, in words that name the surface's option (`patternLabel`).
  */
 
-import { type Diagnostic, diagnostic } from "../diagnostics.js";
+import { diagnostic } from "../diagnostics.js";
 import type { Stylesheet } from "../project/stylesheet.js";
 import { validateGlobPattern } from "../scanner/glob-utils.js";
 import type { ScanCache } from "../scanner/scan-cache.js";
 import { collectProjectClasses, globSource } from "../scanner/sources.js";
 import type { SourceDirective } from "../theme/resolved-theme.js";
-import { type CompileProjectResult, compileEntry, type EntryChoices } from "./pipeline.js";
-import type { StylesheetCompilation } from "./reference.js";
+import type { StylesheetCompilation } from "./compilation.js";
+import { type CompiledEntry, compileEntry, type EntryChoices } from "./pipeline.js";
 
 /** A scanned build: its entry, and the project it scans. */
 export interface CompileScannedProjectOptions extends Pick<EntryChoices, "label" | "resolveFonts"> {
@@ -44,27 +44,28 @@ export interface CompileScannedProjectOptions extends Pick<EntryChoices, "label"
 /**
  * What the compile of a project's entry hands its surface: the compile itself,
  * and — as a referencing compile hands them (`StylesheetCompilation`,
- * compile/reference.ts) — its theme, its sink, and every file whose directives
+ * compile/compilation.ts) — its theme, its sink, and every file whose directives
  * were read through an `@import`, which the compiled theme depends on whether
- * or not the surface keeps the import for a bundler to load.
+ * or not the surface keeps the import for a bundler to load. The theme and the
+ * sink are the compile's own, read off `compiled`.
  */
-export interface EntryCompilation extends StylesheetCompilation {
+export interface EntryCompilation extends StylesheetCompilation, CompiledEntry {
 	/** The entry's compile — a referencing stylesheet's is `"referencing"` (compile/reference.ts). */
 	readonly kind: "entry";
-	readonly compiled: CompileProjectResult;
 }
 
 export async function compileScannedProject(
 	options: CompileScannedProjectOptions,
 ): Promise<EntryCompilation> {
-	const compiled = await compileEntry(options.sheet, options, (analysis) => {
+	const { compiled, kinded } = await compileEntry(options.sheet, options, (analysis, report) => {
 		// Invalid surface patterns are reported before the discovery and scan
 		// warnings collectProjectClasses adds, which is the PostCSS order.
 		const surfaceSources: SourceDirective[] = [];
 		for (const pattern of options.surfacePatterns ?? []) {
 			const error = validateGlobPattern(pattern);
 			if (error) {
-				analysis.sink.report(patternRejected(error, options.patternLabel));
+				const label = options.patternLabel ?? "surface";
+				report.report(diagnostic("RI-1404", `${label} pattern rejected: ${error}`));
 				continue;
 			}
 			surfaceSources.push(globSource(pattern));
@@ -73,20 +74,20 @@ export async function compileScannedProject(
 			analysis.theme.sources,
 			surfaceSources,
 			options.cwd,
-			analysis.sink,
+			report,
 			options.scanCache,
 		);
 	});
 	return {
 		kind: "entry",
 		compiled,
-		theme: compiled.theme,
-		sink: compiled.sink,
+		kinded,
+		get theme() {
+			return compiled.theme;
+		},
+		get sink() {
+			return compiled.sink;
+		},
 		imports: options.sheet.inlined.files,
 	};
-}
-
-/** RI-1404 for a surface pattern the glob grammar rejects, named as the surface names its option. */
-function patternRejected(error: string, label = "surface"): Diagnostic {
-	return diagnostic("RI-1404", `${label} pattern rejected: ${error}`);
 }

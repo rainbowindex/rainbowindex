@@ -4,7 +4,7 @@
  * Node-only glob machinery into browser bundles.
  */
 
-/** The extensions the scanner has an extractor for: each one's passes are listed by it (scanner/class-extraction.ts). */
+/** The extensions the scanner has an extractor for: each one's dialect is dialects.ts', and how that dialect is read is its row of dialect-registry.ts. */
 export const SOURCE_FILE_EXTENSIONS = Object.freeze([
 	"html",
 	"js",

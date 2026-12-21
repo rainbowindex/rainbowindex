@@ -12,8 +12,8 @@ import { describe, expect, it } from "vitest";
 import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
 import { appliedUtilities } from "../../src/utilities/applied.js";
 import { parseUtility } from "../../src/utilities/parser.js";
-import { hearing } from "../helpers/diagnostics.js";
-import { withFixtures } from "../helpers/theme.js";
+import { hearing } from "../helpers/kit/diagnostics.js";
+import { withFixtures } from "../helpers/engine/theme.js";
 import { STATIC_MONO, VARIABLE_SANS, withFonts } from "./weight-fonts.js";
 
 const theme = withFonts(withFixtures(["scales", "typography"]), VARIABLE_SANS, STATIC_MONO);

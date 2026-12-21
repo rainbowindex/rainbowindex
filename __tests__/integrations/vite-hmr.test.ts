@@ -15,12 +15,12 @@
 
 import { createServer, type ViteDevServer } from "vite";
 import { afterEach, describe, expect, it, type TestOptions } from "vitest";
-import { entry, read, write } from "../helpers/test-project.js";
-import { eventually } from "../helpers/eventually.js";
+import { entry, read, write } from "../helpers/fs/test-project.js";
+import { eventually } from "../helpers/kit/eventually.js";
 import rainbowindex from "../../src/integrations/vite.js";
-import { describeOnBuild } from "../helpers/dist.js";
+import { describeOnBuild } from "../helpers/checkout/dist.js";
 import { linkedViteApp } from "./vite-app.js";
-import { SNAPSHOT_URL } from "../helpers/vite.js";
+import { SNAPSHOT_URL } from "../helpers/engine/vite.js";
 
 interface HotUpdate {
 	type: string;

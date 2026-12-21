@@ -11,9 +11,9 @@
 
 import { describe, expect, it } from "vitest";
 import { createCompiler } from "../../src/engine/index.js";
-import { expectLinear } from "../helpers/linear.js";
-import { compileClasses } from "../helpers/rules.js";
-import { themeOf } from "../helpers/theme.js";
+import { expectLinear } from "../helpers/kit/linear.js";
+import { compileClasses } from "../helpers/engine/rules.js";
+import { themeOf } from "../helpers/engine/theme.js";
 
 /** No breakpoint ships, so the theme declares the one the responsive classes name. */
 const theme = themeOf("@breakpoint { sm: 40rem; }");

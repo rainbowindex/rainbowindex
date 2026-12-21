@@ -35,14 +35,18 @@ import { colorOrWidthReadings, type Family, PARENT, type RowValues } from "../ro
  *  nothing. Both the inline fallback below and the registered initial value. */
 const SHADOW_LAYER_NONE = "0 0 #0000";
 
+/** The layer slots `shadow-*` and `inset-shadow-*` write. */
+const SHADOW_SLOT = "--ri-shadow";
+const INSET_SHADOW_SLOT = "--ri-inset-shadow";
+
 /** The `box-shadow` layer slots, in the order the composition reads them. */
 const SHADOW_LAYERS: readonly SlotRegistration[] = Object.freeze(
 	[
-		"--ri-inset-shadow",
+		INSET_SHADOW_SLOT,
 		"--ri-inset-ring-shadow",
 		"--ri-ring-offset-shadow",
 		"--ri-ring-shadow",
-		"--ri-shadow",
+		SHADOW_SLOT,
 	].map((name) => ({ name, syntax: '"*"', initial: SHADOW_LAYER_NONE })),
 );
 
@@ -58,18 +62,18 @@ function composedShadow(slot: string, value: string): UtilityResult {
  * RI-1124 warns at definition time when a token takes a built-in's name.
  */
 const BOX_SHADOW: ShadowFamilySpec = {
-	none: () => composedShadow("--ri-shadow", SHADOW_LAYER_NONE),
+	none: () => composedShadow(SHADOW_SLOT, SHADOW_LAYER_NONE),
 	colorVar: "--ri-shadow-color",
 	initial: true,
-	wrap: (layers) => composedShadow("--ri-shadow", layers.join(", ")),
+	wrap: (layers) => composedShadow(SHADOW_SLOT, layers.join(", ")),
 	tokens: (theme) => theme.shadows,
 };
 
 const INSET_SHADOW: ShadowFamilySpec = {
-	none: () => composedShadow("--ri-inset-shadow", `inset ${SHADOW_LAYER_NONE}`),
+	none: () => composedShadow(INSET_SHADOW_SLOT, `inset ${SHADOW_LAYER_NONE}`),
 	colorVar: "--ri-inset-shadow-color",
 	initial: true,
-	wrap: (layers) => composedShadow("--ri-inset-shadow", layers.join(", ")),
+	wrap: (layers) => composedShadow(INSET_SHADOW_SLOT, layers.join(", ")),
 };
 
 // text-shadow — independent of box-shadow; color uses its own
@@ -216,7 +220,7 @@ function resolveRingInset(ctx: UtilityContext): UtilityResult | null {
  * Not the `drop-shadow` geometry layer: that slot lives in the `filter` chain,
  * and is registered with the rest of that chain.
  */
-export const SHADOW_FAMILY_SLOTS: readonly SlotRegistration[] = Object.freeze([
+const SHADOW_FAMILY_SLOTS: readonly SlotRegistration[] = Object.freeze([
 	...SHADOW_LAYERS,
 	...[...MULTIPLIED_COLOR_SLOTS].map((name) => ({ name, syntax: '"*"' })),
 	...[...MULTIPLIED_COLOR_SLOTS].map((name) => ({
@@ -290,5 +294,14 @@ export const SHADOWS: Family = {
 			whole: [BARE_VALUE],
 		},
 	],
-	support: [{ registrations: SHADOW_FAMILY_SLOTS }],
+	// The shadow and ring families' slots: geometry, colour, alpha and the ring's
+	// own flags. Two classes meet on one element for any of this to render —
+	// `shadow-md` writes the geometry, `shadow-red-500` the colour — and the
+	// slots are read at use time, so they are registered `inherits: false` to
+	// keep that meeting per element: an unregistered slot carries a parent's
+	// answer down the tree, and the inline `var(--ri-shadow, 0 0 #0000)`
+	// fallbacks cannot cover that, since an inherited property is set.
+	// `__tests__/engine/support-blocks.test.ts` holds every family's list
+	// complete.
+	support: [{ id: "shadow", registrations: SHADOW_FAMILY_SLOTS }],
 };

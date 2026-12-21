@@ -8,14 +8,14 @@
 
 import { describe, expect, it } from "vitest";
 import {
-	escapeCSSString,
+	quoteCSSString,
 	escapeEnd,
 	escapeIdent,
 	escapeSelector,
 	unescapeIdent,
 	unescapeString,
 } from "../../src/css/escape.js";
-import { readTheme } from "../helpers/theme.js";
+import { readTheme } from "../helpers/engine/theme.js";
 
 const REPLACEMENT = String.fromCharCode(0xfffd);
 
@@ -101,22 +101,29 @@ describe("unescapeString", () => {
 	});
 });
 
-describe("escapeCSSString", () => {
+describe("quoteCSSString", () => {
+	/** The string's contents, between the quotes it is written in. */
+	const inner = (text: string): string => {
+		const quoted = quoteCSSString(text);
+		expect(quoted.startsWith('"') && quoted.endsWith('"')).toBe(true);
+		return quoted.slice(1, -1);
+	};
+
 	it("writes nothing that could end the string or the declaration", () => {
-		expect(escapeCSSString('Font "X"')).toBe(String.raw`Font \"X\"`);
-		expect(escapeCSSString(String.raw`a\b`)).toBe(String.raw`a\\b`);
-		expect(escapeCSSString("a\nb\rc\0d")).toBe(String.raw`a\a b\d c\0 d`);
-		expect(escapeCSSString("Inter")).toBe("Inter");
+		expect(inner('Font "X"')).toBe(String.raw`Font \"X\"`);
+		expect(inner(String.raw`a\b`)).toBe(String.raw`a\\b`);
+		expect(inner("a\nb\rc\0d")).toBe(String.raw`a\a b\d c\0 d`);
+		expect(quoteCSSString("Inter")).toBe('"Inter"');
 	});
 
 	it("reads back as written", () => {
 		for (const text of ['Font "X"', String.raw`a\b`, "a\nb\rc", "a\nbad", "a\rbad"]) {
-			expect(unescapeString(escapeCSSString(text))).toBe(text);
+			expect(unescapeString(inner(text))).toBe(text);
 		}
 	});
 
 	it("ends a NUL's hex escape, so a hex digit after one is its own character", () => {
-		expect(unescapeString(escapeCSSString("\0abc"))).toBe(`${REPLACEMENT}abc`);
+		expect(unescapeString(inner("\0abc"))).toBe(`${REPLACEMENT}abc`);
 	});
 });
 

@@ -15,14 +15,14 @@
 
 import { relative } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { BRAND_COLOR, BRAND_THEME } from "../helpers/fixture-css.js";
+import { BRAND_COLOR, BRAND_THEME } from "../helpers/fixtures/fixture-css.js";
 import { compileScannedProject } from "../../src/compile/scan.js";
 import { DiagnosticError, diagnostic } from "../../src/diagnostics.js";
 import rainbowindex, { type RainbowIndexOptions } from "../../src/integrations/postcss/index.js";
-import { compiledAs, declarationsOf, declared } from "../helpers/compiled-css.js";
-import { postcssSession, runPostcss } from "../helpers/postcss.js";
-import { entry, quietProject, testProject } from "../helpers/test-project.js";
-import { throwsDiagnostic } from "../helpers/diagnostics.js";
+import { compiledAs, declarationsOf, declared } from "../helpers/engine/compiled-css.js";
+import { postcssSession, runPostcss } from "../helpers/engine/postcss.js";
+import { entry, quietProject, testProject } from "../helpers/fs/test-project.js";
+import { throwsDiagnostic } from "../helpers/kit/diagnostics.js";
 
 // The real scan, observed: the failure-wrapping cases make it reject, which no
 // valid CSS input can.

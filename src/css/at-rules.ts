@@ -139,6 +139,34 @@ export function atRulePrelude(
 }
 
 /**
+ * Where a statement at-rule whose prelude stops at `stop` (as `preludeEnd`
+ * answers) ends: past its `;`, at the `}` of a block that closes before it
+ * ends, or at the end of `css` when nothing ends it; `null` where `stop` is the
+ * `{` of a block at-rule.
+ */
+function statementEnd(css: string, stop: number): number | null {
+	if (stop === -1) return css.length;
+	const code = css.charCodeAt(stop);
+	if (code === CC_BRACE_OPEN) return null;
+	return code === CC_SEMICOLON ? stop + 1 : stop;
+}
+
+/**
+ * The statement at-rule whose name ends at `afterName`, as written: where its
+ * prelude stops and where it ends ({@link statementEnd}), both at the end of
+ * `css` when nothing ends it; `null` for a block at-rule. Read by the lexer, so
+ * `url(a;b.css)` does not end the statement early.
+ */
+export function statementAtRule(
+	css: string,
+	afterName: number,
+): { readonly preludeEnd: number; readonly end: number } | null {
+	const stop = preludeEnd(css, afterName, STYLESHEET);
+	const end = statementEnd(css, stop);
+	return end === null ? null : { preludeEnd: stop === -1 ? css.length : stop, end };
+}
+
+/**
  * The at-rules in `css`, in source order, each with its prelude and body.
  *
  * A block at-rule's body is skipped, so an `@keyframes` inside `@media` belongs
@@ -153,8 +181,8 @@ export function scanAtRules(css: string): AtRule[] {
 		(name, start, afterName) => {
 			const { prelude, stop } = atRulePrelude(css, afterName);
 			if (stop === -1) return true;
-			if (css.charCodeAt(stop) !== CC_BRACE_OPEN) {
-				const end = css.charCodeAt(stop) === CC_SEMICOLON ? stop + 1 : stop;
+			const end = statementEnd(css, stop);
+			if (end !== null) {
 				rules.push({ name, prelude, body: null, start, end });
 				return end;
 			}

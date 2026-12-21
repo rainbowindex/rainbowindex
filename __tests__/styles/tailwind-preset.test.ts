@@ -31,11 +31,11 @@ import { parseDeclaration, parseRuleBody } from "../../src/css/rule-body.js";
 import { createClassInspector } from "../../src/engine/inspector.js";
 import type { ShadowFamily } from "../../src/migrate/model.js";
 import { shadowKey } from "../../src/migrate/shadows.js";
-import { type Allowed, holdRule } from "../helpers/policy.js";
-import { PRESET } from "../helpers/shipped-styles.js";
-import { entry } from "../helpers/test-project.js";
-import { occurrences } from "../helpers/text.js";
-import { readTheme, shippedDefaults } from "../helpers/theme.js";
+import { type Allowed, holdRule } from "../helpers/checkout/policy.js";
+import { PRESET } from "../helpers/engine/shipped-styles.js";
+import { entry } from "../helpers/fs/test-project.js";
+import { occurrences } from "../helpers/kit/text.js";
+import { readTheme, shippedDefaults } from "../helpers/engine/theme.js";
 
 /** The preset read as an entry that imports it reads it, with what reading it reported. */
 const preset = readTheme(entry(PRESET));

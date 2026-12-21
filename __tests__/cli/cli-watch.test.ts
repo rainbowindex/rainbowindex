@@ -16,12 +16,12 @@ import type { BuildOptions } from "../../src/cli/build.js";
 import { buildAndWrite } from "../../src/cli/build-command.js";
 import { type WatchSession, watchMode } from "../../src/cli/watch.js";
 import { diagnosticUrl } from "../../src/diagnostics.js";
-import { captureCommands, optionsFor } from "../helpers/cli.js";
-import { expectNoRules, expectRules } from "../helpers/compiled-css.js";
-import { eventually as until } from "../helpers/eventually.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { consumer, dependency } from "../helpers/package-layout.js";
-import { entry, read, testProject, write } from "../helpers/test-project.js";
+import { captureCommands, optionsFor } from "../helpers/engine/cli.js";
+import { expectNoRules, expectRules } from "../helpers/engine/compiled-css.js";
+import { eventually as until } from "../helpers/kit/eventually.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { consumer, dependency } from "../helpers/fs/package-layout.js";
+import { entry, read, testProject, write } from "../helpers/fs/test-project.js";
 
 const cli = captureCommands();
 

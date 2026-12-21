@@ -15,11 +15,11 @@
 
 import { describe, expect, it } from "vitest";
 import { hasRuleFor } from "../../scripts/lib/class-rule.mjs";
-import { readRules } from "../helpers/compiled-css.js";
-import { codesOf, withCode } from "../helpers/diagnostics.js";
-import { describeOnBuild } from "../helpers/dist.js";
-import { runPostcss } from "../helpers/postcss.js";
-import { entry, testProject } from "../helpers/test-project.js";
+import { readRules } from "../helpers/engine/compiled-css.js";
+import { codesOf, withCode } from "../helpers/kit/diagnostics.js";
+import { describeOnBuild } from "../helpers/checkout/dist.js";
+import { runPostcss } from "../helpers/engine/postcss.js";
+import { entry, testProject } from "../helpers/fs/test-project.js";
 import { linkedViteApp, viteBuild } from "./vite-app.js";
 
 /** The words a browser's `classList` holds for an element with this `class` attribute. */
@@ -65,9 +65,19 @@ describeBuilt("a brace group through `vite build`", { timeout: 60_000 }, () => {
 			),
 			"src/main.ts": `import "./styles.css";\ndocument.body.dataset.note = "sm:{flex}";\n`,
 		});
+	/**
+	 * The one build of {@link app} the suite reads: what it wrote is text, so
+	 * each test reads the same answer, and the project it was built in may go
+	 * with the first test that asked.
+	 */
+	let built: ReturnType<typeof viteBuild> | undefined;
+	const build = (): ReturnType<typeof viteBuild> => {
+		built ??= viteBuild(app());
+		return built;
+	};
 
 	it("reaches the page as written, and matches no rule", async () => {
-		const { html, css } = await viteBuild(app());
+		const { html, css } = await build();
 		const attribute = classOf(html, "group");
 		expect(attribute).toBe("hover:{underline p-4} block");
 		expect(classList(attribute)).toEqual(["hover:{underline", "p-4}", "block"]);
@@ -75,7 +85,7 @@ describeBuilt("a brace group through `vite build`", { timeout: 60_000 }, () => {
 	});
 
 	it("is reported, with the classes to write", async () => {
-		const { codes, warnings } = await viteBuild(app());
+		const { codes, warnings } = await build();
 		expect(codes).toEqual(["RI-1413"]);
 		const [said] = withCode(warnings, "RI-1413");
 		expect(said).toContain("index.html");
@@ -98,14 +108,14 @@ describeBuilt("a brace group through `vite build`", { timeout: 60_000 }, () => {
 	});
 
 	it("leaves a string the scan can't tie to a class list alone, and says nothing of it", async () => {
-		const { js, css } = await viteBuild(app());
+		const { js, css } = await build();
 		expect(js).toContain("sm:{flex}");
 		expect(hasRuleOn(css, "flex")).toBe(false);
 		expect(hasRuleOn(css, "sm:flex")).toBe(false);
 	});
 
 	it("works written out: each word of the page has its rule", async () => {
-		const { html, css } = await viteBuild(app());
+		const { html, css } = await build();
 		const words = classList(classOf(html, "written"));
 		expect(words).toEqual(["hover:underline", "hover:p-4", "block"]);
 		for (const word of words) expect(hasRuleOn(css, word), word).toBe(true);
@@ -115,7 +125,7 @@ describeBuilt("a brace group through `vite build`", { timeout: 60_000 }, () => {
 	});
 
 	it("works in `@apply`, with no other step", async () => {
-		const { html, css } = await viteBuild(app());
+		const { html, css } = await build();
 		expect(classOf(html, "applied")).toBe("link");
 		expect(declaredOn(css, ".link:hover")).toEqual(LINK_HOVER);
 	});

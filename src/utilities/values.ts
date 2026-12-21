@@ -8,6 +8,7 @@
  */
 
 import { DECIMAL_RE, INTEGER_RE } from "../vocabulary/value-types.js";
+import { spacingSteps } from "../theme/tokens/names.js";
 
 export function normalizeDecimalToken(value: string): string {
 	return value.replaceAll("_", ".");
@@ -93,7 +94,7 @@ export function spacingMultiple(value: string, factor?: string): string | null {
 	const num = Number(normalized);
 	if (!Number.isFinite(num) || num < 0) return null;
 	if (num === 0) return "0px";
-	const steps = `calc(${normalized} * var(--spacing))`;
+	const steps = spacingSteps(normalized);
 	return factor === undefined ? steps : factored(steps, factor);
 }
 
@@ -124,34 +125,16 @@ export function spacingLookup(value: string): StepReading | null {
  * own silently rejected `w-7/9`. The listed values are kept precomputed because
  * `50%` is both shorter and easier to read than `calc(1 / 2 * 100%)`.
  */
-export const FRACTIONAL: Readonly<Record<string, string>> = Object.freeze({
-	"1/2": "50%",
-	"1/3": "33.333333%",
-	"2/3": "66.666667%",
-	"1/4": "25%",
-	"2/4": "50%",
-	"3/4": "75%",
-	"1/5": "20%",
-	"2/5": "40%",
-	"3/5": "60%",
-	"4/5": "80%",
-	"1/6": "16.666667%",
-	"2/6": "33.333333%",
-	"3/6": "50%",
-	"4/6": "66.666667%",
-	"5/6": "83.333333%",
-	"1/12": "8.333333%",
-	"2/12": "16.666667%",
-	"3/12": "25%",
-	"4/12": "33.333333%",
-	"5/12": "41.666667%",
-	"6/12": "50%",
-	"7/12": "58.333333%",
-	"8/12": "66.666667%",
-	"9/12": "75%",
-	"10/12": "83.333333%",
-	"11/12": "91.666667%",
-});
+export const FRACTIONAL: Readonly<Record<string, string>> = Object.freeze(
+	Object.fromEntries(
+		[2, 3, 4, 5, 6, 12].flatMap((denominator) =>
+			Array.from({ length: denominator - 1 }, (_, index) => {
+				const percentage = ((index + 1) / denominator) * 100;
+				return [`${index + 1}/${denominator}`, `${Number(percentage.toFixed(6))}%`];
+			}),
+		),
+	),
+);
 
 /**
  * A fraction as a percentage of the element's own size, or null when the name

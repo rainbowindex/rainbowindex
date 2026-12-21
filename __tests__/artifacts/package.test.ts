@@ -11,14 +11,14 @@ import { existsSync } from "node:fs";
 import { basename, join, posix } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
-import { expectRules } from "../helpers/compiled-css.js";
-import { linkedConsumer } from "../helpers/dist.js";
-import { BRAND_THEME } from "../helpers/fixture-css.js";
-import { readRepoFile, repoFiles, repoPath } from "../helpers/repo.js";
-import { shippedThemes } from "../helpers/shipped-styles.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
-import { entry, testProject } from "../helpers/test-project.js";
-import { typecheck } from "../helpers/typecheck.js";
+import { expectRules } from "../helpers/engine/compiled-css.js";
+import { linkedConsumer } from "../helpers/checkout/dist.js";
+import { BRAND_THEME } from "../helpers/fixtures/fixture-css.js";
+import { readRepoFile, repoFiles, repoPath } from "../helpers/checkout/repo.js";
+import { shippedThemes } from "../helpers/engine/shipped-styles.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
+import { entry, testProject } from "../helpers/fs/test-project.js";
+import { typecheck } from "../helpers/fs/typecheck.js";
 
 /** Every bundler this package ships a plugin entry for, each a thin re-export of the unplugin instance. */
 const BUNDLER_ENTRIES = ["unplugin", "rollup", "webpack", "rspack", "esbuild", "farm"] as const;

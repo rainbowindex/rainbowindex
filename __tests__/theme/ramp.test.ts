@@ -15,7 +15,7 @@ import type { ColorStop } from "../../src/theme/color/ramp.js";
 import { DEFAULT_DARK_CONFIG } from "../../src/theme/dark-mode.js";
 import { appearances } from "../../src/theme/color/appearances.js";
 import { REFERENCE_STOPS, rampStops } from "../../src/theme/color/ramp.js";
-import { FIXTURE_COLORS, NEUTRAL, VIVID } from "../helpers/fixture-colors.js";
+import { FIXTURE_COLORS, NEUTRAL, VIVID } from "../helpers/fixtures/fixture-colors.js";
 import { DARK_OFF, paletteOf } from "./palette.js";
 
 /** A chroma that fits the sRGB gamut at every lightness, so no stop is clamped. */

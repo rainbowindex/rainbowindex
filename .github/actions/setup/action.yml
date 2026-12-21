@@ -4,7 +4,7 @@ description: >
   three steps every job that builds or tests starts with. The install runs the
   root `prepare` script, which builds the engine: that is every job's engine
   build. (`pnpm check` makes one more, in `test:artifacts`, which has to build
-  for a local run.) The checkout stays in each job, so its
+  for a local run; CI runs `test:artifacts:run` over this one.) The checkout stays in each job, so its
   `persist-credentials` is visible where the token is.
 
 inputs:

@@ -14,7 +14,7 @@ import {
 	VARIABLE_REF_RE,
 } from "../theme/tokens/token-refs.js";
 import { DISCARD, type Report } from "../report.js";
-import { layeredSections } from "./layers.js";
+import { layeredSections, sectionTexts } from "./layers.js";
 import type { ReferencedEntry } from "./reference-theme.js";
 import { closeDemand, tokenDeclarations } from "./token-layer.js";
 
@@ -98,15 +98,16 @@ export function generateReferencedTokens(
 	);
 	if (missing.length === 0) return null;
 	warnReferencedThemeConflicts(missing, demand, entry, report);
-	return layeredSections(
+	const sections = layeredSections(
 		{
 			imports: null,
-			base: [printTokenBlock(":where(:root)", missing)],
+			base: [{ kind: "tokens", css: printTokenBlock(":where(:root)", missing) }],
 			preflight: null,
 			utilities: null,
 		},
 		theme.layer,
-	).join("\n\n");
+	);
+	return sectionTexts(sections).join("\n\n");
 }
 
 /**

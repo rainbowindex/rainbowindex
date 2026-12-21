@@ -11,8 +11,9 @@ import { asciiLowercase, CC_PAREN_OPEN } from "../chars.js";
 import { trimCSSWhitespace } from "./whitespace.js";
 import { MATH_FUNCTIONS } from "./keywords.js";
 import { closingParen, type LexOptions, stopsAt, VALUE_TEXT, walk } from "./lexer.js";
-import { isNameCode, nameEnd } from "./names.js";
+import { isCustomPropertyName, isNameCode, nameEnd } from "./names.js";
 import { splitTopLevel } from "./top-level.js";
+import { spliceSpans, type TextSpan } from "../text.js";
 
 /** A call, `name(…)`, read where its name starts. */
 export interface Call {
@@ -36,7 +37,7 @@ export interface Call {
 
 /** {@link Call.name}'s rule: a dashed name as written, any other folded as a keyword ({@link asciiLowercase}). */
 const callName = (written: string): string =>
-	written.startsWith("--") ? written : asciiLowercase(written);
+	isCustomPropertyName(written) ? written : asciiLowercase(written);
 
 /**
  * The call whose name starts at `at`, or null when none does or it never
@@ -92,7 +93,7 @@ export type CallNames = string | readonly string[];
  */
 export function isCallTo(value: string, name: string, at = 0): boolean {
 	if (value.charCodeAt(at + name.length) !== CC_PAREN_OPEN) return false;
-	if (name.startsWith("--")) return value.startsWith(name, at);
+	if (isCustomPropertyName(name)) return value.startsWith(name, at);
 	return asciiLowercase(value.slice(at, at + name.length)) === name;
 }
 
@@ -186,16 +187,14 @@ export function rewriteCalls(
 	rewrite: (call: Call) => string | null,
 	lex: LexOptions = VALUE_TEXT,
 ): string {
-	let out = "";
-	let copied = 0;
+	const spans: TextSpan[] = [];
 	eachCall(value, names, lex, (call) => {
-		const replacement = rewrite(call);
-		if (replacement === null) return "descend";
-		out += value.slice(copied, call.start) + replacement;
-		copied = call.end;
+		const text = rewrite(call);
+		if (text === null) return "descend";
+		spans.push({ start: call.start, end: call.end, text });
 		return "past";
 	});
-	return out + value.slice(copied);
+	return spliceSpans(value, spans);
 }
 
 /**

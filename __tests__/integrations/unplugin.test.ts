@@ -9,7 +9,7 @@
  * that received the project's theme, and one where it keeps one did not.
  *
  * Each bundler really runs, over a real temporary project with this checkout
- * installed in it (helpers/dist.ts, `linkedConsumer`), and the output is
+ * installed in it (helpers/checkout/dist.ts, `linkedConsumer`), and the output is
  * really executed. A mock of a bundler's plugin API would assert that this
  * repository's idea of Webpack matches itself. The bundlers are one table, so
  * every case runs through each of them.
@@ -32,10 +32,10 @@ import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { unplugin } from "../../src/integrations/unplugin.js";
-import { describeOnBuild, linkedConsumer } from "../helpers/dist.js";
-import { testProject, write } from "../helpers/test-project.js";
-import { BRAND_COLOR, BRAND_THEME } from "../helpers/fixture-css.js";
-import { unpluginSnapshot } from "../helpers/vite.js";
+import { describeOnBuild, linkedConsumer } from "../helpers/checkout/dist.js";
+import { testProject, write } from "../helpers/fs/test-project.js";
+import { BRAND_COLOR, BRAND_THEME } from "../helpers/fixtures/fixture-css.js";
+import { unpluginSnapshot } from "../helpers/engine/vite.js";
 
 interface Project {
 	/** The app's folder: the bundler's root and context. */

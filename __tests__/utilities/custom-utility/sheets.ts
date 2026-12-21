@@ -12,7 +12,7 @@
  */
 
 import type { ResolvedTheme } from "../../../src/theme/resolved-theme.js";
-import { themeOf } from "../../helpers/theme.js";
+import { themeOf } from "../../helpers/engine/theme.js";
 
 /** The sheets both suites read, by what each one is. */
 export const SHEETS = {

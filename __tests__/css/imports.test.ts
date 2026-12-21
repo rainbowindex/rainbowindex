@@ -90,3 +90,16 @@ describe("the @import prelude readers", () => {
 		expect(readImportTargets(css)).toEqual(["a.css", "c.css", "e.css"]);
 	});
 });
+
+/**
+ * readURL steps over each escape whole (escapeEnd), so an escaped `)` never
+ * ends the url, and a hex escape's own space stays part of it.
+ */
+describe("a url() with hex escapes in it", () => {
+	it.each([
+		[String.raw`url(a\29 b)`, "a)b", 11],
+		[String.raw`url(\31 23)`, "123", 11],
+	] as const)("%j names %j", (text, target, nextIndex) => {
+		expect(readURL(text, 0)).toEqual({ target, nextIndex });
+	});
+});

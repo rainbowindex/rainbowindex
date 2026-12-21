@@ -26,7 +26,7 @@ import { SVG } from "../svg.js";
 import { TYPOGRAPHY } from "../typography.js";
 import { CONTESTED } from "./contested.js";
 import { joinRoot } from "../build.js";
-import { type Family, type RootGroup, settleRow } from "./types.js";
+import { type Family, type Placement, placedAs, type RootGroup, settleRow } from "./types.js";
 
 /** Every family, in the order the enumeration walks their roots. */
 export const FAMILIES: readonly Family[] = [
@@ -56,14 +56,16 @@ export const ROOT_GROUPS: readonly RootGroup[] = FAMILIES.flatMap(({ rows }) => 
 /**
  * The rows' whole names of one kind, each joined onto its root: `whole` for the
  * names a resolver answers and the merge gives a claim row of its own,
- * `wholeByRoot` for the keywords the root claims, a ladder's above all. The
- * parser keeps both kinds whole.
+ * `wholeByRoot` for the keywords the root claims, a ladder's above all (the
+ * `byRoot` and `claim` placements). The parser keeps both kinds whole.
  */
 export function wholeNamesOf(field: "whole" | "wholeByRoot"): readonly string[] {
+	const as: readonly Placement[] = field === "whole" ? ["whole"] : ["byRoot", "claim"];
 	const names: string[] = [];
 	for (const row of ROOT_GROUPS) {
+		const values = placedAs(row, ...as);
 		for (const root of row.roots) {
-			for (const value of row[field]) names.push(joinRoot(root, value));
+			for (const value of values) names.push(joinRoot(root, value));
 		}
 	}
 	return Object.freeze(names);

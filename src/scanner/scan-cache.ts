@@ -22,24 +22,21 @@
  * one-shot build checks it, whoever is watching.
  *
  * One cache per project root ({@link scanCacheFor}), the way the project model
- * keeps one project per root (project/project.ts): the PostCSS plugin the Vite
+ * keeps one project per root (project/node/project.ts): the PostCSS plugin the Vite
  * plugin injects scans through the cache the Vite plugin's watcher is attached
  * to, without either of them passing it to the other.
  */
 
 import { readFile, stat } from "node:fs/promises";
 import { relative, resolve, sep } from "node:path";
-import { type Diagnostic, diagnostic } from "../diagnostics.js";
+import type { Diagnostic } from "../diagnostics.js";
 import { withTimeout } from "../io.js";
 import { BoundedMap } from "../memo.js";
 import { DEPENDENCY_FOLDER } from "../project/folders.js";
 import { type FileScan, scanFile } from "./class-extraction.js";
 import { type ClassUnion, unionOf } from "./class-union.js";
-import { unreadableSource } from "./read-source.js";
+import { MAX_FILE_SIZE, oversizedSource, unreadableSource } from "./read-source.js";
 import { GLOB_MAGIC_RE } from "./source-files.js";
-
-/** Skip files larger than 1 MB to prevent OOM on accidentally matched binary/generated files. */
-export const MAX_FILE_SIZE = 1_048_576;
 
 const FILE_IO_TIMEOUT_MS = 10_000;
 
@@ -143,7 +140,30 @@ export interface FileWatcher {
 	off(event: string, listener: (path?: string) => void): unknown;
 }
 
+/**
+ * The two reads a scan makes of a file, a port rather than an import so the
+ * cache's lifetime and its filesystem are its holder's choice: every cache a
+ * process keeps reads `node:fs/promises` ({@link NODE_FILES}), and a test that
+ * stages a race hands in reads it holds back until it moves the file.
+ */
+export interface ScanFiles {
+	/** The file's size and modification time: the stamp a kept scan is checked against. */
+	stat(path: string): Promise<{ readonly mtimeMs: number; readonly size: number }>;
+	/** The file's text, as UTF-8. */
+	readFile(path: string, encoding: "utf-8"): Promise<string>;
+}
+
+/** The reads a process scans through: Node's own. */
+const NODE_FILES: ScanFiles = { stat, readFile };
+
+/** What a cache is made with: the reads it scans through, Node's unless given. */
+export interface ScanCacheOptions {
+	readonly fs?: ScanFiles;
+}
+
 export class ScanCache {
+	/** The reads every {@link scan} makes. */
+	private readonly fs: ScanFiles;
 	private readonly files = new BoundedMap<string, KeptScan>(MAX_FILES, { evict: "oldest" });
 	private readonly lists = new BoundedMap<string, readonly string[]>(MAX_LISTS);
 	private readonly unions = new BoundedMap<string, ClassUnion>(MAX_LISTS);
@@ -165,6 +185,10 @@ export class ScanCache {
 	 */
 	private watch = 0;
 
+	constructor({ fs = NODE_FILES }: ScanCacheOptions = {}) {
+		this.fs = fs;
+	}
+
 	/** Whether a watcher attached to this cache reports what happens at `path`. */
 	private covers(path: string): boolean {
 		for (const covered of this.coverage) if (covered(path)) return true;
@@ -180,7 +204,7 @@ export class ScanCache {
 		if (kept !== undefined && kept.watch === this.watch && this.covers(file)) return kept.result;
 		const at = this.moment();
 		try {
-			const stats = await withTimeout(stat(file), FILE_IO_TIMEOUT_MS, "stat() timed out");
+			const stats = await withTimeout(this.fs.stat(file), FILE_IO_TIMEOUT_MS, "stat() timed out");
 			const stamp = { mtimeMs: stats.mtimeMs, size: stats.size };
 			if (kept?.stamp && kept.stamp.mtimeMs === stamp.mtimeMs && kept.stamp.size === stamp.size) {
 				this.commit(file, { ...kept, watch: at.watch }, at);
@@ -192,7 +216,7 @@ export class ScanCache {
 					: scanned(
 							file,
 							await withTimeout(
-								readFile(file, "utf-8"),
+								this.fs.readFile(file, "utf-8"),
 								FILE_IO_TIMEOUT_MS,
 								"readFile() timed out",
 							),
@@ -312,14 +336,7 @@ export class ScanCache {
 
 /** A file over the size limit: skipped, and said so. */
 function tooLarge(file: string, size: number): FileScanResult {
-	return {
-		ok: false,
-		failure: diagnostic(
-			"RI-1405",
-			`This source file (${size} bytes) exceeds the ${MAX_FILE_SIZE} byte limit, so it was skipped. Exclude it or split it.`,
-			{ file },
-		),
-	};
+	return { ok: false, failure: oversizedSource(file, size) };
 }
 
 function scanned(file: string, content: string): FileScanResult {

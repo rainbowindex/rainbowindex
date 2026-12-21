@@ -11,7 +11,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { readTheme } from "../helpers/theme.js";
+import { readTheme } from "../helpers/engine/theme.js";
 
 /** How a call is spelled: its name, the text between name and `(`, and what follows the `)`. */
 type Spell = (name: string, args: string) => string;

@@ -2,7 +2,7 @@
  * Which of the stylesheets a lookup found is the project's entry: the set-level
  * half of the entry model, over the relations project/entry-kind.ts reads per
  * stylesheet, so the lookup and a host asking over its own files choose by one
- * rule (docs/cli.md#css-input-auto-detection). IO-free.
+ * rule (docs/cli.md#css-input-auto-detection).
  */
 
 import { showsATheme, themeCoveredBy } from "./entry-kind.js";

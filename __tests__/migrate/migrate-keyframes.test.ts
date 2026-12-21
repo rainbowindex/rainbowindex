@@ -7,7 +7,7 @@
 
 import { describe, expect, test } from "vitest";
 import { migrateTailwindCSS } from "../../src/migrate/tailwind.js";
-import { occurrences } from "../helpers/text.js";
+import { occurrences } from "../helpers/kit/text.js";
 import { compiled, expectMigrated, expectSteps, migrate } from "./helpers.js";
 
 describe("@keyframes", () => {

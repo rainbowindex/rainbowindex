@@ -2,10 +2,10 @@ import postcss from "postcss";
 import { describe, expect, it } from "vitest";
 import { applyClassLists, applyLikeStatements } from "../../src/directives/apply-statement.js";
 import { DISCARD } from "../../src/report.js";
-import { BRAND_THEME } from "../helpers/fixture-css.js";
-import { declared } from "../helpers/compiled-css.js";
-import { withCode } from "../helpers/diagnostics.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
+import { BRAND_THEME } from "../helpers/fixtures/fixture-css.js";
+import { declared } from "../helpers/engine/compiled-css.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
 import { APPLY_ENTRY, applyEntryText, bothPaths } from "./kit.js";
 
 /**

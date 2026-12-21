@@ -16,17 +16,17 @@
  * Translucent roles are composited the way the page paints them: a fill over
  * its surface, a surface over the page. Colours are read with the compiler's
  * own parser, the one behind RI-1106 and the editor's swatches, and measured
- * with WCAG arithmetic (`helpers/wcag.ts`).
+ * with WCAG arithmetic (`helpers/kit/wcag.ts`).
  */
 
 import { describe, expect, it } from "vitest";
 import { cssColorToSrgba, type Srgba } from "../../src/theme/color/color-text.js";
 import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
 import { resolveColorSwatch } from "../../src/theme/color/swatch.js";
-import { type Allowed, holdRule } from "../helpers/policy.js";
-import { shippedThemes, themeText } from "../helpers/shipped-styles.js";
-import { themeOf } from "../helpers/theme.js";
-import { compositeOver, wcagContrast } from "../helpers/wcag.js";
+import { type Allowed, holdRule } from "../helpers/checkout/policy.js";
+import { shippedThemes, themeText } from "../helpers/engine/shipped-styles.js";
+import { themeOf } from "../helpers/engine/theme.js";
+import { compositeOver, wcagContrast } from "../helpers/kit/wcag.js";
 import { measuredAs, measuredFamilies, rolesMeasuredAs } from "./theme-roles.js";
 
 type Mode = "light" | "dark";

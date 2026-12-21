@@ -1,41 +1,56 @@
 /**
- * The order a compile says its diagnostics in, and the one report that keeps it.
+ * The order a compile says its diagnostics in, declared once, and the one
+ * report that keeps it.
  *
- * The sink a compile ends in deduplicates first-wins and holds a budget, so the order its diagnostics reach it in is part of what they are:
- * which of two texts survives, which advice falls past the budget. Stages do
- * not run in that order — the parser before the resolver whose warnings come
- * first, the fonts while the classes are collected, the compile before the
- * assembly it is said after — so each stage reports to its own place in a
- * {@link Staged} report, and the report hands them on in the order declared
- * below, whatever order they ran in.
+ * The sink a compile ends in deduplicates first-wins and holds a budget, so the
+ * order its diagnostics reach it in is part of what they are: which of two
+ * texts survives, which advice falls past the budget. Stages do not run in that
+ * order — the parser before the resolver whose warnings come first, the fonts
+ * while the classes are collected, the compile before the assembly it is said
+ * after — so each step of a compile opens a {@link Staged} report over its own
+ * list in {@link COMPILE_ORDER}, each stage reports to its own place in it, and
+ * the report hands them on in the declared order, whatever order they ran in.
  *
- * The whole order, outermost first; each list is one compile step's own:
- *
- * - the analysis ({@link ANALYSIS_ORDER}): the resolver, the parser, the inert
- *   `@reference`s, the comment readers; then the entry's `@import`s;
- * - after the classes are collected (whose scan reports as it runs), the
- *   fonts, then the render, which run in that order and report straight to the
- *   sink;
- * - the render ({@link RENDER_ORDER}): the stylesheet's own `@apply`, the user
- *   CSS's functions, the assembly, the compile of the classes;
- * - the assembly ({@link ASSEMBLY_ORDER}): the fonts it writes, the CSS
- *   functions in what the theme wrote, the contrast check.
- *
- * A step whose stages already run in the order they are said needs none of
- * this: it reports to its sink as it goes.
+ * A stage that holds what it found from before — a memoized reading, the
+ * `@import`s a stylesheet's reading raised — replays the list into its place
+ * (`replay`, report.ts). Within one stage, diagnostics are said in the order
+ * they are reported.
  */
 
 import type { Diagnostic } from "../diagnostics.js";
-import type { Report } from "../report.js";
+import { type Report, replay } from "../report.js";
 
-/** The analysis: the resolver's warnings, then the parser's, RI-1617, and what the `ri-disable` comments raised. */
-export const ANALYSIS_ORDER = ["resolver", "parser", "references", "comments"] as const;
+/**
+ * Every step of a compile, outermost first, and the stages each says its
+ * diagnostics in. A stage that shares its name with a step — the entry's
+ * `render`, the render's `assembly` — is that step, said whole in its place,
+ * so the lists read as one tree:
+ *
+ * - `analysis`: the resolver, the parser, the inert `@reference`s (RI-1617),
+ *   then what the `ri-disable` comments raised. The sink is built from it, and
+ *   holds the entry's `@import`s (`analyzeEntry`) next.
+ * - `entry`: what collecting the classes found — the scan's, a surface's
+ *   rejected patterns ahead of it — then the fonts', then the render's.
+ * - `render`: the user CSS's own `@apply`, its CSS functions, the assembly,
+ *   then the compile of the classes, though the compile runs first.
+ * - `assembly`: the fonts it writes, the CSS functions in what the theme wrote,
+ *   then the contrast check.
+ * - `referencing`, a referencing stylesheet's own compile: what reading its
+ *   `ri-disable` comments raised, then its theme's problems.
+ */
+const COMPILE_ORDER = {
+	analysis: ["resolver", "parser", "references", "comments"],
+	entry: ["classes", "fonts", "render"],
+	render: ["apply", "functions", "assembly", "compile"],
+	assembly: ["fonts", "functions", "contrast"],
+	referencing: ["comments", "theme"],
+} as const;
 
-/** A render: the user CSS's own `@apply`, its functions, then assembly's problems, then the compile's. */
-export const RENDER_ORDER = ["apply", "functions", "assembly", "compile"] as const;
+/** A step of a compile that says its diagnostics in an order of its own. */
+type CompileStep = keyof typeof COMPILE_ORDER;
 
-/** An assembly: the fonts written, the CSS functions in what the theme wrote, then the contrast check. */
-export const ASSEMBLY_ORDER = ["fonts", "functions", "contrast"] as const;
+/** The stages of `step`, as {@link COMPILE_ORDER} lists them. */
+type StageOf<Step extends CompileStep> = (typeof COMPILE_ORDER)[Step][number];
 
 /** A report whose stages are said in a declared order, whatever order they report in. */
 export interface Staged<Stage extends string> {
@@ -49,10 +64,11 @@ export interface Staged<Stage extends string> {
 	sayTo(into: Report): void;
 }
 
-/** A {@link Staged} report over `order`. */
-export function staged<const Stage extends string>(order: readonly Stage[]): Staged<Stage> {
-	const lists = order.map((stage): [Stage, Diagnostic[]] => [stage, []]);
-	const heard = Object.fromEntries(lists) as Record<Stage, Diagnostic[]>;
+/** A {@link Staged} report over `step`'s stages, in {@link COMPILE_ORDER}. */
+export function staged<const Step extends CompileStep>(step: Step): Staged<StageOf<Step>> {
+	const order: readonly StageOf<Step>[] = COMPILE_ORDER[step];
+	const lists = order.map((stage): [StageOf<Step>, Diagnostic[]] => [stage, []]);
+	const heard = Object.fromEntries(lists) as Record<StageOf<Step>, Diagnostic[]>;
 	return {
 		at(stage) {
 			const list = heard[stage];
@@ -65,7 +81,7 @@ export function staged<const Stage extends string>(order: readonly Stage[]): Sta
 		sayTo(into) {
 			for (const stage of order) {
 				const list = heard[stage];
-				for (const diagnostic of list) into.report(diagnostic);
+				replay(list, into);
 				list.length = 0;
 			}
 		},

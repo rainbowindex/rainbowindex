@@ -75,6 +75,8 @@ export function skipWhileBack(
 // Character codes
 // ---------------------------------------------------------------------------
 
+/** NUL, which CSS reads as U+FFFD. */
+export const CC_NUL = 0;
 export const CC_TAB = 9;
 export const CC_NEWLINE = 10;
 const CC_FORM_FEED = 12;

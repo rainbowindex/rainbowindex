@@ -10,7 +10,7 @@
 import postcss, { type AtRule, type ChildNode, type Root, type Rule } from "postcss";
 import { parseUtility } from "../../utilities/parser.js";
 import { resolveAppliedClasses } from "../../cascade/apply.js";
-import { appliedMemo } from "../../utilities/applied-memo.js";
+import { appliedUtilitiesFor } from "../../utilities/applied-memo.js";
 import { type Diagnostic, diagnostic } from "../../diagnostics.js";
 import { applyBodyClasses } from "../../directives/apply-statement.js";
 import { APPLY_LIKE } from "../../directives/names.js";
@@ -28,11 +28,6 @@ const MAX_APPLY_DEPTH = 5;
 /** How many classes one `@apply` may hold. */
 const MAX_APPLY_CLASSES = 500;
 
-/** RI-1006 for an `@apply` that is not inside a rule. */
-function applyOutsideRule(): Diagnostic {
-	return diagnostic("RI-1006", "@apply must be used inside a CSS rule, not at the top level.");
-}
-
 /** RI-1006 for an `@apply` of more than {@link MAX_APPLY_CLASSES} classes. */
 function applyTooManyClasses(count: number): Diagnostic {
 	return diagnostic(
@@ -48,16 +43,6 @@ function applyDepthReached(remaining: number): Diagnostic {
 		`@apply recursion depth limit reached (${MAX_APPLY_DEPTH}). ${remaining} remaining @apply directive(s) won't be expanded. Shorten the chain.`,
 	);
 }
-
-/**
- * How many applied classes the expansion keeps resolved per theme: well above
- * the classes a project's stylesheets apply, so only pathological input
- * reaches it.
- */
-const APPLIED_MEMO_CAP = 50_000;
-
-/** The utilities a stylesheet's `@apply` resolves its classes through: each class once per theme. */
-const memoizedUtilities = appliedMemo(APPLIED_MEMO_CAP);
 
 // ---------------------------------------------------------------------------
 // Main entry
@@ -152,7 +137,9 @@ function expandApply(pass: ApplyPass, { atRule, classNames }: ApplyStatement): v
 	const { theme, report, said, groupRoots, cursors } = pass;
 	const rule = atRule.parent;
 	if (!isRule(rule)) {
-		report.report(applyOutsideRule());
+		report.report(
+			diagnostic("RI-1006", "@apply must be used inside a CSS rule, not at the top level."),
+		);
 		atRule.remove();
 		return;
 	}
@@ -170,7 +157,7 @@ function expandApply(pass: ApplyPass, { atRule, classNames }: ApplyStatement): v
 	const { applied: resolved } = resolveAppliedClasses(
 		classNames.map((className) => parseUtility(className)),
 		theme,
-		memoizedUtilities(theme, said),
+		appliedUtilitiesFor(theme, said),
 		null,
 		said,
 	);

@@ -1,6 +1,6 @@
 /**
- * What the `@apply` suites share, built on the test kit (helpers/apply.ts,
- * helpers/postcss.ts, helpers/test-project.ts): the one project the plugin runs
+ * What the `@apply` suites share, built on the test kit (helpers/engine/apply.ts,
+ * helpers/engine/postcss.ts, helpers/fs/test-project.ts): the one project the plugin runs
  * in, the entry an `@apply` case compiles on both paths, the fixture theme, the
  * reader of one utility's rule, what markup compiles a class to, the surfaces a
  * class is written on, each read as its placed declarations, the `@utility`
@@ -14,18 +14,18 @@ import type { Container, Declaration } from "postcss";
 import { declarationText } from "../../src/css/print.js";
 import { escapeSelector } from "../../src/css/escape.js";
 import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
-import { applyTo } from "../helpers/apply.js";
+import { applyTo } from "../helpers/engine/apply.js";
 import {
 	collapse,
 	type PlacedDeclaration,
 	placedDeclarations,
 	readCSS,
-} from "../helpers/compiled-css.js";
-import { type PostcssOutput, runPostcss } from "../helpers/postcss.js";
-import { compileClasses, compiledRuleText } from "../helpers/rules.js";
-import { type CompiledStylesheet, compileStylesheet } from "../helpers/stylesheet.js";
-import { entry, quietProject } from "../helpers/test-project.js";
-import { themeOf, withFixtures } from "../helpers/theme.js";
+} from "../helpers/engine/compiled-css.js";
+import { type PostcssOutput, runPostcss } from "../helpers/engine/postcss.js";
+import { compileClasses, compiledRuleText } from "../helpers/engine/rules.js";
+import { type CompiledStylesheet, compileStylesheet } from "../helpers/engine/stylesheet.js";
+import { entry, quietProject } from "../helpers/fs/test-project.js";
+import { themeOf, withFixtures } from "../helpers/engine/theme.js";
 
 /** The one quiet project the plugin runs in: a page that holds no class. */
 export const APPLY_PROJECT = quietProject();
@@ -60,7 +60,7 @@ export async function bothPaths(
 	return { plugin: await applyEntry(css), text: await applyEntryText(css) };
 }
 
-/** The theme `css` resolves to over the former default scales (helpers/fixture-layers.ts). */
+/** The theme `css` resolves to over the former default scales (helpers/fixtures/fixture-layers.ts). */
 export function scalesTheme(css = ""): ResolvedTheme {
 	return withFixtures(["scales"], themeOf(css));
 }
@@ -137,7 +137,7 @@ export function markupBody(
 		.join("; ");
 }
 
-/** {@link markupBody} as `ruleBody` (helpers/compiled-css.ts) reads a rule: every declaration closed by its `;`. */
+/** {@link markupBody} as `ruleBody` (helpers/engine/compiled-css.ts) reads a rule: every declaration closed by its `;`. */
 export function markupRuleBody(
 	classes: string | readonly string[],
 	theme: ResolvedTheme = scales(),

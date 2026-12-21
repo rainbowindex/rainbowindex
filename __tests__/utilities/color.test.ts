@@ -7,10 +7,10 @@
 
 import { describe } from "vitest";
 import { BACKGROUNDS } from "../../src/utilities/backgrounds.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { colorMix as mix, gradient, THREE_STOPS, TWO_STOPS } from "../helpers/emitted.js";
-import { emits, everyStatic } from "../helpers/rows.js";
-import { themeOf, withFixtures } from "../helpers/theme.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { colorMix as mix, gradient, THREE_STOPS, TWO_STOPS } from "../helpers/fixtures/emitted.js";
+import { emits, everyStatic } from "../helpers/engine/emits.js";
+import { themeOf, withFixtures } from "../helpers/engine/theme.js";
 
 /** The former default palette: every `error-*`, `info-*`, `success-*` and `general-*` row reads it. */
 const palette = withFixtures(["colors"]);

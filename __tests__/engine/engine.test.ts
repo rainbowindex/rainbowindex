@@ -7,11 +7,11 @@
 
 import { describe, expect, it } from "vitest";
 import { createCompiler } from "../../src/engine/index.js";
-import { collapse } from "../helpers/compiled-css.js";
-import { lowered } from "../helpers/css-parse.js";
-import { codesOf, throwsDiagnostic, withCode } from "../helpers/diagnostics.js";
-import { compileClasses } from "../helpers/rules.js";
-import { withFixtures } from "../helpers/theme.js";
+import { collapse } from "../helpers/engine/compiled-css.js";
+import { lowered } from "../helpers/kit/css-parse.js";
+import { codesOf, throwsDiagnostic, withCode } from "../helpers/kit/diagnostics.js";
+import { compileClasses } from "../helpers/engine/rules.js";
+import { withFixtures } from "../helpers/engine/theme.js";
 
 /** The fixture palettes and scales: the colours and breakpoints the classes below read. */
 const theme = withFixtures(["colors", "scales"]);

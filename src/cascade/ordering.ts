@@ -20,42 +20,26 @@ import { GROUPED_PROPERTIES, PROPERTY_GROUPS } from "./property-groups.js";
 import type { DeclarationTree } from "../utilities/result.js";
 import { forEachDeclaration } from "./tree.js";
 import type { WidthCondition } from "./width.js";
+import { rankedOrder, tierIndex } from "./variant-tiers.js";
 
 // ---------------------------------------------------------------------------
 // The variant order
 // ---------------------------------------------------------------------------
 
 /**
- * Every variant takes one place in a single order, its {@link VariantOrder}. The
- * order is split into tiers, and the tiers, and the ranks inside them, are
- * Tailwind 4.3.3's own variant order, read off its `getClassOrder` rather than
- * invented here — `__tests__/cascade/ordering.test.ts` pins the bands:
+ * Every variant takes one place in a single order, its {@link VariantOrder}:
+ * its tier, then its rank inside the tier. The order is written once, as data —
+ * `VARIANT_TIERS` in cascade/variant-tiers.ts, which says why its tiers
+ * stand where they do — and a variant's place is its position there
+ * ({@link rankedOrder}). A fixed variant is placed by its name and a prefix
+ * family by its prefix, each by the code that resolves it: the order is part of
+ * what resolving a variant returns, never re-derived from its name afterwards.
  *
- *   Tier 1: retargeting (100-101)      — `*`, `**`
- *           compound spellings         — `not-*`, `group-*`, `peer-*`, which
- *                                        have no weight: see {@link relationalOrder}
- *   Tier 2: part of the element        — ::first-letter … ::after (200-209)
- *           position among siblings    — first, last, odd, even … (210-217)
- *   Tier 3: state (300-324)            — visited, open, checked … disabled
- *           attribute/relational tests — inert, in-*, has-*, aria-*, data-*,
- *                                        nth-*, supports-* (325-334)
- *   Tier 4: preference media (400-403) — motion-safe/reduce, contrast-more/less
- *   Tier 5: viewport width             — sm, min-[600px], max-lg
- *   Tier 6: container width            — @sm, @max-md, @sidebar/lg
- *   Tier 7: environment media (700-)   — orientation, direction, dark, print,
- *                                        forced-colors, pointer, noscript
- *   Custom/unknown variants:             900
- *
- * The numbers are *weights*: a weight divided by 100 and floored is the tier,
- * and what is left is the rank inside it ({@link weightOrder}). A fixed
- * variant carries its weight next to its selector, and a prefix family its own
- * where it resolves. Either way a variant is placed by the code that resolves
- * it: the order is part of what resolving a variant returns, never re-derived
- * from its name afterwards.
- *
- * The two media tiers are one thing split in two, and the split is Tailwind's
- * registration order rather than a meaning: `motion-safe` below the widths,
- * `dark` above them. Matching it is what makes two engines agree.
+ * Two kinds of tier the table cannot enumerate, so it names them and the code
+ * here ranks them. A width variant's tier is fixed but its rank is the length
+ * itself ({@link widthOrder}). A `not-`/`group-`/`peer-` spelling's place is
+ * its block in the relational tier followed by the whole order of the variant
+ * it compounds ({@link relationalOrder}).
  *
  * **A stack is ordered by its heaviest variant, not by a sum.** `dark:hover:`
  * is a `dark:` rule that also wants :hover, so it sits with the other `dark:`
@@ -63,16 +47,6 @@ import type { WidthCondition } from "./width.js";
  * Two stacks that agree there are separated by their second heaviest, and after
  * that by their third, and so on down every variant they carry (see
  * {@link CascadeKey}).
- *
- * Since no variant is in tier 0, every variant rule sorts after the
- * unvarianted ones.
- *
- * Two families have no fixed weight because a table cannot enumerate them. A
- * width variant's tier is fixed but its rank is the length itself
- * ({@link widthOrder}), to the whole pixel, so `min-[437px]` takes its place
- * between `sm` and `md`. A `not-`/`group-`/`peer-` spelling takes its rank from
- * the variant it compounds ({@link relationalOrder}), so `group-disabled:`
- * follows `group-hover:` exactly as `disabled:` follows `hover:`.
  *
  * The widths are the one place RI keeps its own order where Tailwind has
  * another: Tailwind's width comparator reads a length's *unit letters* before
@@ -92,24 +66,15 @@ import type { WidthCondition } from "./width.js";
  */
 export type VariantOrder = readonly number[];
 
-const VIEWPORT_WIDTH_TIER = 5;
-const CONTAINER_WIDTH_TIER = 6;
-
-/** The tier the compound spellings and the retargeting variants share. */
-const RELATIONAL_TIER = 1;
-
-/** Tier 1's first two ranks, held by `*` and `**` (weights 100 and 101). */
-const RETARGET_RANKS = 2;
+const VIEWPORT_WIDTH_TIER = tierIndex("viewport width");
+const CONTAINER_WIDTH_TIER = tierIndex("container width");
 
 /**
- * The three spellings that compound another variant, in the order Tailwind
- * ranks the blocks they form: every `not-*` rule, then every `group-*`, then
- * every `peer-*`.
+ * The three spellings that compound another variant, each a block of the
+ * relational tier. Their order is the table's, which ranks their prefixes:
+ * every `not-*` rule, then every `group-*`, then every `peer-*`.
  */
-const RELATIONAL_BLOCKS = ["not", "group", "peer"] as const;
-
-/** One of the {@link RELATIONAL_BLOCKS}. */
-export type RelationalBlock = (typeof RELATIONAL_BLOCKS)[number];
+export type RelationalBlock = "not" | "group" | "peer";
 
 /** Negative when `a` emits before `b`, positive after, 0 when they take one place. */
 export function compareVariantOrders(a: VariantOrder, b: VariantOrder): number {
@@ -134,16 +99,12 @@ function compareSequences<T>(
 	return a.length - b.length;
 }
 
-/** The order of a variant a table weighs: its tier, then its rank inside it. */
-export function weightOrder(weight: number): VariantOrder {
-	return [Math.floor(weight / 100), weight % 100];
-}
-
 /**
  * Where a variant RI has no place for goes: an arbitrary selector, and a
- * project's own `@custom` variant, whose meaning RI cannot know.
+ * project's own `@custom` variant, whose meaning RI cannot know. The last
+ * tier, all of it one place.
  */
-export const UNKNOWN_VARIANT_ORDER: VariantOrder = weightOrder(900);
+export const UNKNOWN_VARIANT_ORDER: VariantOrder = Object.freeze([tierIndex("unknown"), 0]);
 
 /**
  * A width condition's order: its width tier, its half, then its length, to the
@@ -171,9 +132,9 @@ export function widthOrder({ container, test, px }: WidthCondition): VariantOrde
 }
 
 /**
- * A `not-`/`group-`/`peer-` spelling's order: tier 1, its block, then the
- * whole order of the variant it compounds — `hover` for `group-hover/item`,
- * the unknown order for an arbitrary `[.x]`.
+ * A `not-`/`group-`/`peer-` spelling's order: its block's place in the
+ * relational tier, then the whole order of the variant it compounds — `hover`
+ * for `group-hover/item`, the unknown order for an arbitrary `[.x]`.
  *
  * Tailwind ranks these three as blocks — every `not-*`, then every `group-*`,
  * then every `peer-*` — and inside a block by the compounded variant's own
@@ -186,7 +147,7 @@ export function widthOrder({ container, test, px }: WidthCondition): VariantOrde
  * resolution returned, so the name is never read a second time to place it.
  */
 export function relationalOrder(block: RelationalBlock, innerOrder: VariantOrder): VariantOrder {
-	return [RELATIONAL_TIER, RETARGET_RANKS + RELATIONAL_BLOCKS.indexOf(block), ...innerOrder];
+	return [...rankedOrder(`${block}-`), ...innerOrder];
 }
 
 // ---------------------------------------------------------------------------
@@ -211,7 +172,7 @@ export interface CascadeKey {
 	 * every one of them, compared one by one, so a stack that agrees with
 	 * another on its heaviest variant is separated by its next, and a stack
 	 * that runs out first sorts first: `focus:` before `focus:hover:`, which
-	 * carries `focus:`'s weight and everything `focus:` asks for, so it has to
+	 * carries `focus:`'s place and everything `focus:` asks for, so it has to
 	 * land after it. This is what makes the key agree with Tailwind on every
 	 * stack, outside the width-unit difference docs/class-syntax.md documents.
 	 */

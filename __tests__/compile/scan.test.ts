@@ -8,10 +8,10 @@
 
 import { describe, expect, it } from "vitest";
 import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
-import { rulesFor } from "../helpers/compiled-css.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { scannedBuild } from "../helpers/stylesheet.js";
-import { entry, testProject, write } from "../helpers/test-project.js";
+import { rulesFor } from "../helpers/engine/compiled-css.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { scannedBuild } from "../helpers/engine/stylesheet.js";
+import { entry, testProject, write } from "../helpers/fs/test-project.js";
 
 const BASE = entry('@source "./index.html";');
 const BRAND = `${BASE}\n${BRAND_COLOR}`;

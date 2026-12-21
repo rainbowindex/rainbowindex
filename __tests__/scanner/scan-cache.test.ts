@@ -9,6 +9,7 @@
  */
 
 import { chmodSync, rmSync, statSync, utimesSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import {
@@ -16,68 +17,81 @@ import {
 	type FileScanResult,
 	type FileWatcher,
 	inIgnoredFolder,
-	MAX_FILE_SIZE,
 	ScanCache,
+	type ScanFiles,
 	type ScanPlan,
 } from "../../src/scanner/scan-cache.js";
+import { MAX_FILE_SIZE } from "../../src/scanner/read-source.js";
 import { globSource, resolveSourceFilesAsync } from "../../src/scanner/sources.js";
 import type { SourceDirective } from "../../src/theme/resolved-theme.js";
-import { withCode } from "../helpers/diagnostics.js";
-import { rewrite, testProject, write } from "../helpers/test-project.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { rewrite, testProject, write } from "../helpers/fs/test-project.js";
 import { scanProject } from "./project-scan.js";
+import { rows } from "../helpers/kit/rows.js";
 
 const SOURCES: SourceDirective[] = [globSource("src/**/*.tsx")];
 
 /**
- * A read held back while `hold` is set, so a test can move the file under it;
- * and a `stat()` held while `holdStat` is, taken when asked but answered only
- * when released, so a test can move the file after the stamp was read.
+ * Node's reads, any one of which a test can hold in flight to move the file
+ * under it: what a cache made with {@link HeldFiles.fs} scans through, and
+ * Node's own until {@link HeldFiles.inFlight} holds one.
  */
-const reads = vi.hoisted(() => ({
-	hold: false,
-	held: [] as Array<(text: string) => void>,
-	holdStat: false,
-	heldStats: [] as Array<() => void>,
-}));
+interface HeldFiles {
+	readonly fs: ScanFiles;
+	/**
+	 * Start `scan` with the next `kind` it makes held, wait until that one is
+	 * in flight, and answer its landing: a held `stat()` then answers what it
+	 * found when it was taken, and a held read answers `text`. The landing
+	 * resolves once the scan has.
+	 */
+	inFlight(
+		kind: keyof ScanFiles,
+		scan: () => Promise<unknown>,
+	): Promise<(text?: string) => Promise<void>>;
+}
 
-vi.mock("node:fs/promises", async (importOriginal) => {
-	const real = await importOriginal<typeof import("node:fs/promises")>();
-	return {
-		...real,
-		readFile: (...args: Parameters<typeof real.readFile>) =>
-			reads.hold
-				? new Promise<string>((resolve) => {
-						reads.held.push(resolve);
-					})
-				: real.readFile(...args),
-		stat: (...args: Parameters<typeof real.stat>) => {
-			if (!reads.holdStat) return real.stat(...args);
-			const taken = real.stat(...args);
-			return new Promise((resolve, reject) => {
-				reads.heldStats.push(() => {
-					taken.then(resolve, reject);
-				});
-			});
+function heldFiles(): HeldFiles {
+	let holding: keyof ScanFiles | null = null;
+	const held: Array<(text?: string) => void> = [];
+	const fs: ScanFiles = {
+		async stat(path) {
+			// Taken when asked, so what it answers predates what the test does
+			// while it is held.
+			const taken = stat(path);
+			if (holding === "stat") await new Promise<void>((land) => held.push(() => land()));
+			return taken;
+		},
+		readFile(path, encoding) {
+			if (holding !== "readFile") return readFile(path, encoding);
+			return new Promise<string>((land) => held.push((text = "") => land(text)));
 		},
 	};
-});
+	return {
+		fs,
+		async inFlight(kind, scan) {
+			holding = kind;
+			const running = scan();
+			await vi.waitFor(() => expect(held).toHaveLength(1));
+			holding = null;
+			return async (text) => {
+				for (const land of held.splice(0)) land(text);
+				await running;
+			};
+		},
+	};
+}
 
 /** Scan `file` through `cache` with its read held at the text it found, and let `overtake` happen before it lands. */
 async function scanOvertaken(
 	cache: ScanCache,
+	files: HeldFiles,
 	file: string,
 	text: string,
 	overtake: () => void,
 ): Promise<void> {
-	reads.hold = true;
-	const inFlight = cache.scan(file);
-	await vi.waitFor(() => expect(reads.held).toHaveLength(1));
-	reads.hold = false;
+	const land = await files.inFlight("readFile", () => cache.scan(file));
 	overtake();
-	reads.held.splice(0).forEach((resolve) => {
-		resolve(text);
-	});
-	await inFlight;
+	await land(text);
 }
 
 describe("a file's scan", () => {
@@ -264,16 +278,21 @@ describe("a watcher", () => {
 	/** It watches the project's sources and nothing under `node_modules`, as `--watch` does. */
 	const covers = (path: string) => !path.includes("node_modules");
 
-	/** A project file the watcher covers, and a dependency's it does not, and the globs naming both. */
+	/**
+	 * A project file the watcher covers, and a dependency's it does not, and the
+	 * globs naming both: scanned through a cache of its own, whose reads the
+	 * test can hold ({@link heldFiles}).
+	 */
 	function project() {
 		const root = testProject({
 			"src/App.tsx": '<div className="flex">',
 			"node_modules/lib/dist/index.js": 'safelist("underline");',
 		});
 		const sources: SourceDirective[] = [...SOURCES, globSource("node_modules/lib/dist/**/*.js")];
-		const cache = new ScanCache();
+		const files = heldFiles();
+		const cache = new ScanCache({ fs: files.fs });
 		const scan = async (only = sources) => (await scanProject(root, only, { cache })).classes;
-		return { root, cache, scan, file: join(root, "src/App.tsx") };
+		return { root, cache, files, scan, file: join(root, "src/App.tsx") };
 	}
 
 	test("vouches for a covered file until it reports the file changed", async () => {
@@ -307,22 +326,16 @@ describe("a watcher", () => {
 		// new watcher, the old scan would be served without a stat() until the
 		// file changed again. Both generations are read before the await, so it
 		// is not kept, and the next scan checks the file.
-		const { root, cache, file } = project();
+		const { root, cache, files, file } = project();
 		const pinned = new Date(Math.floor(Date.now() / 1000) * 1000);
 		write(root, "src/App.tsx", '<div className="flex-one">');
 		utimesSync(file, pinned, pinned);
 		expect((await cache.scan(file)).ok).toBe(true);
 
-		reads.holdStat = true;
-		const inFlight = cache.scan(file);
-		await vi.waitFor(() => expect(reads.heldStats).toHaveLength(1));
-		reads.holdStat = false;
+		const land = await files.inFlight("stat", () => cache.scan(file));
 		attachWatcher(cache, fakeWatcher().watcher, covers);
 		write(root, "src/App.tsx", '<div className="flex-two">');
-		reads.heldStats.splice(0).forEach((release) => {
-			release();
-		});
-		await inFlight;
+		await land();
 
 		const next = await cache.scan(file);
 		expect(next.ok && [...next.classes]).toContain("flex-two");
@@ -396,10 +409,10 @@ describe("a watcher", () => {
 	test("keeps no scan whose read it reported a change under", async () => {
 		// A covered file is served without a stat, so a kept stale read stays until
 		// the next save, and nothing says so.
-		const { root, cache, scan, file } = project();
+		const { root, cache, files, scan, file } = project();
 		const { watcher, emit } = fakeWatcher();
 		attachWatcher(cache, watcher, covers);
-		await scanOvertaken(cache, file, '<div className="line-through">', () => {
+		await scanOvertaken(cache, files, file, '<div className="line-through">', () => {
 			write(root, "src/App.tsx", '<div className="italic">');
 			emit("change", file);
 		});
@@ -409,9 +422,9 @@ describe("a watcher", () => {
 	});
 
 	test("keeps a host's refresh over a slower read in flight", async () => {
-		const { cache, scan, file } = project();
+		const { cache, files, scan, file } = project();
 		attachWatcher(cache, fakeWatcher().watcher, covers);
-		await scanOvertaken(cache, file, '<div className="line-through">', () => {
+		await scanOvertaken(cache, files, file, '<div className="line-through">', () => {
 			cache.refresh(file, '<div className="italic">');
 		});
 		const classes = await scan(SOURCES);
@@ -433,14 +446,22 @@ describe("a watcher", () => {
 describe("a folder no watcher reports", () => {
 	const root = join("/", "app");
 
-	test.each([
-		["src/App.tsx", [], false],
-		["node_modules/lib/index.js", [], true],
-		["src/.cache/a.js", [], true],
-		["../other/a.js", [], true],
-		["test-results/a.js", [], false],
-		["test-results/a.js", ["test-results"], true],
-	])("%s, past %j: %s", (path, extra, ignored) => {
-		expect(inIgnoredFolder(root, join(root, path), extra)).toBe(ignored);
-	});
+	rows(
+		(
+			[
+				["src/App.tsx", [], false],
+				["node_modules/lib/index.js", [], true],
+				["src/.cache/a.js", [], true],
+				["../other/a.js", [], true],
+				["test-results/a.js", [], false],
+				["test-results/a.js", ["test-results"], true],
+			] as const
+		).map(
+			([path, extra, ignored]) =>
+				[`${path}, past ${JSON.stringify(extra)}: ${ignored}`, { path, extra, ignored }] as const,
+		),
+		(_case, { path, extra, ignored }) => {
+			expect(inIgnoredFolder(root, join(root, path), extra)).toBe(ignored);
+		},
+	);
 });

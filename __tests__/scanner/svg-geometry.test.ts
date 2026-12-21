@@ -8,9 +8,9 @@ import {
 	PATH_DATA,
 	type ReadingRow,
 	readFile,
-} from "../helpers/candidates.js";
-import { expectLinear } from "../helpers/linear.js";
-import { rows } from "../helpers/rows.js";
+	readings,
+} from "../helpers/engine/candidates.js";
+import { expectLinear } from "../helpers/kit/linear.js";
 
 // ---------------------------------------------------------------------------
 // SVG geometry attributes are not class lists
@@ -107,98 +107,95 @@ describe("blanking preserves the rest of the grammar", () => {
 		[FRAGMENT]: "absent" as const,
 	});
 
-	rows<ReadingRow>(
-		{
-			"real classes survive alongside a masked d attribute": {
-				path: "/tmp/src/icon.tsx",
-				content: `<path d="${PATH_DATA}" className="${CLASSES.join(" ")}" />`,
-				values: blanked(...CLASSES),
-			},
-			// Each pair of the list is cut where a class list is cut: these are the
-			// words the scan reads out of it, as the next row shows.
-			"polygon points are blanked too": {
-				path: "/tmp/src/icon.html",
-				content: `<polygon points="0,0 100.5,50.25 3.7-2.1" class="gap-2" />`,
-				values: { "gap-2": "read", "100.5": "absent", "50.25": "absent", "3.7-2.1": "absent" },
-			},
-			"attributes merely ending in points are read, numbers and all": {
-				path: "/tmp/src/icon.html",
-				content: `<polygon data-points="0,0 100.5,50.25 3.7-2.1" class="gap-2" />`,
-				values: { "gap-2": "read", "100.5": "plain", "50.25": "plain", "3.7-2.1": "plain" },
-			},
-			"attributes merely ending in d are untouched": {
-				path: "/tmp/src/icon.html",
-				content: `<div id="p-4" data-d="m-2" class="gap-3"></div>`,
-				values: { "p-4": "read", "gap-3": "read" },
-			},
-			// The fragment every blanked row holds absent is one the scan carves
-			// out of path data nothing blanks.
-			"path data in an attribute merely ending in d is read, fragments and all": {
-				path: "/tmp/src/icon.tsx",
-				content: `<path data-d="${PATH_DATA}" className="gap-2" />`,
-				values: { "gap-2": "read", [FRAGMENT]: "plain" },
-			},
-			"d={expr} bindings still yield their classes": {
-				path: "/tmp/src/icon.tsx",
-				content: `const icon = <path d={cn("stroke-1")} />;`,
-				values: { "stroke-1": "read" },
-			},
-			// The attribute names are ordinary variable names, and a variable can
-			// hold a class list. Only an attribute of the element that draws the
-			// geometry is blanked.
-			"a script variable named d is not geometry, in JSX": {
-				path: "/tmp/src/a.tsx",
-				content: `export function A({ wide }) {\n  let d = "hidden md:block";\n  if (wide) d = "grid grid-cols-2";\n  return <div className={d} />;\n}`,
-				values: { hidden: "read", "md:block": "read", grid: "read", "grid-cols-2": "read" },
-			},
-			"a script variable named d is not geometry, in minified script": {
-				path: "/tmp/src/b.js",
-				content: `function r(o){let d="flex items-center gap-2";return d}`,
-				values: { flex: "read", "items-center": "read", "gap-2": "read" },
-			},
-			"a script variable named points is not geometry, in a Vue script": {
-				path: "/tmp/src/c.vue",
-				content: `<script setup>\nconst points = "text-lg font-bold";\n</script>\n<template><div :class="points">x</div></template>`,
-				values: { "text-lg": "read", "font-bold": "read" },
-			},
-			"a script variable named d is not geometry, in a loop": {
-				path: "/tmp/src/d.ts",
-				content: `for (let i=0;i<n;i++) { d = "underline" }`,
-				values: { underline: "read" },
-			},
-			// The body ends at the tag's own `>`: a `d="…"` belonging to the next
-			// element, or an ordinary assignment after it, is not this tag's.
-			"geometry after the tag closes is not blanked": {
-				path: "/tmp/src/a.tsx",
-				content: `<path d="${PATH_DATA}" /><div>let d = "hidden md:block";</div>`,
-				values: blanked("hidden", "md:block"),
-			},
-			// Reading any start tag means reading tags whose attributes hold code. A
-			// `{…}` container is that code: the `d` in it is a variable, and its
-			// class list has to survive.
-			"a d= assignment inside a JSX expression container is code, not geometry": {
-				path: "/tmp/src/chart.tsx",
-				content: `<Chart render={() => { const d = "hidden md:block"; return d; }} d="${PATH_DATA}" />`,
-				values: blanked("hidden", "md:block"),
-			},
-			// `icon={<svg><path d="…"/></svg>}` — the container holds a tag of its
-			// own, so the tags nest and the inner geometry is still blanked.
-			"markup inside an expression container is still read as markup": {
-				path: "/tmp/src/button.tsx",
-				content: `<Button icon={<svg viewBox="0 0 24 24"><path d="${PATH_DATA}" className="gap-2" /></svg>} className="p-1" />`,
-				values: blanked("gap-2", "p-1"),
-			},
-			// The values a region held are dropped when it turns out not to be a
-			// start tag, and the walk carries on: the `<path>` below it is a start
-			// tag, and its geometry is still blanked.
-			"a discarded region still leaves the real geometry after it blanked": {
-				path: "/tmp/src/a.tsx",
-				content: `// <Portal escapes the stacking context\nconst d = "fixed inset-0";\nconst icon = <path d="${PATH_DATA}" className="gap-2" />;`,
-				values: blanked("fixed", "inset-0", "gap-2"),
-			},
+	readings({
+		"real classes survive alongside a masked d attribute": {
+			path: "/tmp/src/icon.tsx",
+			content: `<path d="${PATH_DATA}" className="${CLASSES.join(" ")}" />`,
+			values: blanked(...CLASSES),
 		},
-		(_case, row) => expectReading(row),
-	);
+		// Each pair of the list is cut where a class list is cut: these are the
+		// words the scan reads out of it, as the next row shows.
+		"polygon points are blanked too": {
+			path: "/tmp/src/icon.html",
+			content: `<polygon points="0,0 100.5,50.25 3.7-2.1" class="gap-2" />`,
+			values: { "gap-2": "read", "100.5": "absent", "50.25": "absent", "3.7-2.1": "absent" },
+		},
+		"attributes merely ending in points are read, numbers and all": {
+			path: "/tmp/src/icon.html",
+			content: `<polygon data-points="0,0 100.5,50.25 3.7-2.1" class="gap-2" />`,
+			values: { "gap-2": "read", "100.5": "plain", "50.25": "plain", "3.7-2.1": "plain" },
+		},
+		"attributes merely ending in d are untouched": {
+			path: "/tmp/src/icon.html",
+			content: `<div id="p-4" data-d="m-2" class="gap-3"></div>`,
+			values: { "p-4": "read", "gap-3": "read" },
+		},
+		// The fragment every blanked row holds absent is one the scan carves
+		// out of path data nothing blanks.
+		"path data in an attribute merely ending in d is read, fragments and all": {
+			path: "/tmp/src/icon.tsx",
+			content: `<path data-d="${PATH_DATA}" className="gap-2" />`,
+			values: { "gap-2": "read", [FRAGMENT]: "plain" },
+		},
+		"d={expr} bindings still yield their classes": {
+			path: "/tmp/src/icon.tsx",
+			content: `const icon = <path d={cn("stroke-1")} />;`,
+			values: { "stroke-1": "read" },
+		},
+		// The attribute names are ordinary variable names, and a variable can
+		// hold a class list. Only an attribute of the element that draws the
+		// geometry is blanked.
+		"a script variable named d is not geometry, in JSX": {
+			path: "/tmp/src/a.tsx",
+			content: `export function A({ wide }) {\n  let d = "hidden md:block";\n  if (wide) d = "grid grid-cols-2";\n  return <div className={d} />;\n}`,
+			values: { hidden: "read", "md:block": "read", grid: "read", "grid-cols-2": "read" },
+		},
+		"a script variable named d is not geometry, in minified script": {
+			path: "/tmp/src/b.js",
+			content: `function r(o){let d="flex items-center gap-2";return d}`,
+			values: { flex: "read", "items-center": "read", "gap-2": "read" },
+		},
+		"a script variable named points is not geometry, in a Vue script": {
+			path: "/tmp/src/c.vue",
+			content: `<script setup>\nconst points = "text-lg font-bold";\n</script>\n<template><div :class="points">x</div></template>`,
+			values: { "text-lg": "read", "font-bold": "read" },
+		},
+		"a script variable named d is not geometry, in a loop": {
+			path: "/tmp/src/d.ts",
+			content: `for (let i=0;i<n;i++) { d = "underline" }`,
+			values: { underline: "read" },
+		},
+		// The body ends at the tag's own `>`: a `d="…"` belonging to the next
+		// element, or an ordinary assignment after it, is not this tag's.
+		"geometry after the tag closes is not blanked": {
+			path: "/tmp/src/a.tsx",
+			content: `<path d="${PATH_DATA}" /><div>let d = "hidden md:block";</div>`,
+			values: blanked("hidden", "md:block"),
+		},
+		// Reading any start tag means reading tags whose attributes hold code. A
+		// `{…}` container is that code: the `d` in it is a variable, and its
+		// class list has to survive.
+		"a d= assignment inside a JSX expression container is code, not geometry": {
+			path: "/tmp/src/chart.tsx",
+			content: `<Chart render={() => { const d = "hidden md:block"; return d; }} d="${PATH_DATA}" />`,
+			values: blanked("hidden", "md:block"),
+		},
+		// `icon={<svg><path d="…"/></svg>}` — the container holds a tag of its
+		// own, so the tags nest and the inner geometry is still blanked.
+		"markup inside an expression container is still read as markup": {
+			path: "/tmp/src/button.tsx",
+			content: `<Button icon={<svg viewBox="0 0 24 24"><path d="${PATH_DATA}" className="gap-2" /></svg>} className="p-1" />`,
+			values: blanked("gap-2", "p-1"),
+		},
+		// The values a region held are dropped when it turns out not to be a
+		// start tag, and the walk carries on: the `<path>` below it is a start
+		// tag, and its geometry is still blanked.
+		"a discarded region still leaves the real geometry after it blanked": {
+			path: "/tmp/src/a.tsx",
+			content: `// <Portal escapes the stacking context\nconst d = "fixed inset-0";\nconst icon = <path d="${PATH_DATA}" className="gap-2" />;`,
+			values: blanked("fixed", "inset-0", "gap-2"),
+		},
+	});
 
 	// Each start tag the geometry blanking has to read. A name list cannot say
 	// which element draws geometry: `<circle d=…>` and `<use d=…>` are SVG, and
@@ -208,7 +205,7 @@ describe("blanking preserves the rest of the grammar", () => {
 	// `<path>`. The body runs to the first `>` outside a quoted value or a JSX
 	// expression container, so a `>` earlier in the tag does not end it.
 	describe("blanks the geometry of each start tag", () => {
-		rows<ReadingRow>(
+		readings(
 			[
 				"<circle d",
 				"<ellipse points",
@@ -239,14 +236,13 @@ describe("blanking preserves the rest of the grammar", () => {
 					},
 				];
 			}),
-			(_case, row) => expectReading(row),
 		);
 	});
 
 	// `a <b && c` is an operator, and reading it as a start tag would blank the
 	// assignment that follows it inside the block.
 	describe("a `<` that is a comparison opens no tag", () => {
-		rows<ReadingRow>(
+		readings(
 			[
 				[`if (a <b && c) { const d = "underline"; }`, "underline"],
 				[`const ok = n <max, d = "flex";`, "flex"],
@@ -256,7 +252,6 @@ describe("blanking preserves the rest of the grammar", () => {
 				content,
 				{ path: "/tmp/src/cmp.tsx", content, values: { [cls]: "read" } },
 			]),
-			(_case, row) => expectReading(row),
 		);
 	});
 
@@ -265,26 +260,23 @@ describe("blanking preserves the rest of the grammar", () => {
 	// under it is an assignment: blanking it dropped a real class list with no
 	// warning, whatever came after the quote.
 	describe("a `<` in prose opens a region the markup grammar never closes", () => {
-		rows<ReadingRow>(
-			{
-				"in a line comment": {
-					path: "/tmp/src/a.ts",
-					content: '// Wrap in <Portal to escape the stacking context\nconst d = "fixed inset-0";',
-					values: { fixed: "read", "inset-0": "read" },
-				},
-				"in a doc comment": {
-					path: "/tmp/src/a.ts",
-					content: '/** see <Foo for details */\nconst points = "grid gap-2"',
-					values: { grid: "read", "gap-2": "read" },
-				},
-				"in a comparison": {
-					path: "/tmp/src/a.ts",
-					content: 'const a = x <y;\nconst d = "flex items-center";',
-					values: { flex: "read", "items-center": "read" },
-				},
+		readings({
+			"in a line comment": {
+				path: "/tmp/src/a.ts",
+				content: '// Wrap in <Portal to escape the stacking context\nconst d = "fixed inset-0";',
+				values: { fixed: "read", "inset-0": "read" },
 			},
-			(_case, row) => expectReading(row),
-		);
+			"in a doc comment": {
+				path: "/tmp/src/a.ts",
+				content: '/** see <Foo for details */\nconst points = "grid gap-2"',
+				values: { grid: "read", "gap-2": "read" },
+			},
+			"in a comparison": {
+				path: "/tmp/src/a.ts",
+				content: 'const a = x <y;\nconst d = "flex items-center";',
+				values: { flex: "read", "items-center": "read" },
+			},
+		});
 	});
 
 	test("finding the tag stays linear on a file full of d= assignments", () => {

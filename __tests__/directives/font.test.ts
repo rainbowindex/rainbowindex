@@ -4,7 +4,7 @@
  * block with no family, a removal inside a slot or a face, and the slots of
  * several `@font` directives in the theme.
  *
- * Most cases read one body on its own (helpers/directive-bodies.ts), as the
+ * Most cases read one body on its own (helpers/engine/directive-bodies.ts), as the
  * resolver reads it; the ones about a removal, a slot with no family or
  * several `@font` directives read the whole stylesheet.
  *
@@ -14,10 +14,10 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { withCode } from "../helpers/diagnostics.js";
-import { parseFontBody } from "../helpers/directive-bodies.js";
-import { slotOf } from "../helpers/fonts.js";
-import { readTheme, themeOf } from "../helpers/theme.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { parseFontBody } from "../helpers/engine/directive-bodies.js";
+import { slotOf } from "../helpers/engine/fonts.js";
+import { readTheme, themeOf } from "../helpers/engine/theme.js";
 
 describe("an @font body", () => {
 	it.each([

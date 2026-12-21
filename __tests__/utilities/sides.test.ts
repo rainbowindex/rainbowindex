@@ -22,8 +22,9 @@ import {
 	SCROLL_PADDING_MAP,
 } from "../../src/utilities/sides.js";
 import { LOGICAL_TO_PHYSICAL } from "../../src/vocabulary/properties.js";
-import { spacing } from "../helpers/emitted.js";
-import { emits, emitted, faults, rows } from "../helpers/rows.js";
+import { spacing } from "../helpers/fixtures/emitted.js";
+import { faults, rows } from "../helpers/kit/rows.js";
+import { emits, emitted } from "../helpers/engine/emits.js";
 
 /** A property that names a logical position: an axis, or one end of one. */
 const LOGICAL_RE = /-(?:inline|block|start|end)(?:-|$)/;

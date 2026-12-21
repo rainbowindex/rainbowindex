@@ -38,6 +38,7 @@ import { multi, onEach, type UtilityResult } from "./result.js";
 import { type Ladder, ladder, type ValueSteps } from "./ladder.js";
 import type { Family, RootRow } from "./roots/types.js";
 import { negated, normalizeDecimalToken } from "./values.js";
+import { spacingSteps } from "../theme/tokens/names.js";
 
 // ---------------------------------------------------------------------------
 // Families
@@ -214,7 +215,7 @@ function stepEndpoint(base: string): ((steps: number) => Endpoint) | null {
 		dimension === null ? readNumber(base) : dimension.unit === "rem" ? dimension.value : null;
 	if (rem !== null) return rem > 0 ? (steps) => ({ rem: remOf(steps * rem) }) : null;
 	if (dimension === null || dimension.value <= 0) return null;
-	return (steps) => ({ css: `calc(${steps} * var(--spacing))` });
+	return (steps) => ({ css: spacingSteps(steps) });
 }
 
 /**

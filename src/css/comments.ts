@@ -109,7 +109,7 @@ export function replaceTrivia(text: string, lex: LexOptions, replace: TriviaRepl
  * every line too. What a blanker over {@link replaceTrivia} passes, so none
  * spells its own spaces.
  */
-export function blankSpan(text: string, options?: BlankOptions): TriviaReplacer {
+function blankSpan(text: string, options?: BlankOptions): TriviaReplacer {
 	return (start, end) => blank(text.slice(start, end), options);
 }
 
@@ -188,6 +188,22 @@ export function readDirectiveText(text: string, base: number): { text: string; p
 export function blankComments(text: string, options: LexOptions): string {
 	if (!text.includes("/")) return text;
 	return replaceTrivia(text, options, { comment: blankSpan(text) });
+}
+
+/**
+ * `text` with every comment and string turned into spaces, each offset where it
+ * was — and with `keepLineBreaks` every line — so a pattern or a brace count
+ * over it never lands inside either: the `@apply` in a comment, the `}` in
+ * `content: "}"`. Comments and strings are found as the lexing mode `options`
+ * finds them.
+ */
+export function blankCommentsAndStrings(
+	text: string,
+	options: LexOptions,
+	blanking?: BlankOptions,
+): string {
+	const blankIt = blankSpan(text, blanking);
+	return replaceTrivia(text, options, { comment: blankIt, string: blankIt });
 }
 
 /** Where the first character that is neither CSS whitespace nor comment is, or -1. */

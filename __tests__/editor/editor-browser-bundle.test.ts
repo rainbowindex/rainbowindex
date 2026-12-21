@@ -21,8 +21,8 @@
 
 import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { repoPath } from "../helpers/repo.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { repoPath } from "../helpers/checkout/repo.js";
 
 /** The entry's shape, for the bundle that is run rather than read. */
 type EditorEntry = typeof import("../../src/entries/editor.js");

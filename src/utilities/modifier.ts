@@ -14,7 +14,7 @@
 
 import { parseAlphaPercent, readAlpha } from "../css/alpha.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
-import { varShorthand } from "../vocabulary/grammar.js";
+import { arbitraryOpener, varShorthand } from "../vocabulary/grammar.js";
 import { readBracketAfterSlash } from "../vocabulary/rule-text.js";
 import { trimCSSWhitespace } from "../css/whitespace.js";
 
@@ -29,7 +29,7 @@ export function readAlphaModifier(modifier: string, theme: ResolvedTheme): numbe
 	// Arbitrary bracket modifier: [50%], [.5], [calc(var(--opacity)*100%)]. A
 	// number in any spelling normalizes like a named value; anything else is CSS
 	// for the browser to resolve (var(), calc()).
-	if (token.startsWith("[")) {
+	if (arbitraryOpener(token) === "[") {
 		const inner = readBracketAfterSlash(token);
 		return inner === null ? null : readAlpha(inner);
 	}

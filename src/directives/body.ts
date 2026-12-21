@@ -10,7 +10,7 @@
 import type { Place } from "../css/comments.js";
 import { scaleKeyOf } from "../theme/scales.js";
 import { removalRefused } from "./entries/policy.js";
-import { type BodyEntry, scanEntries } from "./entries/scan.js";
+import { type BodyEntry, isKeyed, scanEntries } from "./entries/scan.js";
 import type { BodySpec, Removal } from "./foundation.js";
 import type { BodyReport } from "./report.js";
 import { extractUtilityBlocks, type LiftedUtility } from "./utility.js";
@@ -69,18 +69,13 @@ export function readDirectiveBody(
  * options, the merge and its removals all meet the bare key in one spelling.
  */
 function withThemeKey(entry: BodyEntry): BodyEntry {
-	switch (entry.kind) {
-		case "block": {
-			const name = scaleKeyOf(entry.name);
-			return name === entry.name ? entry : { ...entry, name };
-		}
-		case "declaration":
-		case "blocked":
-		case "unclosed": {
-			const key = scaleKeyOf(entry.key);
-			return key === entry.key ? entry : { ...entry, key };
-		}
-		default:
-			return entry;
+	if (entry.kind === "block") {
+		const name = scaleKeyOf(entry.name);
+		return name === entry.name ? entry : { ...entry, name };
 	}
+	if (isKeyed(entry)) {
+		const key = scaleKeyOf(entry.key);
+		return key === entry.key ? entry : { ...entry, key };
+	}
+	return entry;
 }

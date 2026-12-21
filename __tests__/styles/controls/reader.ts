@@ -17,9 +17,9 @@ import {
 	ownDeclarations,
 	type PropertyValues,
 	readRules,
-} from "../../helpers/compiled-css.js";
-import { expectInOrder, type Placed } from "../../helpers/order.js";
-import { compileAfterTheme, controlsTheme } from "../../helpers/shipped-styles.js";
+} from "../../helpers/engine/compiled-css.js";
+import { expectInOrder, type Placed } from "../../helpers/kit/order.js";
+import { compileAfterTheme, controlsTheme } from "../../helpers/engine/shipped-styles.js";
 
 /** `css` compiled after the default theme, as an app's entry compiles it, parsed. */
 export async function compiled(css = ""): Promise<Root> {

@@ -6,8 +6,8 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { withCode } from "../helpers/diagnostics.js";
-import { readTheme } from "../helpers/theme.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { readTheme } from "../helpers/engine/theme.js";
 
 describe("a @shadow alias", () => {
 	it("is a var() of its target, declared in a later block too", () => {

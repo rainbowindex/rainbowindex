@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from "vitest";
 import { styledClassNames } from "../../src/editor/styled-classes.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
 
 const styled = (css: string): string[] => [...styledClassNames(css)].sort();
 

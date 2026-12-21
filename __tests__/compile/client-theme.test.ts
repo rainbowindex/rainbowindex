@@ -17,13 +17,13 @@ import { cliContext } from "../../src/cli/context.js";
 import { applyPlan } from "../../src/cli/plan.js";
 import { planSnapshot } from "../../src/cli/generate-snapshot.js";
 import { clientTheme, readProjectEntry } from "../../src/compile/client-theme.js";
-import { forgetProjects, nodeReading } from "../../src/project/project.js";
-import { captureTerminal } from "../helpers/console.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { dependency } from "../helpers/package-layout.js";
-import { entry, testProject, write } from "../helpers/test-project.js";
-import { throwsDiagnostic } from "../helpers/diagnostics.js";
-import { configuredPlugin, unpluginSnapshot } from "../helpers/vite.js";
+import { nodeReading } from "../../src/project/node/project.js";
+import { captureTerminal } from "../helpers/kit/console.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { dependency } from "../helpers/fs/package-layout.js";
+import { entry, testProject, write } from "../helpers/fs/test-project.js";
+import { throwsDiagnostic } from "../helpers/kit/diagnostics.js";
+import { configuredPlugin, unpluginSnapshot } from "../helpers/engine/vite.js";
 
 let dir: string;
 
@@ -57,7 +57,6 @@ const out = captureTerminal();
 
 beforeEach(() => {
 	dir = testProject({}, { perTest: true });
-	forgetProjects();
 });
 
 describe("the client theme", () => {

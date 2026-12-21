@@ -11,7 +11,7 @@
  * host cannot answer differently. This module is the lint host's file access;
  * what it imports beside that is what `rainbowindex/editor` exports.
  *
- * One session is kept per project (project/project.ts), because a lint run
+ * One session is kept per project (project/node/project.ts), because a lint run
  * calls into it once per file and rebuilding the theme each time would dominate
  * the run. The project is read again when a file it rests on changes its mtime
  * — the entry, every file it imports, every config file an alias among those
@@ -21,14 +21,15 @@
  */
 
 import { createEditorSession, type EditorSession } from "../../editor/session.js";
-import { weakMemo } from "../../memo.js";
+import { getOrCreate } from "../../memo.js";
 import { findingsAbout } from "../../project/entry-findings.js";
 import {
 	KEPT_FOR_LINTING,
 	nodeReading,
 	type Project,
 	type ProjectReading,
-} from "../../project/project.js";
+	type ProjectShelf,
+} from "../../project/node/project.js";
 
 export interface ThemeSourceOptions {
 	/**
@@ -55,19 +56,29 @@ export interface ThemeSourceOptions {
  * Returning rather than throwing is the point: a rule that cannot find a theme
  * has nothing to say, and a linter run over a repository that does not use
  * Rainbow Index must stay silent rather than fail.
+ *
+ * The project is kept on the process's shelf unless `shelf` names another: the
+ * rules never pass one, and a test that asks as a new process would hands in a
+ * shelf of its own.
  */
 export function getProjectTheme(
 	options: ThemeSourceOptions & { readonly cwd: string },
+	shelf?: ProjectShelf,
 ): EditorSession | null {
 	// The Node reading every surface without a bundler's resolver reads
-	// through (project/project.ts), kept as a lint run wants it. `namedBy` is
+	// through (project/node/project.ts), kept as a lint run wants it. `namedBy` is
 	// read only beside a name, so it is passed whether or not one was given.
-	const reading = nodeReading(options.cwd, {
-		named: options.css,
-		namedBy: "the `css` option",
-		...KEPT_FOR_LINTING,
-	});
-	return sessionOf(reading.project())(reading);
+	const reading = nodeReading(
+		options.cwd,
+		{
+			named: options.css,
+			namedBy: "the `css` option",
+			...KEPT_FOR_LINTING,
+		},
+		shelf,
+	);
+	const project = reading.project();
+	return getOrCreate(sessions, project, () => sessionAt(project, reading.imports));
 }
 
 /**
@@ -84,13 +95,7 @@ export function getProjectTheme(
  * imports, so the session reads what the lookup read, and finds the project's own
  * selectors in the same files.
  */
-const sessionOf = weakMemo((project: Project) => {
-	let session: EditorSession | null | undefined;
-	return ({ imports }: ProjectReading): EditorSession | null => {
-		if (session === undefined) session = sessionAt(project, imports);
-		return session;
-	};
-});
+const sessions = new WeakMap<Project, EditorSession | null>();
 
 /** The session over `project`'s entry, its `@import`s followed through `imports`; null with no entry. */
 function sessionAt(project: Project, imports: ProjectReading["imports"]): EditorSession | null {

@@ -37,12 +37,11 @@
 import { flattenInputs } from "./inputs.js";
 import { OVERRIDES } from "./props.js";
 import {
-	currentReader,
-	defaultRiCache,
+	DEFAULT_PUBLICATION,
 	type MergeReader,
 	newRiCache,
+	type Publication,
 	type RiCache,
-	readerFor,
 } from "./published.js";
 import type { CompilationSnapshot } from "./snapshot.js";
 import { classParts } from "../vocabulary/class-parts.js";
@@ -222,7 +221,7 @@ function mergeFrom(inputs: ClassInput[], reader: MergeReader, cache: RiCache): s
  * ri('text-lg text-red-500')            // → 'text-lg text-red-500' (different properties)
  */
 export function ri(...inputs: ClassInput[]): string {
-	return mergeFrom(inputs, currentReader(), defaultRiCache);
+	return mergeFrom(inputs, DEFAULT_PUBLICATION.reader(), DEFAULT_PUBLICATION.cache);
 }
 
 /**
@@ -237,10 +236,35 @@ export function ri(...inputs: ClassInput[]): string {
  * ri('p-2 bg-red-500', 'p-4') // → 'bg-red-500 p-4'
  */
 export function createRi(snapshot?: CompilationSnapshot): (...inputs: ClassInput[]) => string {
-	const reader = readerFor(snapshot);
-	const cache = newRiCache();
+	return boundTo(DEFAULT_PUBLICATION.readerFor(snapshot));
+}
 
+/** An `ri()` reading through `reader` alone, with a cache of its own. */
+function boundTo(reader: MergeReader): (...inputs: ClassInput[]) => string {
+	const cache = newRiCache();
 	return function boundRi(...inputs: ClassInput[]): string {
 		return mergeFrom(inputs, reader, cache);
+	};
+}
+
+/** The default `ri()` and `createRi()` of one {@link Publication}. */
+export interface PublishedMerge {
+	readonly ri: typeof ri;
+	readonly createRi: typeof createRi;
+}
+
+/**
+ * {@link ri} and {@link createRi} as they read through `publication` rather
+ * than the process's: what a process that has published nothing merges with,
+ * for a test to hold without loading the module again.
+ *
+ *     const publication = createPublication();
+ *     const { ri } = mergeThrough(publication);
+ *     publication.publish(snapshot);
+ */
+export function mergeThrough(publication: Publication): PublishedMerge {
+	return {
+		ri: (...inputs) => mergeFrom(inputs, publication.reader(), publication.cache),
+		createRi: (snapshot) => boundTo(publication.readerFor(snapshot)),
 	};
 }

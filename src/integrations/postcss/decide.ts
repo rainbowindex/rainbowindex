@@ -14,8 +14,8 @@ import { hasRIActivation } from "../../directives/activation.js";
 import { findingsAbout } from "../../project/entry-findings.js";
 import { isEntry, scopeOf } from "../../project/entry-kind.js";
 import { type AnsweredLookup, answered, entrySheetOf } from "../../project/entry-lookup.js";
-import { canonicalPath } from "../../project/file-identity.js";
-import type { Project, ProjectReading } from "../../project/project.js";
+import { canonicalPath } from "../../project/node/file-identity.js";
+import type { Project, ProjectReading } from "../../project/node/project.js";
 import { readSession } from "../../project/read-session.js";
 import type { ImportResolver } from "../../project/resolver.js";
 import { type Stylesheet, stylesheetOf } from "../../project/stylesheet.js";
@@ -50,7 +50,7 @@ function reachOf(sheet: Stylesheet): { ours: boolean; unread: boolean } {
 
 /**
  * What one pass reads through, opened once per pass over the plugin's
- * reading (project/project.ts): the `@import` lookup it follows every import
+ * reading (project/node/project.ts): the `@import` lookup it follows every import
  * with — the gate, the kind, the entry lookup, the theme a referencing file
  * expands against, the imports it inlines — the project when a step asks
  * about it, and the stylesheets it has read by text. The pass's session
@@ -113,7 +113,7 @@ export function passOf(reading: ProjectReading): Pass {
 export interface Input {
 	/**
 	 * The file, spelled the one way the model compares paths
-	 * (project/file-identity.ts), or undefined for input from nowhere. This is
+	 * (project/node/file-identity.ts), or undefined for input from nowhere. This is
 	 * one side of the relation the kind decision asks about, and the entry
 	 * lookup's answer and the import resolver's are the others. A tree that
 	 * reaches here through a symlinked folder, or a component imported as

@@ -6,8 +6,8 @@
 
 import { describe, expect, it } from "vitest";
 import { isExcludedInline, parseSource } from "../../src/directives/source.js";
-import { hearing } from "../helpers/diagnostics.js";
-import { readTheme } from "../helpers/theme.js";
+import { hearing } from "../helpers/kit/diagnostics.js";
+import { readTheme } from "../helpers/engine/theme.js";
 
 /** `@source <prelude>;` as its parser reads it, and what it reported. */
 function sourceOf(prelude: string) {

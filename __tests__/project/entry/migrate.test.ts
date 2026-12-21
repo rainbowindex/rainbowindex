@@ -5,8 +5,8 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { throwsDiagnostic } from "../../helpers/diagnostics.js";
-import { write } from "../../helpers/test-project.js";
+import { throwsDiagnostic } from "../../helpers/kit/diagnostics.js";
+import { write } from "../../helpers/fs/test-project.js";
 import { projectSuite, TAILWIND, ZEBRA_THEME } from "./surfaces.js";
 
 const { root, out, command } = projectSuite();

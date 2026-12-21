@@ -30,7 +30,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { type Hit, holdKnown } from "../helpers/policy.js";
+import { type Hit, holdKnown } from "../helpers/checkout/policy.js";
 import {
 	actions,
 	type Entry,

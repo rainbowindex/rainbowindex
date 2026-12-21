@@ -1,12 +1,14 @@
 // @ts-check
 
 /**
- * The claim tables' model: how the engine is read for what a class emits, the
- * surface it is probed on, what a ledger entry does to a claim, how a stale
+ * The claim tables' model: the theme a table is probed under, what a class
+ * claims of what it emits, what a ledger entry does to a claim, how a stale
  * entry is caught, and how a table is written out. `generate-claims.mjs`
- * derives both tables through it, and the slot readers are read off the same
- * probe surface. What an entry allows a claim to differ by is
- * {@link allowanceOf}, read off the same effects the tables are written with.
+ * derives both tables through it. The surface a class is probed on, and what a
+ * probe emits, are the engine's (utilities/probe.ts), which the slot readers
+ * and the cascade's property groups read too. What an entry allows a claim to
+ * differ by is {@link allowanceOf}, read off the same effects the tables are
+ * written with.
  */
 
 import { readFileSync } from "node:fs";
@@ -15,11 +17,7 @@ import { join } from "node:path";
 // that imports this runs with `./engine.mjs` preloaded, which resolves them.
 import { analyzeProjectCSS } from "../../src/compile/analyze.js";
 import { encodeClaimGroup, namespacedClaim, readPrefixKey } from "../../src/merge/claim-codec.js";
-import { DISCARD } from "../../src/report.js";
-import { BARE_VALUE, joinRoot } from "../../src/utilities/build.js";
-import { FAMILY_PROBE_VALUES } from "../../src/utilities/custom-probes.js";
-import { resolveUtility } from "../../src/utilities/index.js";
-import { parseUtility } from "../../src/utilities/parser.js";
+import { declarationsOf, PROBE_THEME_CSS } from "../../src/utilities/probe.js";
 import { wrapComment, wrapDocComment } from "./layout.mjs";
 import { ROOT } from "./repo.mjs";
 
@@ -93,74 +91,29 @@ export const claimTheme = (themeCss) => analyzeProjectCSS(themeCss).theme;
 
 /**
  * The theme every root is probed under: the Tailwind preset, which names every
- * scale a reading can need — sizes, weights, shadows and radii with a DEFAULT,
- * colours — plus a fluid range, so the fluid roots emit. Read when asked, so
- * importing this reads nothing.
+ * scale a reading can need, with the probe theme's fluid range
+ * (`PROBE_THEME_CSS`, utilities/probe.ts). Read when asked, so importing this
+ * reads nothing.
  */
 export const probeTheme = () =>
 	claimTheme(`${readFileSync(join(ROOT, "src/styles/tailwind.css"), "utf8")}
-@fluid { min: 20rem; max: 80rem; }
-@fluid card { min: 20rem; max: 60rem; }
-`);
-
-/**
- * The arbitrary values every root is probed with, besides the engine's own
- * family probes: each spelling of an arbitrary value a family reads, and a
- * reading can be told apart by. None carries a `/modifier`, which changes what
- * a value emits (an alpha slot beside a shadow), not what it is claimed by: a
- * generator that reads one adds it.
- */
-const ARBITRARY_SHAPES = [
-	"[3px]",
-	"[50%]",
-	"[1.5]",
-	"[45deg]",
-	"[red]",
-	"[#fff]",
-	"[rgb(0_0_0)]",
-	"[var(--x)]",
-	"(--x)",
-	"[color:var(--x)]",
-	"(color:--x)",
-	"[length:var(--x)]",
-	"(length:--x)",
-	"[number:2]",
-	"[percentage:50%]",
-	"[url(/a.png)]",
-	"[image:url(/a.png)]",
-	"[linear-gradient(red,blue)]",
-	"[family-name:Inter]",
-	"['Inter',_serif]",
-	"[0_1px_2px_red]",
-	"[circle_at_top]",
-	"[50%_30%]",
-	"[to_bottom]",
-	"[auto]",
-];
-
-/**
- * The classes a root is probed by: the bare root, and the root under each family
- * probe and each arbitrary shape. A generator adds its own spellings on top.
- *
- * @param {string} root
- * @returns {string[]}
- */
-export const rootProbes = (root) =>
-	[BARE_VALUE, ...FAMILY_PROBE_VALUES, ...ARBITRARY_SHAPES].map((value) => joinRoot(root, value));
+${PROBE_THEME_CSS}`);
 
 /**
  * The properties a class emits, in emission order, without repeats; null when
  * it compiles to nothing.
+ *
+ * The top-level declarations only (`declarationsOf`, utilities/probe.ts, says
+ * why): a claim is what the class sets on the element it is written on.
  *
  * @param {ReturnType<typeof claimTheme>} theme
  * @param {string} name
  * @returns {string[] | null}
  */
 export function emittedProperties(theme, name) {
-	// The engine's own answer, which a generator writes rather than restating.
-	const result = resolveUtility(parseUtility(name), theme, DISCARD);
-	if (!result || result.declarations.length === 0) return null;
-	return [...new Set(result.declarations.map((d) => d.property))];
+	const declarations = declarationsOf(theme, name, { nested: false });
+	if (declarations === null || declarations.length === 0) return null;
+	return [...new Set(declarations.map((d) => d.property))];
 }
 
 /**

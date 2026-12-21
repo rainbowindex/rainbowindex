@@ -10,10 +10,10 @@ import { describe, expect, it } from "vitest";
 import { type CascadeKey, compareCascadeKeys } from "../../src/cascade/ordering.js";
 import { resolveVariant } from "../../src/cascade/variants.js";
 import { compileCustomVariant } from "../../src/cascade/variants/custom.js";
-import { cascadeKeyOf, wrapperSelector } from "../helpers/cascade.js";
-import { expectAscending } from "../helpers/order.js";
-import { compileClasses } from "../helpers/rules.js";
-import { readTheme, shippedDefaults, withFixtures } from "../helpers/theme.js";
+import { cascadeKeyOf, wrapperSelector } from "../helpers/engine/cascade.js";
+import { expectAscending } from "../helpers/kit/order.js";
+import { compileClasses } from "../helpers/engine/rules.js";
+import { readTheme, shippedDefaults, withFixtures } from "../helpers/engine/theme.js";
 
 const theme = shippedDefaults();
 

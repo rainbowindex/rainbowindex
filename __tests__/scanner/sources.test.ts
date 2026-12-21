@@ -16,12 +16,13 @@ import {
 import { discoverPackageSafelistSources } from "../../src/scanner/package-discovery.js";
 import { compareCodeUnits } from "../../src/text.js";
 import type { SourceDirective } from "../../src/theme/resolved-theme.js";
-import { PATH_DATA, pastLineLimit } from "../helpers/candidates.js";
-import { codesOf, withCode } from "../helpers/diagnostics.js";
-import { consumer, dependency } from "../helpers/package-layout.js";
-import { entry, testProject, write } from "../helpers/test-project.js";
-import { readTheme } from "../helpers/theme.js";
+import { PATH_DATA, pastLineLimit } from "../helpers/engine/candidates.js";
+import { codesOf, withCode } from "../helpers/kit/diagnostics.js";
+import { consumer, dependency } from "../helpers/fs/package-layout.js";
+import { entry, testProject, write } from "../helpers/fs/test-project.js";
+import { readTheme } from "../helpers/engine/theme.js";
 import { scanProject } from "./project-scan.js";
+import { rows } from "../helpers/kit/rows.js";
 
 /** A `@source` glob, as `globSource` builds one, or its `not` form. */
 const glob = (pattern: string, negated = false): SourceDirective =>
@@ -84,23 +85,35 @@ describe("the default patterns", () => {
 		);
 	});
 
-	test("name the files a dev server recompiles on", () => {
+	describe("name the files a dev server recompiles on", () => {
 		// `.astro` is one: that is what makes the dev server recompile on save
 		// rather than waiting for the CSS entry to change.
-		for (const file of ["/tmp/src/App.tsx", "/tmp/src/App.vue", "/tmp/src/page.astro"]) {
-			expect(isSourceFile(file), file).toBe(true);
-		}
-		expect(isSourceFile("/tmp/src/index.php")).toBe(false);
+		rows(
+			{
+				"/tmp/src/App.tsx": true,
+				"/tmp/src/App.vue": true,
+				"/tmp/src/page.astro": true,
+				"/tmp/src/index.php": false,
+			},
+			(file, recompiles) => {
+				expect(isSourceFile(file), file).toBe(recompiles);
+			},
+		);
 	});
 
-	test.each([
-		["inline classes", [inline("underline", "text-red-500")]],
-		["a negated glob", [glob("app/**/*", true)]],
-	])("stay in force beside %s, which names no files to read", async (_case, sources) => {
-		const root = testProject(PROJECT);
-		const files = await listed(sources, root);
-		expect(files).toContain("src/page.tsx");
-		expect(files.some((file) => file.startsWith("app/"))).toBe(false);
+	describe("stay in force beside what names no files to read", () => {
+		rows(
+			{
+				"inline classes": [inline("underline", "text-red-500")],
+				"a negated glob": [glob("app/**/*", true)],
+			},
+			async (_case, sources) => {
+				const root = testProject(PROJECT);
+				const files = await listed(sources, root);
+				expect(files).toContain("src/page.tsx");
+				expect(files.some((file) => file.startsWith("app/"))).toBe(false);
+			},
+		);
 	});
 });
 
@@ -160,16 +173,21 @@ describe("an @source glob", () => {
 		expect([...classes]).toEqual(expect.arrayContaining(["p-4", "stroke-cap-round"]));
 	});
 
-	test("that matches nothing is RI-1401, inline classes or not", async () => {
-		const root = testProject();
-		for (const sources of [
-			[glob("nonexistent/**/*.tsx")],
-			[inline("flex"), glob("missing/**/*.tsx")],
-		]) {
-			const { codes } = await scanProject(root, sources);
-			expect(codes).toEqual(["RI-1401"]);
-		}
-		expect((await scanProject(root, [glob("nonexistent/**/*.tsx")])).classes.size).toBe(0);
+	describe("that matches nothing is RI-1401, inline classes or not", () => {
+		rows(
+			{
+				alone: [glob("nonexistent/**/*.tsx")],
+				"beside inline classes": [inline("flex"), glob("missing/**/*.tsx")],
+			},
+			async (_case, sources) => {
+				const { codes } = await scanProject(testProject(), sources);
+				expect(codes).toEqual(["RI-1401"]);
+			},
+		);
+	});
+
+	test("that matches nothing reads no class", async () => {
+		expect((await scanProject(testProject(), [glob("nonexistent/**/*.tsx")])).classes.size).toBe(0);
 	});
 });
 
@@ -286,7 +304,7 @@ describe("the dependency globs", () => {
 		expect(resolved.files).toContain(join(root, "node_modules/lib/out/library.mjs"));
 	});
 
-	test("read a dependency whose install path holds glob syntax", async () => {
+	describe("read a dependency whose install path holds glob syntax", () => {
 		// The dependency root is a filesystem path, and it becomes part of a glob.
 		// Unescaped, `Dropbox (Personal)` or `site [v2]` in any parent directory
 		// was read as pattern syntax: the glob matched nothing, the consumer's own
@@ -302,23 +320,21 @@ describe("the dependency globs", () => {
 			"@(v)",
 			"+(w)",
 		];
-		const root = testProject(
-			Object.assign(
-				{},
-				...names.map((name) => ({
+		rows(
+			names.map((name) => [name, name] as const),
+			async (_name, name) => {
+				const root = testProject({
 					...consumer({ "ui-lib": "1.0.0" }, { at: `${name}/app` }),
 					[`${name}/app/src/App.tsx`]: `export const A = () => <div className="p-4" />;`,
 					...dependency("ui-lib", ["./dist/**/*.js"], {
 						at: `${name}/app`,
 						files: { "dist/index.js": `safelist("grid-cols-3 gap-4");` },
 					}),
-				})),
-			),
+				});
+				const { classes, codes } = await scanProject(join(root, name, "app"));
+				expect(codes, name).toEqual([]);
+				expect([...classes], name).toEqual(expect.arrayContaining(["p-4", "grid-cols-3", "gap-4"]));
+			},
 		);
-		for (const name of names) {
-			const { classes, codes } = await scanProject(join(root, name, "app"));
-			expect(codes, name).toEqual([]);
-			expect([...classes], name).toEqual(expect.arrayContaining(["p-4", "grid-cols-3", "gap-4"]));
-		}
 	});
 });

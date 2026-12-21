@@ -9,7 +9,7 @@
  * (project/tsconfig.ts). `baseUrl` alone maps nothing: CSS tooling, and every
  * bundler this runs beside, reads a bare specifier as a package.
  *
- * IO-free, so the Node resolver and an editor host share one reader. What was
+ * The Node resolver and an editor host share this one reader. What was
  * read is kept per instance, by the config a lookup started from, until a file
  * it rests on changes its stamp (project/stamps.ts).
  */

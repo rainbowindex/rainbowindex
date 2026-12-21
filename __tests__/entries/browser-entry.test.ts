@@ -13,9 +13,9 @@ import browserDefault, {
 	safelist,
 	serializeSnapshot,
 } from "../../src/entries/browser.js";
-import { consoleFromHere } from "../helpers/console.js";
-import { throwsDiagnostic } from "../helpers/diagnostics.js";
-import { publishEmptyAfterEach, snapshotOf } from "../helpers/merge.js";
+import { consoleFromHere } from "../helpers/kit/console.js";
+import { throwsDiagnostic } from "../helpers/kit/diagnostics.js";
+import { publishEmptyAfterEach, snapshotOf } from "../helpers/engine/merge.js";
 
 describe("rainbowindex/browser entry", () => {
 	test("re-exports the client-safe surface", () => {

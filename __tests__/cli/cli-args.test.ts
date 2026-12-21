@@ -12,13 +12,13 @@ import { parseArgs } from "../../src/cli/args.js";
 import { COMMANDS } from "../../src/cli/commands.js";
 import { printHelp } from "../../src/cli/help.js";
 import { escapeRegExp } from "../../src/text.js";
-import { captureCommands, parsed, SUBCOMMANDS } from "../helpers/cli.js";
-import { expectRules } from "../helpers/compiled-css.js";
-import { captureConsole, consoleFromHere } from "../helpers/console.js";
-import { throwsDiagnostic } from "../helpers/diagnostics.js";
-import { eventually } from "../helpers/eventually.js";
-import { readRepoFile } from "../helpers/repo.js";
-import { entry, read, testProject } from "../helpers/test-project.js";
+import { captureCommands, parsed, SUBCOMMANDS } from "../helpers/engine/cli.js";
+import { expectRules } from "../helpers/engine/compiled-css.js";
+import { captureConsole, consoleFromHere } from "../helpers/kit/console.js";
+import { throwsDiagnostic } from "../helpers/kit/diagnostics.js";
+import { eventually } from "../helpers/kit/eventually.js";
+import { readRepoFile } from "../helpers/checkout/repo.js";
+import { entry, read, testProject } from "../helpers/fs/test-project.js";
 
 /** A project `build` compiles one class out of. */
 const PROJECT = {

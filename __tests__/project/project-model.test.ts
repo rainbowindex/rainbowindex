@@ -1,6 +1,6 @@
 /**
  * The project model: a project's entry, and everything read to find it, read
- * once per change rather than once per question (src/project/project.ts).
+ * once per change rather than once per question (src/project/node/project.ts).
  *
  * What is counted here is the one thing that proves the reads are shared: how
  * often the plugin reads each stylesheet off disk over a run of passes — the
@@ -16,12 +16,12 @@ import {
 	KEPT_FOR_LINTING,
 	nodeReading,
 	type ProjectOptions,
-} from "../../src/project/project.js";
-import { createNodeImportResolver } from "../../src/project/resolve-import.js";
-import { entryPathOf } from "../helpers/entry.js";
-import { ADMIN_COLOR, BRAND_COLOR } from "../helpers/fixture-css.js";
-import { runPostcss } from "../helpers/postcss.js";
-import { entry, rewrite, testProject, write } from "../helpers/test-project.js";
+} from "../../src/project/node/project.js";
+import { createNodeImportResolver } from "../../src/project/node/resolve-import.js";
+import { entryPathOf } from "../helpers/engine/entry.js";
+import { ADMIN_COLOR, BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { runPostcss } from "../helpers/engine/postcss.js";
+import { entry, rewrite, perTestProject, write } from "../helpers/fs/test-project.js";
 
 vi.mock("node:fs", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("node:fs")>();
@@ -31,10 +31,7 @@ vi.mock("node:fs", async (importOriginal) => {
 /** The disk as the test reads it, which the counts leave out. */
 const disk = await vi.importActual<typeof import("node:fs")>("node:fs");
 
-let dir: string;
-beforeEach(() => {
-	dir = testProject({}, { perTest: true });
-});
+const dir = perTestProject();
 
 /** How many times the plugin read each stylesheet off disk since the last call, by file name. */
 function readsSinceLast(): Record<string, number> {
@@ -49,18 +46,18 @@ function readsSinceLast(): Record<string, number> {
 
 /** One PostCSS pass over `rel`, handed over as a bundler hands it: the file's text. */
 async function pass(rel: string): Promise<string> {
-	const from = join(dir, rel);
-	return (await runPostcss(disk.readFileSync(from, "utf8"), { cwd: dir, from })).css;
+	const from = join(dir(), rel);
+	return (await runPostcss(disk.readFileSync(from, "utf8"), { cwd: dir(), from })).css;
 }
 
 describe("a PostCSS run reads each stylesheet once per change", () => {
 	beforeEach(() => {
-		write(dir, "src/index.css", entry('@import "./tokens.css";\nh1 {\n\tmargin: 0;\n}\n'));
-		write(dir, "src/tokens.css", BRAND_COLOR);
-		write(dir, "src/shared.css", ".shared {\n\tcolor: red;\n}\n");
+		write(dir(), "src/index.css", entry('@import "./tokens.css";\nh1 {\n\tmargin: 0;\n}\n'));
+		write(dir(), "src/tokens.css", BRAND_COLOR);
+		write(dir(), "src/shared.css", ".shared {\n\tcolor: red;\n}\n");
 		for (const name of ["a", "b", "c"]) {
 			write(
-				dir,
+				dir(),
 				`src/${name}.module.css`,
 				`@import "./shared.css";\n.${name} {\n\t@apply bg-brand-500;\n}\n`,
 			);
@@ -93,7 +90,7 @@ describe("a PostCSS run reads each stylesheet once per change", () => {
 		const before = brand(await pass("src/b.module.css"));
 		expect(readsSinceLast()).toEqual({ "shared.css": 1 });
 
-		rewrite(dir, "src/tokens.css", "@color {\n\tbrand: 0.2 20;\n}\n");
+		rewrite(dir(), "src/tokens.css", "@color {\n\tbrand: 0.2 20;\n}\n");
 		const after = brand(await pass("src/c.module.css"));
 		expect(after).toBeDefined();
 		expect(after, "the edited token reaches the next pass").not.toBe(before);
@@ -102,11 +99,11 @@ describe("a PostCSS run reads each stylesheet once per change", () => {
 });
 
 describe("the project a reading opens", () => {
-	/** The project the Node reading of `dir` opens with `options`. */
-	const opened = (options?: ProjectOptions) => nodeReading(dir, options).project();
+	/** The project the Node reading of the test's project opens with `options`. */
+	const opened = (options?: ProjectOptions) => nodeReading(dir(), options).project();
 
 	it("is the same project while nothing it read changed", () => {
-		write(dir, "src/index.css", BRAND_COLOR);
+		write(dir(), "src/index.css", BRAND_COLOR);
 		expect(opened()).toBe(opened());
 	});
 
@@ -114,38 +111,38 @@ describe("the project a reading opens", () => {
 		// The resolver is part of what was asked, and only its owner knows how
 		// long its answers stay valid — so the model keeps nothing, each held
 		// reading reads its own, and the Node path beside it is kept as before.
-		write(dir, "src/index.css", BRAND_COLOR);
-		const imports = createNodeImportResolver({ cwd: dir });
-		const first = heldReading(dir, imports).project();
-		expect(entryPathOf(first.lookup)).toBe(join(dir, "src/index.css"));
-		expect(heldReading(dir, imports).project()).not.toBe(first);
+		write(dir(), "src/index.css", BRAND_COLOR);
+		const imports = createNodeImportResolver({ cwd: dir() });
+		const first = heldReading(dir(), imports).project();
+		expect(entryPathOf(first.lookup)).toBe(join(dir(), "src/index.css"));
+		expect(heldReading(dir(), imports).project()).not.toBe(first);
 		expect(opened()).toBe(opened());
 	});
 
 	it("sees an entry written on a candidate path it probed and found empty", () => {
-		write(dir, "lib/styles/main.css", BRAND_COLOR);
-		expect(entryPathOf(opened().lookup)).toBe(join(dir, "lib/styles/main.css"));
-		write(dir, "src/index.css", ADMIN_COLOR);
-		expect(entryPathOf(opened().lookup)).toBe(join(dir, "src/index.css"));
+		write(dir(), "lib/styles/main.css", BRAND_COLOR);
+		expect(entryPathOf(opened().lookup)).toBe(join(dir(), "lib/styles/main.css"));
+		write(dir(), "src/index.css", ADMIN_COLOR);
+		expect(entryPathOf(opened().lookup)).toBe(join(dir(), "src/index.css"));
 	});
 
 	it("sees a stylesheet written where the walk found none — unless it stamps no folder, as the lint rules do", () => {
-		write(dir, "lib/styles/main.css", BRAND_COLOR);
-		expect(entryPathOf(opened().lookup)).toBe(join(dir, "lib/styles/main.css"));
+		write(dir(), "lib/styles/main.css", BRAND_COLOR);
+		expect(entryPathOf(opened().lookup)).toBe(join(dir(), "lib/styles/main.css"));
 		expect(entryPathOf(opened({ stampFolders: false }).lookup)).toBe(
-			join(dir, "lib/styles/main.css"),
+			join(dir(), "lib/styles/main.css"),
 		);
 
 		// A folder the walk reads first, holding an entry of its own.
-		write(dir, "app/theme.css", ADMIN_COLOR);
-		expect(entryPathOf(opened().lookup)).toBe(join(dir, "app/theme.css"));
+		write(dir(), "app/theme.css", ADMIN_COLOR);
+		expect(entryPathOf(opened().lookup)).toBe(join(dir(), "app/theme.css"));
 		expect(entryPathOf(opened({ stampFolders: false }).lookup)).toBe(
-			join(dir, "lib/styles/main.css"),
+			join(dir(), "lib/styles/main.css"),
 		);
 	});
 
 	it("keeps an answer resting on a package nothing provides only when told to", () => {
-		write(dir, "src/index.css", `@import "not-installed/theme.css";\n${BRAND_COLOR}`);
+		write(dir(), "src/index.css", `@import "not-installed/theme.css";\n${BRAND_COLOR}`);
 		// Stamping no folder is not keeping a miss: the two are separate decisions.
 		expect(opened({ stampFolders: false })).not.toBe(opened({ stampFolders: false }));
 		const kept = opened({ keepPackageMisses: true });
@@ -154,7 +151,7 @@ describe("the project a reading opens", () => {
 	});
 
 	it("is read again each time when a stylesheet names a package nothing provides", () => {
-		write(dir, "src/index.css", `@import "not-installed/theme.css";\n${BRAND_COLOR}`);
+		write(dir(), "src/index.css", `@import "not-installed/theme.css";\n${BRAND_COLOR}`);
 		// Installing the package changes the answer, and no stamp would see it.
 		expect(opened()).not.toBe(opened());
 	});

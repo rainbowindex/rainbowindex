@@ -11,9 +11,9 @@
 import * as fs from "node:fs";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { entryOnDisk } from "../helpers/entry.js";
-import { ADMIN_COLOR, BRAND_THEME } from "../helpers/fixture-css.js";
-import { testProject } from "../helpers/test-project.js";
+import { entryOnDisk } from "../helpers/engine/entry.js";
+import { ADMIN_COLOR, BRAND_THEME } from "../helpers/fixtures/fixture-css.js";
+import { testProject } from "../helpers/fs/test-project.js";
 
 vi.mock("../../src/runtime.js", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../src/runtime.js")>()),

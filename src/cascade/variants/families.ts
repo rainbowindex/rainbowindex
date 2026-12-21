@@ -11,8 +11,9 @@ import {
 	relationalOrder,
 	UNKNOWN_VARIANT_ORDER,
 	type VariantOrder,
-	weightOrder,
 } from "../ordering.js";
+import { rankedOrder } from "../variant-tiers.js";
+import type { RankedName } from "../variant-tiers.js";
 import type { ResolvedVariant, VariantWrapper } from "../wrappers.js";
 import {
 	atRuleParts,
@@ -54,10 +55,11 @@ export interface PrefixFamily {
 }
 
 /**
- * Where a compounding family's variants sort: all at one weight, or in one of
- * the relational blocks, each by the order of the variant it compounds.
+ * Where a compounding family's variants sort: all at its prefix's one place in
+ * `VARIANT_TIERS`, or in one of the relational blocks, each by the order of the
+ * variant it compounds.
  */
-type CompoundRank = { readonly weight: number } | { readonly block: RelationalBlock };
+type CompoundRank = { readonly ranked: RankedName } | { readonly block: RelationalBlock };
 
 /**
  * The two forms a compounding prefix takes, each the wrapper it writes, what
@@ -74,13 +76,13 @@ interface CompoundForms {
 }
 
 /**
- * The order of a variant of a compounding family: its weight, or its block
- * followed by the order of the variant it compounds — `inner`, or none for a
+ * The order of a variant of a compounding family: its prefix's place, or its
+ * block followed by the order of the variant it compounds — `inner`, or none for a
  * bracket, whose selector has no order of its own and sorts with the unknowns.
  */
 function compoundOrder(rank: CompoundRank, inner: VariantOrder | null): VariantOrder {
-	return "weight" in rank
-		? weightOrder(rank.weight)
+	return "ranked" in rank
+		? rankedOrder(rank.ranked)
 		: relationalOrder(rank.block, inner ?? UNKNOWN_VARIANT_ORDER);
 }
 
@@ -241,13 +243,8 @@ function quoteAttributeValue(selector: string): string {
  * `data-[level=2]`, is quoted for the same reason: a browser drops
  * `[data-level=2]`, and the whole rule with it.
  */
-function attribute(
-	prefix: "data" | "aria",
-	weight: number,
-	booleanValue: string,
-	pattern: string,
-): PrefixFamily {
-	const order = weightOrder(weight);
+function attribute(prefix: "data" | "aria", booleanValue: string, pattern: string): PrefixFamily {
+	const order = rankedOrder(`${prefix}-`);
 	return {
 		prefix: `${prefix}-`,
 		pattern,
@@ -264,24 +261,17 @@ function attribute(
 	};
 }
 
-/** The weight of each `nth-` pseudo-class, one per spelling. */
-const NTH_WEIGHTS = {
-	"nth-child": 330,
-	"nth-last-child": 331,
-	"nth-of-type": 332,
-	"nth-last-of-type": 333,
-} as const;
-
 /**
  * The four `nth-` spellings, by what follows `nth-` — checked longest-first so
- * `nth-[…]` doesn't shadow `nth-of-type-[…]`. Each weighs what its pseudo-class
- * does in {@link NTH_WEIGHTS}.
+ * `nth-[…]` doesn't shadow `nth-of-type-[…]` — each with its pseudo-class and
+ * its place: `VARIANT_TIERS` ranks each spelling's whole prefix
+ * (`nth-of-type-`) on its own, in Tailwind's order of the four pseudo-classes.
  */
-const NTH_VARIANTS: ReadonlyArray<readonly [infix: string, pseudo: keyof typeof NTH_WEIGHTS]> = [
-	["last-of-type-", "nth-last-of-type"],
-	["of-type-", "nth-of-type"],
-	["last-", "nth-last-child"],
-	["", "nth-child"],
+const NTH_VARIANTS: ReadonlyArray<readonly [infix: string, pseudo: string, order: VariantOrder]> = [
+	["last-of-type-", "nth-last-of-type", rankedOrder("nth-last-of-type-")],
+	["of-type-", "nth-of-type", rankedOrder("nth-of-type-")],
+	["last-", "nth-last-child", rankedOrder("nth-last-")],
+	["", "nth-child", rankedOrder("nth-")],
 ];
 
 /** What `:nth-*()` takes, as a bracket writes it: `odd`, `even`, or an An+B expression. */
@@ -292,9 +282,8 @@ const NTH_EXPRESSION_RE = new RegExp(String.raw`^(odd|even|[-+\dn${CSS_WHITESPAC
  * the bare shorthand for a literal position: `nth-3`, `nth-of-type-2`.
  */
 function resolveNth(rest: string): ResolvedVariant | null {
-	for (const [infix, pseudo] of NTH_VARIANTS) {
+	for (const [infix, pseudo, order] of NTH_VARIANTS) {
 		if (!rest.startsWith(infix)) continue;
-		const order = weightOrder(NTH_WEIGHTS[pseudo]);
 		const arg = rest.slice(infix.length);
 		if (isBracketed(arg)) {
 			const expression = trimCSSWhitespace(arg.slice(1, -1));
@@ -311,9 +300,6 @@ function resolveNth(rest: string): ResolvedVariant | null {
 	return null;
 }
 
-/** Where `supports-` sorts: last of tier 3. */
-const SUPPORTS_WEIGHT = 334;
-
 /** `supports-[condition]`: an `@supports` around the rule. The condition is
  *  held to the same text policy as a selector: it lands in a prelude, where a
  *  `;` or a brace would end the rule just the same. */
@@ -322,7 +308,7 @@ function resolveSupports(rest: string): ResolvedVariant | null {
 	const condition = bracketSelectorText(rest);
 	if (condition === null) return null;
 	const atRule = `@supports ${condition.startsWith("(") ? condition : `(${condition})`}`;
-	return { wrapper: atRuleWrapper(atRule), order: weightOrder(SUPPORTS_WEIGHT) };
+	return { wrapper: atRuleWrapper(atRule), order: rankedOrder("supports-") };
 }
 
 /**
@@ -330,14 +316,15 @@ function resolveSupports(rest: string): ResolvedVariant | null {
  * here begins another, so at most one row answers a name and the order decides
  * nothing else.
  *
- * A family that weighs its variants takes tier 3's attribute and relational
- * tests, after `inert` (325, a fixed variant), in Tailwind 4.3.3's order: `in-`,
- * `has-`, `aria-`, `data-`, the four `nth-` spellings, `supports-`. `group-`,
- * `peer-` and `not-` take the order of what they compound (`relationalOrder`).
+ * Where a family's variants sort is its prefix's place in `VARIANT_TIERS`
+ * (cascade/variant-tiers.ts), not this list's order: every variant of `in-`,
+ * `has-`, `aria-`, `data-`, the four `nth-` spellings and `supports-` takes the
+ * one place its prefix holds, and `group-`, `peer-` and `not-` take the order
+ * of what they compound (`relationalOrder`).
  */
 export const PREFIX_FAMILIES: readonly PrefixFamily[] = [
-	attribute("data", 329, "", "data-{attr} or data-[attr=value] → [data-…]"),
-	attribute("aria", 328, '="true"', 'aria-{attr} → [aria-…="true"], or aria-[attr=value]'),
+	attribute("data", "", "data-{attr} or data-[attr=value] → [data-…]"),
+	attribute("aria", '="true"', 'aria-{attr} → [aria-…="true"], or aria-[attr=value]'),
 	relational("group", " &", "group-{pseudo} or group-[sel] → .group:… &"),
 	relational("peer", " ~ &", "peer-{pseudo} or peer-[sel] → .peer:… ~ &"),
 	// `in-`, `has-` and `not-` WRAP a selector rather than anchor on a marker, so
@@ -347,12 +334,12 @@ export const PREFIX_FAMILIES: readonly PrefixFamily[] = [
 	compound("in-", "in-[sel] → :where(sel) &", {
 		bracket: (selector) => authoredSelector(`:where(${subjectAsUniversal(selector)}) &`),
 		nested: (state) => authoredSelector(`:where(*${state}) &`),
-		rank: { weight: 326 },
+		rank: { ranked: "in-" },
 	}),
 	compound("has-", "has-[sel] → :has(sel)", {
 		bracket: (selector) => stateWrapper(`:has(${subjectAsUniversal(selector)})`),
 		nested: (state) => stateWrapper(`:has(${state})`),
-		rank: { weight: 327 },
+		rank: { ranked: "has-" },
 	}),
 	// A `not-` that names no state falls through to `@custom`, and then to
 	// RI-1004, rather than emitting an invalid pseudo-class like `:not(:hoover)`,

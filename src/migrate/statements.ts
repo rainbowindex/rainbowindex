@@ -13,6 +13,7 @@ import { commentsAbove, commentsIn, firstCode } from "../css/comments.js";
 import { isLeadingStatement } from "../css/imports.js";
 import { STYLESHEET } from "../css/lexer.js";
 import type { Lead, Reading, Splice, Statement } from "./model.js";
+import { spliceSpans, type TextSpan } from "../text.js";
 
 function readLead(input: string, rules: readonly AtRule[]): Lead {
 	const statements: AtRule[] = [];
@@ -107,7 +108,7 @@ export function removeStatement(reading: Reading, statement: Statement): void {
  * statement leaves no blank line behind, and a second run grows none.
  */
 export function splice(css: string, splices: readonly Splice[], from = 0, to = css.length): string {
-	let out = "";
+	const spans: TextSpan[] = [];
 	let at = from;
 	const ordered = [...splices].sort((a, b) => a.start - b.start || b.end - a.end);
 	for (const { start, end, text } of ordered) {
@@ -128,8 +129,8 @@ export function splice(css: string, splices: readonly Splice[], from = 0, to = c
 				resume = lineEnd + 1;
 			}
 		}
-		out += css.slice(at, cut) + text;
+		spans.push({ start: cut, end: resume, text });
 		at = resume;
 	}
-	return out + css.slice(at, to);
+	return spliceSpans(css, spans, from, to);
 }

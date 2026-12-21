@@ -5,10 +5,10 @@
 
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { forgetProjects } from "../../../src/project/project.js";
-import { ruleIn } from "../../helpers/compiled-css.js";
-import { entryOnDisk, findCSSEntry } from "../../helpers/entry.js";
-import { read, write } from "../../helpers/test-project.js";
+import { createProjectShelf } from "../../../src/project/node/project.js";
+import { ruleIn } from "../../helpers/engine/compiled-css.js";
+import { entryOnDisk, findCSSEntry } from "../../helpers/engine/entry.js";
+import { read, write } from "../../helpers/fs/test-project.js";
 import { expectAnswers, projectSuite, ZEBRA_THEME } from "./surfaces.js";
 
 const { root, build, command, lintSession } = projectSuite();
@@ -53,8 +53,7 @@ describe("an entry no candidate path names", () => {
 		expect(findCSSEntry(root())).toBe(join(root(), "src/css/theme/main.css"));
 
 		// What a new process reads, rather than the walk the lookup above kept.
-		forgetProjects();
-		expectAnswers(lintSession(), "bg-zebra-500");
+		expectAnswers(lintSession(undefined, createProjectShelf()), "bg-zebra-500");
 	});
 
 	it("loses to a candidate path, which is probed first", async () => {

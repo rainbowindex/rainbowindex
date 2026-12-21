@@ -4,15 +4,16 @@
 
 import { resolve } from "node:path";
 import { glob } from "tinyglobby";
-import { compareCodeUnits } from "../text.js";
 import { type Diagnostic, diagnostic } from "../diagnostics.js";
-import type { SourceDirective } from "../theme/resolved-theme.js";
 import { errorMessage, withTimeout } from "../io.js";
 import { DEPENDENCY_FOLDER, UNWALKED_FOLDERS } from "../project/folders.js";
-import type { Report } from "../report.js";
+import { collect, type Report, replay } from "../report.js";
 import { DiagnosticSink } from "../sink.js";
-import { replay } from "./class-extraction.js";
+import { compareCodeUnits } from "../text.js";
+import type { SourceDirective } from "../theme/resolved-theme.js";
+import { replayScan } from "./class-extraction.js";
 import { validateGlobPattern, withoutDotSlash } from "./glob-utils.js";
+import { readSource } from "./read-source.js";
 import { discoverPackageSafelistSources } from "./package-discovery.js";
 import { type ScanCache, type ScanPlan, scanCacheFor } from "./scan-cache.js";
 import { DEFAULT_PATTERNS, folderGlob } from "./source-files.js";
@@ -100,8 +101,6 @@ function planScan(
 	cwd: string,
 	report: Report,
 ): ScanPatterns {
-	const projectPatterns: string[] = [];
-	const dependencyPatterns: string[] = [];
 	const excludes: string[] = [...FILE_EXCLUDES];
 	// Defaults kick in only when the USER hasn't supplied any positive @source
 	// globs. Dependency globs are additive — they must not suppress the
@@ -109,7 +108,10 @@ function planScan(
 	// outside any wrapped safelist()) vanish from the output the moment a
 	// single dependency advertises `safelistSources`.
 	const userGlobs = sources.some((s) => s.kind === "glob" && !s.negated);
-	if (!userGlobs) projectPatterns.push(...DEFAULT_PATTERNS);
+	const patterns: Record<ScanPass["role"], string[]> = {
+		project: userGlobs ? [] : [...DEFAULT_PATTERNS],
+		dependencies: [],
+	};
 
 	for (const src of sources) {
 		if (src.kind === "inline") continue;
@@ -122,30 +124,21 @@ function planScan(
 		if (src.negated) {
 			excludes.push(src.pattern);
 		} else if (withoutDotSlash(src.pattern).startsWith(`${DEPENDENCY_FOLDER}/`)) {
-			dependencyPatterns.push(src.pattern);
+			patterns.dependencies.push(src.pattern);
 		} else {
-			projectPatterns.push(src.pattern);
+			patterns.project.push(src.pattern);
 		}
 	}
-	dependencyPatterns.push(...dependencies);
+	patterns.dependencies.push(...dependencies);
 
-	const passes: ScanPass[] = [];
-	if (projectPatterns.length > 0) {
-		passes.push({
-			role: "project",
+	const passes = (["project", "dependencies"] as const)
+		.filter((role) => patterns[role].length > 0)
+		.map((role) => ({
+			role,
 			cwd,
-			patterns: projectPatterns,
-			ignore: [...folderExcludes("project"), ...excludes],
-		});
-	}
-	if (dependencyPatterns.length > 0) {
-		passes.push({
-			role: "dependencies",
-			cwd,
-			patterns: dependencyPatterns,
-			ignore: [...folderExcludes("dependencies"), ...excludes],
-		});
-	}
+			patterns: patterns[role],
+			ignore: [...folderExcludes(role), ...excludes],
+		}));
 	return { passes, userGlobs };
 }
 
@@ -323,7 +316,7 @@ async function scanSources(
 		// A dependency's dist is minified by design, and the long-line guard
 		// exists for exactly those files: its warning there is noise, where in
 		// the project's own sources it is the one trace of a class list lost.
-		replay(report, files[i], result, !listed.dependencyFiles.has(files[i]));
+		replayScan(report, files[i], result, !listed.dependencyFiles.has(files[i]));
 	}
 
 	// Classes are the expensive half, and unlike diagnostics they fold into an
@@ -343,7 +336,8 @@ async function scanSources(
  * debugging, identical patterns dedupe at glob expansion time, and identical
  * input produces byte-identical output on both surfaces.
  *
- * `report` is the compile's sink, which carries the entry's `ri-disable` codes.
+ * `report` is the entry's `classes` stage (compile/stages.ts), which ends in the
+ * compile's sink and so carries the entry's `ri-disable` codes.
  * Scan warnings (RI-14xx) report no position in the CSS, so the file-wide
  * comment is the only form that can reach them, and this is the funnel where
  * they enter a project's warnings.
@@ -356,6 +350,44 @@ export async function collectProjectClasses(
 	cache: ScanCache = scanCacheFor(cwd),
 ): Promise<ScannedClasses> {
 	const discovered = discoverPackageSafelistSources(cwd);
-	for (const found of discovered.diagnostics) report.report(found);
+	replay(discovered.diagnostics, report);
 	return scanSources([...themeSources, ...surfaceSources], discovered.globs, cwd, report, cache);
+}
+
+/** One source file a command read outside the build's scan: its text, and what reading it said. */
+export interface SourceRead {
+	readonly path: string;
+	/** Its text, or null for a file that could not be read (RI-1403, in {@link found}). */
+	readonly content: string | null;
+	/** What reading it said, for the caller to replay where the file is shown. */
+	readonly found: readonly Diagnostic[];
+}
+
+/**
+ * What the files a command's globs name hold, read in parallel and handed
+ * back sorted by path — the one pipeline the CLI's `scan` and `migrate` read
+ * sources through. `excludes` says which files a glob may name:
+ * - `"none"` — every match, `node_modules` included: `rainbowindex scan
+ *   node_modules/pkg/dist/*.js` inspects a dependency's safelist on purpose;
+ * - `"project"` — the build's own exclusions ({@link resolveSourceFilesAsync}),
+ *   so a command reads the files the build would. What resolving the globs
+ *   said (a rejected pattern) is the build's to report, and is not repeated.
+ */
+export async function readSourceFiles(
+	globs: readonly string[],
+	cwd: string,
+	{ excludes }: { readonly excludes: "none" | "project" },
+): Promise<SourceRead[]> {
+	const paths =
+		excludes === "none"
+			? [...new Set(await glob([...globs], { cwd }))]
+					.sort(compareCodeUnits)
+					.map((file) => resolve(cwd, file))
+			: (await resolveSourceFilesAsync(globs.map(globSource), cwd)).files;
+	return Promise.all(
+		paths.map(async (path) => {
+			const heard = collect();
+			return { path, content: await readSource(path, heard), found: heard.found };
+		}),
+	);
 }

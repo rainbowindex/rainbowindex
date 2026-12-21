@@ -6,7 +6,7 @@
 
 import { describe } from "vitest";
 import { SVG } from "../../src/utilities/svg.js";
-import { emits, everyStatic } from "../helpers/rows.js";
+import { emits, everyStatic } from "../helpers/engine/emits.js";
 
 describe("every static the family's table lists", () => {
 	everyStatic(SVG.statics ?? {});

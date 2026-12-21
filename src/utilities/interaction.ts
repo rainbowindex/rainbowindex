@@ -14,6 +14,10 @@ import { colorReading, type Family, ladderRows, type RootRow } from "./roots/typ
 const BREAK_VALUES = ["auto", "avoid", "all", "avoid-page", "page", "left", "right", "column"];
 const BREAK_INSIDE_VALUES = ["auto", "avoid", "avoid-page", "avoid-column"];
 
+/** The slot `snap-mandatory` and `snap-proximity` write, which the `snap-x`, `snap-y` and `snap-both` types read. */
+const SNAP_STRICTNESS_SLOT = "--ri-snap-strictness";
+const SNAP_STRICTNESS = `var(${SNAP_STRICTNESS_SLOT}, proximity)`;
+
 const INTERACTION_STATICS = staticTable([
 	{
 		root: "cursor",
@@ -98,12 +102,12 @@ const INTERACTION_STATICS = staticTable([
 		property: "scroll-snap-type",
 		values: {
 			none: "none",
-			x: "x var(--ri-snap-strictness, proximity)",
-			y: "y var(--ri-snap-strictness, proximity)",
-			both: "both var(--ri-snap-strictness, proximity)",
+			x: `x ${SNAP_STRICTNESS}`,
+			y: `y ${SNAP_STRICTNESS}`,
+			both: `both ${SNAP_STRICTNESS}`,
 		},
 	},
-	{ root: "snap", property: "--ri-snap-strictness", values: ["mandatory", "proximity"] },
+	{ root: "snap", property: SNAP_STRICTNESS_SLOT, values: ["mandatory", "proximity"] },
 	{
 		root: "snap",
 		property: "scroll-snap-align",
@@ -140,12 +144,16 @@ const INTERACTION_STATICS = staticTable([
 	},
 ]);
 
+/** The slots `scrollbar-thumb-*` and `scrollbar-track-*` write. */
+const SCROLLBAR_THUMB = "--ri-scrollbar-thumb";
+const SCROLLBAR_TRACK = "--ri-scrollbar-track";
+
 /** The `scrollbar-color` both slots feed. Fallbacks keep the declaration valid
  *  when only one slot is set; both must be colors — `auto` is invalid in the
  *  two-value form. */
 const SCROLLBAR_COLOR = fallbackSlots("scrollbar-color", [
-	["--ri-scrollbar-thumb", "currentColor"],
-	["--ri-scrollbar-track", "transparent"],
+	[SCROLLBAR_THUMB, "currentColor"],
+	[SCROLLBAR_TRACK, "transparent"],
 ]);
 
 /**
@@ -175,8 +183,8 @@ const INTERACTION_LADDERS = {
 export const INTERACTION: Family = {
 	rows: [
 		...ladderRows(INTERACTION_LADDERS),
-		scrollbarPart("scrollbar-thumb", "--ri-scrollbar-thumb"),
-		scrollbarPart("scrollbar-track", "--ri-scrollbar-track"),
+		scrollbarPart("scrollbar-thumb", SCROLLBAR_THUMB),
+		scrollbarPart("scrollbar-track", SCROLLBAR_TRACK),
 		// The input's placeholder text, not the input's own (color.ts, `colorInto`).
 		{
 			roots: ["placeholder"],

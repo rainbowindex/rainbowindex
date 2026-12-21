@@ -7,9 +7,9 @@
 import { describe, expect, test } from "vitest";
 import { analyzeMerge } from "../../src/merge/analyze.js";
 import { createRi } from "../../src/merge/index.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { snapshotOf } from "../helpers/merge.js";
-import { rows } from "../helpers/rows.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { snapshotOf } from "../helpers/engine/merge.js";
+import { rows } from "../helpers/kit/rows.js";
 
 /** The shipped defaults' snapshot: no colour, no type scale, no custom utility. */
 const shipped = snapshotOf();

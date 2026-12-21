@@ -11,8 +11,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { writeFileAtomic } from "../../src/cli/atomic-write.js";
 import { applyPlan, plan } from "../../src/cli/plan.js";
-import { captureCommands } from "../helpers/cli.js";
-import { read, testProject } from "../helpers/test-project.js";
+import { captureCommands } from "../helpers/engine/cli.js";
+import { read, testProject } from "../helpers/fs/test-project.js";
 
 const cli = captureCommands();
 

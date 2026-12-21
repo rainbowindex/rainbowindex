@@ -6,8 +6,8 @@
 
 import { describe, expect, it } from "vitest";
 import { decodePreset, encodePreset } from "../../src/project/preset.js";
-import { entry } from "../helpers/test-project.js";
-import { throwsDiagnostic } from "../helpers/diagnostics.js";
+import { entry } from "../helpers/fs/test-project.js";
+import { throwsDiagnostic } from "../helpers/kit/diagnostics.js";
 
 /** The theme a preset carries: an entry with a palette and a radius. */
 const STARTER_THEME = entry("@color { brand: 0.19 265; }\n@rounded { card: 12px; }\n");

@@ -29,12 +29,21 @@ import {
 	trimCSSWhitespace,
 } from "../css/whitespace.js";
 import { wholeCall } from "../css/calls.js";
-import { closingBrace, preludeEnd, stopsAt, VALUE_TEXT, walk } from "../css/lexer.js";
+import { blankCommentsAndStrings } from "../css/comments.js";
+import {
+	closingBrace,
+	DIRECTIVE_TEXT,
+	preludeEnd,
+	stopsAt,
+	VALUE_TEXT,
+	walk,
+} from "../css/lexer.js";
 import { CSS_NAME_CLASS } from "../css/names.js";
 import { startsWithNumber } from "../css/numbers.js";
 import { topLevelCSSWords } from "../css/top-level.js";
 import { type Diagnostic, diagnostic } from "../diagnostics.js";
 import type { Report } from "../report.js";
+import { spliceSpans } from "../text.js";
 import type { AnimationDefinition } from "../theme/resolved-theme.js";
 import { namedEntries, nestedBodyPolicy } from "./entries/policy.js";
 import { type BodyEntry, NESTED_ENTRIES, scanEntries } from "./entries/scan.js";
@@ -74,11 +83,25 @@ const KEYFRAMES_AT = { stops: stopsAt("{@") };
 /** A character that would continue an at-rule's name: `@keyframes-x` is another at-rule. */
 const NAME_CHAR_RE = new RegExp(CSS_NAME_CLASS, "u");
 
-/** An `animation` (or `animation-name`) declaration at any depth in a block, in any case. */
+/**
+ * An `animation` (or `animation-name`) declaration at any depth in a block, in
+ * any case. Asked of the block with its comments and strings blanked
+ * ({@link setsAnimation}), so one in either is none.
+ *
+ * Deliberately wider than the entry's own shorthand, which {@link parseNestedAnimation}
+ * reads from the block's top-level entries alone: this asks whether the author
+ * meant an animation at all — under `&:hover` or through `animation-name`
+ * included — to warn that a block with no keyframes animates nothing.
+ */
 const ANIMATION_DECL_RE = new RegExp(
 	`(^|[;{${CSS_WHITESPACE_CHARS}])animation(?:-name)?${CSS_WHITESPACE_CLASS}*:`,
 	"i",
 );
+
+/** Whether `block` declares an animation anywhere, as {@link ANIMATION_DECL_RE} reads one. */
+function setsAnimation(block: string): boolean {
+	return ANIMATION_DECL_RE.test(blankCommentsAndStrings(block, DIRECTIVE_TEXT));
+}
 
 const KEYFRAMES = "@keyframes";
 
@@ -147,13 +170,13 @@ function ownKeyframes(block: string): { rules: OwnKeyframes[]; rest: string } {
 		VALUE_TEXT,
 		KEYFRAMES_AT,
 	);
-	let rest = "";
-	let at = 0;
-	for (const rule of rules) {
-		rest += block.slice(at, rule.start);
-		at = rule.end;
-	}
-	return { rules, rest: rest + block.slice(at) };
+	return {
+		rules,
+		rest: spliceSpans(
+			block,
+			rules.map(({ start, end }) => ({ start, end, text: "" })),
+		),
+	};
 }
 
 /**
@@ -167,7 +190,7 @@ function ownKeyframes(block: string): { rules: OwnKeyframes[]; rest: string } {
  */
 export function claimsAnimationBlock(name: string, block: string, report: Report): boolean {
 	if (ownKeyframes(block).rules.length > 0) return true;
-	if (ANIMATION_DECL_RE.test(block)) {
+	if (setsAnimation(block)) {
 		report.report(
 			diagnostic(
 				"RI-1047",

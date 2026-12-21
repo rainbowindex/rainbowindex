@@ -4,18 +4,18 @@
  * keyword — and what a colour name inside a value refers to, in any script
  * and for the special colours.
  *
- * Most cases read one body on its own (helpers/directive-bodies.ts), as the
+ * Most cases read one body on its own (helpers/engine/directive-bodies.ts), as the
  * resolver reads it; the ones about the theme or about what a build writes
  * read the whole stylesheet.
  */
 
 import { describe, expect, it } from "vitest";
-import { withCode } from "../helpers/diagnostics.js";
-import { colorOf, parseColorBody } from "../helpers/directive-bodies.js";
-import { colorMix, colorVar } from "../helpers/emitted.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
-import { entry } from "../helpers/test-project.js";
-import { themeOf } from "../helpers/theme.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { colorOf, parseColorBody } from "../helpers/engine/directive-bodies.js";
+import { colorMix, colorVar } from "../helpers/fixtures/emitted.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
+import { entry } from "../helpers/fs/test-project.js";
+import { themeOf } from "../helpers/engine/theme.js";
 
 describe("an @color value", () => {
 	it.each([

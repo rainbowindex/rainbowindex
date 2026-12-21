@@ -136,7 +136,7 @@ const PROPERTY_ACCESS_RE = new RegExp(
  *
  * A file's own tags are blanked before the whole-file scan reads them
  * (class-extraction.ts), so this is for the attributes that scan still sees:
- * markup in a literal, and a file with no dialect. A class list never applies it:
+ * markup in a literal, and an untyped file. A class list never applies it:
  * a token there is a class by position, and a project may declare `@custom use { … }`.
  */
 const DIRECTIVE_NAMESPACES = new Set([

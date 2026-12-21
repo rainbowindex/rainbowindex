@@ -11,10 +11,10 @@
 
 import { describe, expect, it, test } from "vitest";
 import { parseUtility } from "../../src/utilities/parser.js";
-import { fluidRamp as ramp } from "../helpers/emitted.js";
-import { declsOf, resolveClass } from "../helpers/resolve.js";
-import { emits } from "../helpers/rows.js";
-import { readTheme, themeOf, withFixtures } from "../helpers/theme.js";
+import { fluidRamp as ramp } from "../helpers/fixtures/emitted.js";
+import { declsOf, resolveClass } from "../helpers/engine/resolve.js";
+import { emits } from "../helpers/engine/emits.js";
+import { readTheme, themeOf, withFixtures } from "../helpers/engine/theme.js";
 
 const RANGE = "@fluid { min: 20rem; max: 80rem; }";
 

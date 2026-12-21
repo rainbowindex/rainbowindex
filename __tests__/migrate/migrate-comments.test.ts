@@ -5,8 +5,8 @@
  */
 
 import { describe, expect, test } from "vitest";
-import { expectInOrder } from "../helpers/order.js";
-import { occurrences } from "../helpers/text.js";
+import { expectInOrder } from "../helpers/kit/order.js";
+import { occurrences } from "../helpers/kit/text.js";
 import { expectMigrated, expectSteps, migrate } from "./helpers.js";
 
 describe("comments", () => {

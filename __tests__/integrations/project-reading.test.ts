@@ -7,7 +7,7 @@
  * pass, the Vite plugin through a project it held, the unplugin adapter through
  * `clientTheme(root)`, the lint rules through `openProject` — and each was
  * checked one example at a time. They read through one contract now
- * (`ProjectReading`, project/project.ts), and this asks all four about every
+ * (`ProjectReading`, project/node/project.ts), and this asks all four about every
  * shape of project the lookup tells apart: each has to give that shape's
  * answer.
  *
@@ -28,17 +28,21 @@
 
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { beforeEach, describe, expect } from "vitest";
+import { describe, expect } from "vitest";
 import { warningCode } from "../../src/editor/compat.js";
 import { getProjectTheme } from "../../src/integrations/lint/theme.js";
-import { forgetProjects, nodeReading } from "../../src/project/project.js";
-import { captureConsole } from "../helpers/console.js";
-import { codesOf } from "../helpers/diagnostics.js";
-import { posixRelative } from "../helpers/paths.js";
-import { type PostcssOutput, type PostcssSession, postcssSession } from "../helpers/postcss.js";
-import { rows } from "../helpers/rows.js";
-import { entry, read, testProject } from "../helpers/test-project.js";
-import { fakeServer, startedPlugin, unpluginSnapshot } from "../helpers/vite.js";
+import { nodeReading } from "../../src/project/node/project.js";
+import { captureConsole } from "../helpers/kit/console.js";
+import { codesOf } from "../helpers/kit/diagnostics.js";
+import { posixRelative } from "../helpers/checkout/paths.js";
+import {
+	type PostcssOutput,
+	type PostcssSession,
+	postcssSession,
+} from "../helpers/engine/postcss.js";
+import { rows } from "../helpers/kit/rows.js";
+import { entry, read, testProject } from "../helpers/fs/test-project.js";
+import { fakeServer, startedPlugin, unpluginSnapshot } from "../helpers/engine/vite.js";
 import { compilesProbe, PROBE, PROBE_CLASS, publishesProbe } from "./integration-readers.js";
 
 /** The colour only the entry declares, and the markup that uses it. */
@@ -241,10 +245,6 @@ const INTEGRATIONS: Readonly<Record<string, Integration>> = {
 // The development console says what a pass could not read; this table reads
 // what each integration hands its own user instead.
 captureConsole();
-
-beforeEach(() => {
-	forgetProjects();
-});
 
 describe.each(SHAPES)("every integration reads $name the one way", (shape) => {
 	rows(INTEGRATIONS, async (_integration, { read, gives = (answer: Answer) => answer }) => {

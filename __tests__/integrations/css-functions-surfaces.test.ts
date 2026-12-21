@@ -2,10 +2,10 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { renderStylesheet } from "../../src/compile/render.js";
 import { stripRIDirectives } from "../../src/directives/strip.js";
-import { runPostcss } from "../helpers/postcss.js";
-import { scannedBuild } from "../helpers/stylesheet.js";
-import { entry, testProject } from "../helpers/test-project.js";
-import { themeOf } from "../helpers/theme.js";
+import { runPostcss } from "../helpers/engine/postcss.js";
+import { scannedBuild } from "../helpers/engine/stylesheet.js";
+import { entry, testProject } from "../helpers/fs/test-project.js";
+import { themeOf } from "../helpers/engine/theme.js";
 
 /*
  * `--alpha()`, `--spacing()` and `--theme()` are compiled at build time, so no

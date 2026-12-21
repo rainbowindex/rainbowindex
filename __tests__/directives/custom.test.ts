@@ -5,8 +5,8 @@
 
 import { describe, expect, it } from "vitest";
 import { parseCustomVariantDirective } from "../../src/directives/custom.js";
-import { hearing } from "../helpers/diagnostics.js";
-import { readTheme, themeOf } from "../helpers/theme.js";
+import { hearing } from "../helpers/kit/diagnostics.js";
+import { readTheme, themeOf } from "../helpers/engine/theme.js";
 
 /** `@custom <prelude> { <body> }` as its parser reads it, and what it reported; no prelude is `undefined`. */
 function variantOf(body: string, prelude: string | undefined) {

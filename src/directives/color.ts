@@ -17,6 +17,7 @@ import {
 	type MalformedPolicy,
 	namedEntries,
 	nestedBodyPolicy,
+	readAsDeclaration,
 	wellFormed,
 } from "./entries/policy.js";
 import { type BlockEntry, type BodyEntry, NESTED_ENTRIES, scanEntries } from "./entries/scan.js";
@@ -167,8 +168,8 @@ function colorEntryPolicy(name: string): MalformedPolicy {
 	return {
 		blocked: blockedOption(name),
 		stray: (entry) => ({ say: notAnOption(name, entry.text) }),
-		unclosed: (entry) => ({ read: asDeclaration(entry) }),
-		unclosedText: (entry) => ({ say: notAnOption(name, entry.text) }),
+		unclosed: readAsDeclaration,
+		"unclosed-text": (entry) => ({ say: notAnOption(name, entry.text) }),
 		empty: (entry) => ({ read: entry }),
 		removal: (entry) =>
 			// A removal of the value is no option, and the missing value says so.

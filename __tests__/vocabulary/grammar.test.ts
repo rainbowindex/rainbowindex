@@ -21,8 +21,8 @@ import {
 	modifierIndex,
 	splitModifier,
 } from "../../src/vocabulary/grammar.js";
-import { codesOf, withCode } from "../helpers/diagnostics.js";
-import { compileClasses } from "../helpers/rules.js";
+import { codesOf, withCode } from "../helpers/kit/diagnostics.js";
+import { compileClasses } from "../helpers/engine/rules.js";
 
 describe("one bracket grammar", () => {
 	it("reads an escaped `]` as content through every entry point", () => {

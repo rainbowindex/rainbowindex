@@ -8,7 +8,7 @@
  * or through the Google client (fonts/google/).
  */
 
-import { escapeCSSString } from "../css/escape.js";
+import { quoteCSSString } from "../css/escape.js";
 import type { TokenDeclaration } from "../css/print.js";
 import { inferFontFormat } from "./format.js";
 import { slotMetrics } from "./metrics.js";
@@ -76,17 +76,17 @@ function googleFontsUrl(family: string, face: GoogleFace): string {
 		? `ital,wght@${values.flatMap((value) => [`0,${value}`, `1,${value}`]).join(";")}`
 		: `wght@${values.join(";")}`;
 
-	return `https://fonts.googleapis.com/css2?family=${encodedFamily}:${axisParam}&display=${face.display}`;
+	return `${GOOGLE_CSS2}?family=${encodedFamily}:${axisParam}&display=${face.display}`;
 }
 
-/** A family name as a descriptor's string holds it. */
-const quoted = (text: string): string => `"${escapeCSSString(text)}"`;
+/** Google Fonts' CSS API v2: the stylesheet every Google face is imported from. */
+const GOOGLE_CSS2 = "https://fonts.googleapis.com/css2";
 
 /** The metrics-adjusted face named `fallbackFamily`, which stands in for the family while it loads. */
 function fallbackFace(fallbackFamily: string, metrics: FontMetrics): FontFaceDescriptors {
 	return [
-		["font-family", quoted(fallbackFamily)],
-		["src", `local(${quoted(metrics.fallback)})`],
+		["font-family", quoteCSSString(fallbackFamily)],
+		["src", `local(${quoteCSSString(metrics.fallback)})`],
 		["size-adjust", `${metrics.sizeAdjust}%`],
 		["ascent-override", `${metrics.ascent}%`],
 		["descent-override", `${metrics.descent}%`],
@@ -104,8 +104,8 @@ function fileFace(family: string, face: FileFace): FontFaceDescriptors {
 	const { url } = face.source;
 	const style = faceStyleText(faceStyle(face));
 	const descriptors: TokenDeclaration[] = [
-		["font-family", quoted(family)],
-		["src", `url(${quoted(url)}) format("${inferFontFormat(url)}")`],
+		["font-family", quoteCSSString(family)],
+		["src", `url(${quoteCSSString(url)}) format("${inferFontFormat(url)}")`],
 		["font-weight", faceWeight(face).text],
 	];
 	if (style !== "normal") descriptors.push(["font-style", style]);

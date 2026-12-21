@@ -11,9 +11,9 @@ import { createThemeSnapshot } from "../../src/engine/theme-snapshot.js";
 import { PREFIX_CLAIMS } from "../../src/merge/claim-tables.js";
 import { readingOf } from "../../src/merge/resolve.js";
 import { ROOT_GROUPS } from "../../src/utilities/roots/index.js";
-import { resolveClass } from "../helpers/resolve.js";
-import { faults, rows } from "../helpers/rows.js";
-import { shippedDefaults } from "../helpers/theme.js";
+import { resolveClass } from "../helpers/engine/resolve.js";
+import { faults, rows } from "../helpers/kit/rows.js";
+import { shippedDefaults } from "../helpers/engine/theme.js";
 import { claimedProperty } from "../merge/claim-reading.js";
 
 describe("a root that reads a colour writes one exactly where `ri()` reads it", () => {

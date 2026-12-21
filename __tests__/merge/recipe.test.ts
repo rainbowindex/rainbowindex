@@ -17,13 +17,13 @@
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { recipe } from "../../src/merge/recipe.js";
-import { readFile } from "../helpers/candidates.js";
-import { consoleFromHere } from "../helpers/console.js";
-import { codesOf } from "../helpers/diagnostics.js";
-import { riFor } from "../helpers/merge.js";
-import { repoPath } from "../helpers/repo.js";
-import { testProject } from "../helpers/test-project.js";
-import { typecheck } from "../helpers/typecheck.js";
+import { readFile } from "../helpers/engine/candidates.js";
+import { consoleFromHere } from "../helpers/kit/console.js";
+import { codesOf } from "../helpers/kit/diagnostics.js";
+import { riFor } from "../helpers/engine/merge.js";
+import { repoPath } from "../helpers/checkout/repo.js";
+import { testProject } from "../helpers/fs/test-project.js";
+import { typecheck } from "../helpers/fs/typecheck.js";
 
 /**
  * The merge every recipe here runs through: `ri()` bound to the shipped

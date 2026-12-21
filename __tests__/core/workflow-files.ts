@@ -6,7 +6,7 @@
  * file, so two suites cannot read one workflow two ways.
  */
 
-import { readRepoFile, readRepoYAML, repoFiles } from "../helpers/repo.js";
+import { readRepoFile, readRepoYAML, repoFiles } from "../helpers/checkout/repo.js";
 
 export interface Step {
 	name?: string;

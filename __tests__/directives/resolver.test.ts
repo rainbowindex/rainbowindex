@@ -9,10 +9,10 @@
 import { describe, expect, it } from "vitest";
 import { resolveDirectives } from "../../src/directives/resolver.js";
 import { DIRECTIVES } from "../../src/directives/registry.js";
-import { hearing, messagesOf, withCode } from "../helpers/diagnostics.js";
-import { rows } from "../helpers/rows.js";
-import { spanned } from "../helpers/spans.js";
-import { readTheme, themeOf } from "../helpers/theme.js";
+import { hearing, messagesOf, withCode } from "../helpers/kit/diagnostics.js";
+import { rows } from "../helpers/kit/rows.js";
+import { spanned } from "../helpers/kit/spans.js";
+import { readTheme, themeOf } from "../helpers/engine/theme.js";
 import { type NamedDirective, OPENERS, ownEntries, SAMPLE_ENTRY } from "./kit.js";
 
 /**

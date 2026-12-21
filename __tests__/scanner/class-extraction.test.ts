@@ -20,37 +20,35 @@ import {
 	type ReadingRow,
 	read,
 	readFile,
-} from "../helpers/candidates.js";
-import { withCode } from "../helpers/diagnostics.js";
-import { rows } from "../helpers/rows.js";
+	readings,
+} from "../helpers/engine/candidates.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { rows } from "../helpers/kit/rows.js";
 
 describe("each file type's class lists", () => {
 	// Each class the file writes is read, whatever origin it is read with.
-	rows<ReadingRow>(
-		{
-			"reads a Vue :class object": {
-				path: "/tmp/src/App.vue",
-				content: `<template><div :class="{ hidden: collapsed, 'bg-red-500': danger }" /></template>`,
-				values: { hidden: "read", "bg-red-500": "read" },
-			},
-			"reads a Svelte class: directive beside a class attribute": {
-				path: "/tmp/src/routes/+page.svelte",
-				content: `<div class:active={selected} class="flex"></div>`,
-				values: { active: "read", flex: "read" },
-			},
-			"reads a Solid classList's keys": {
-				path: "/tmp/src/routes/index.tsx",
-				content: `<div classList={{ hidden: collapsed(), "bg-red-500": danger() }} />`,
-				values: { hidden: "read", "bg-red-500": "read" },
-			},
-			"reads a Lit classMap's keys": {
-				path: "/tmp/src/components/card.ts",
-				content: `html\`<div class=\${classMap({ hidden: collapsed, "bg-red-500": danger })}></div>\`;`,
-				values: { hidden: "read", "bg-red-500": "read" },
-			},
+	readings({
+		"reads a Vue :class object": {
+			path: "/tmp/src/App.vue",
+			content: `<template><div :class="{ hidden: collapsed, 'bg-red-500': danger }" /></template>`,
+			values: { hidden: "read", "bg-red-500": "read" },
 		},
-		(_case, row) => expectReading(row),
-	);
+		"reads a Svelte class: directive beside a class attribute": {
+			path: "/tmp/src/routes/+page.svelte",
+			content: `<div class:active={selected} class="flex"></div>`,
+			values: { active: "read", flex: "read" },
+		},
+		"reads a Solid classList's keys": {
+			path: "/tmp/src/routes/index.tsx",
+			content: `<div classList={{ hidden: collapsed(), "bg-red-500": danger() }} />`,
+			values: { hidden: "read", "bg-red-500": "read" },
+		},
+		"reads a Lit classMap's keys": {
+			path: "/tmp/src/components/card.ts",
+			content: `html\`<div class=\${classMap({ hidden: collapsed, "bg-red-500": danger })}></div>\`;`,
+			values: { hidden: "read", "bg-red-500": "read" },
+		},
+	});
 });
 
 /**
@@ -59,16 +57,19 @@ describe("each file type's class lists", () => {
  * over lines is one class list, in every dialect that writes markup.
  */
 describe("a class attribute over several lines", () => {
-	test.each([
-		["/tmp/src/a.html", `<div class="p-2\n  rounded"></div>`],
-		["/tmp/src/A.vue", `<template><div class="p-2\n  rounded"></div></template>`],
-		["/tmp/src/A.svelte", `<div class="p-2\n  rounded"></div>`],
-		["/tmp/src/A.astro", `<div class="p-2\n  rounded"></div>`],
-		["/tmp/src/A.tsx", `const a = <div className="p-2\n  rounded" />;`],
-		["/tmp/src/a.ts", 'const a = html`<div class="p-2\n  rounded"></div>`;'],
-	])("is one class list in %s", (path, content) => {
-		expectReading({ path, content, values: { "p-2": "attribute", rounded: "attribute" } });
-	});
+	readings(
+		[
+			["/tmp/src/a.html", `<div class="p-2\n  rounded"></div>`],
+			["/tmp/src/A.vue", `<template><div class="p-2\n  rounded"></div></template>`],
+			["/tmp/src/A.svelte", `<div class="p-2\n  rounded"></div>`],
+			["/tmp/src/A.astro", `<div class="p-2\n  rounded"></div>`],
+			["/tmp/src/A.tsx", `const a = <div className="p-2\n  rounded" />;`],
+			["/tmp/src/a.ts", 'const a = html`<div class="p-2\n  rounded"></div>`;'],
+		].map(([path, content]): [string, ReadingRow] => [
+			`is one class list in ${path}`,
+			{ path, content, values: { "p-2": "attribute", rounded: "attribute" } },
+		]),
+	);
 });
 
 /**
@@ -81,52 +82,49 @@ describe("an Astro file", () => {
 	const PATH = "/app/src/Page.astro";
 
 	// Each class the file writes is read, whatever origin it is read with.
-	rows<ReadingRow>(
-		{
-			"reads a static class, class:list, and the frontmatter's helpers": {
-				path: PATH,
-				content: `---
+	readings({
+		"reads a static class, class:list, and the frontmatter's helpers": {
+			path: PATH,
+			content: `---
 import Card from "./Card.astro";
 const extra = clsx("text-lg", cond && "font-bold");
 ---
 <div class="flex gap-4" class:list={["shadow-md", extra, { underline: on }]}>
 	<span class="tracking-widest">Hi</span>
 </div>`,
-				values: {
-					flex: "read",
-					"gap-4": "read",
-					"shadow-md": "read",
-					underline: "read",
-					"text-lg": "read",
-					"font-bold": "read",
-					"tracking-widest": "read",
-				},
+			values: {
+				flex: "read",
+				"gap-4": "read",
+				"shadow-md": "read",
+				underline: "read",
+				"text-lg": "read",
+				"font-bold": "read",
+				"tracking-widest": "read",
 			},
-			"reads a recipe config in the frontmatter": {
-				path: PATH,
-				content: `---
+		},
+		"reads a recipe config in the frontmatter": {
+			path: PATH,
+			content: `---
 const styles = cva("rounded", { variants: { size: { sm: "p-2", lg: "p-8" } } });
 ---
 <div class={styles({ size: "sm" })}>x</div>`,
-				values: { rounded: "read", "p-2": "read", "p-8": "read" },
-			},
-			// Only a fence at the very top opens one; a separator in the body is body.
-			"does not mistake a --- inside markup for frontmatter": {
-				path: PATH,
-				content: `<div class="flex">---</div>\n<p class="p-4">after</p>`,
-				values: { flex: "read", "p-4": "read" },
-			},
-			// The token scan skips a line longer than MAX_LINE_LENGTH, which is why
-			// the attribute passes run unconditionally: on a long line they are the
-			// only reader of the class list. Generated markup hits this routinely.
-			"reads class:list on a line the whole-file scan drops": {
-				path: PATH,
-				content: `<div data-x="${pastLineLimit()}" class:list={["shadow-md"]} class="gap-4">y</div>`,
-				values: { "shadow-md": "read", "gap-4": "read" },
-			},
+			values: { rounded: "read", "p-2": "read", "p-8": "read" },
 		},
-		(_case, row) => expectReading(row),
-	);
+		// Only a fence at the very top opens one; a separator in the body is body.
+		"does not mistake a --- inside markup for frontmatter": {
+			path: PATH,
+			content: `<div class="flex">---</div>\n<p class="p-4">after</p>`,
+			values: { flex: "read", "p-4": "read" },
+		},
+		// The token scan skips a line longer than MAX_LINE_LENGTH, which is why
+		// the attribute passes run unconditionally: on a long line they are the
+		// only reader of the class list. Generated markup hits this routinely.
+		"reads class:list on a line the whole-file scan drops": {
+			path: PATH,
+			content: `<div data-x="${pastLineLimit()}" class:list={["shadow-md"]} class="gap-4">y</div>`,
+			values: { "shadow-md": "read", "gap-4": "read" },
+		},
+	});
 
 	test("reads frontmatter noise exactly as a .tsx file's imports are read", () => {
 		// The scanner over-collects by design — a candidate that is not a utility
@@ -154,49 +152,46 @@ describe("a class list on a line the whole-file scan drops", () => {
 	const LONG = pastLineLimit(PATH_DATA);
 
 	// Each class the file writes is read, whatever origin it is read with.
-	rows<ReadingRow>(
-		{
-			"is still read in a JSX className": {
-				path: "/tmp/src/logo.tsx",
-				content: `<path d="${LONG}" className="fill-[#222222] hover:stroke-2" />`,
-				values: { "fill-[#222222]": "read", "hover:stroke-2": "read" },
-			},
-			"is still read in an HTML class": {
-				path: "/tmp/src/icon.html",
-				content: `<path d="${LONG}" class="m-2 p-4"/>`,
-				values: { "m-2": "read", "p-4": "read" },
-			},
-			"is still read in a Vue static class": {
-				path: "/tmp/src/Icon.vue",
-				content: `<template><path d="${LONG}" class="gap-2"/></template>`,
-				values: { "gap-2": "read" },
-			},
-			"is still read in a Svelte static class": {
-				path: "/tmp/src/Icon.svelte",
-				content: `<path d="${LONG}" class="stroke-2"/>`,
-				values: { "stroke-2": "read" },
-			},
-			"is still read in an object literal's className": {
-				path: "/tmp/src/cfg.ts",
-				content: `const cfg = { pad: "${LONG}", className: "px-6" };`,
-				values: { "px-6": "read" },
-			},
-			"is still read in an HTML -class attribute": {
-				path: "/tmp/src/a.html",
-				content: `<!-- ${LONG} --><div popper-class="p-2 flex"></div>`,
-				values: { "p-2": "read", flex: "read" },
-			},
-			// A bare identifier value is not a class list; only its nested string
-			// literals count. Both sit on a dropped line, so the token scan cannot
-			// mask what the attribute collector reads.
-			"is read as an expression where the value is one": {
-				path: "/tmp/src/x.tsx",
-				content: `<i data-pad="${LONG}" className={statusvar} /><b className={"flex"} />`,
-				values: { statusvar: "absent", flex: "attribute" },
-			},
+	readings({
+		"is still read in a JSX className": {
+			path: "/tmp/src/logo.tsx",
+			content: `<path d="${LONG}" className="fill-[#222222] hover:stroke-2" />`,
+			values: { "fill-[#222222]": "read", "hover:stroke-2": "read" },
 		},
-		(_case, row) => expectReading(row),
-	);
+		"is still read in an HTML class": {
+			path: "/tmp/src/icon.html",
+			content: `<path d="${LONG}" class="m-2 p-4"/>`,
+			values: { "m-2": "read", "p-4": "read" },
+		},
+		"is still read in a Vue static class": {
+			path: "/tmp/src/Icon.vue",
+			content: `<template><path d="${LONG}" class="gap-2"/></template>`,
+			values: { "gap-2": "read" },
+		},
+		"is still read in a Svelte static class": {
+			path: "/tmp/src/Icon.svelte",
+			content: `<path d="${LONG}" class="stroke-2"/>`,
+			values: { "stroke-2": "read" },
+		},
+		"is still read in an object literal's className": {
+			path: "/tmp/src/cfg.ts",
+			content: `const cfg = { pad: "${LONG}", className: "px-6" };`,
+			values: { "px-6": "read" },
+		},
+		"is still read in an HTML -class attribute": {
+			path: "/tmp/src/a.html",
+			content: `<!-- ${LONG} --><div popper-class="p-2 flex"></div>`,
+			values: { "p-2": "read", flex: "read" },
+		},
+		// A bare identifier value is not a class list; only its nested string
+		// literals count. Both sit on a dropped line, so the token scan cannot
+		// mask what the attribute collector reads.
+		"is read as an expression where the value is one": {
+			path: "/tmp/src/x.tsx",
+			content: `<i data-pad="${LONG}" className={statusvar} /><b className={"flex"} />`,
+			values: { statusvar: "absent", flex: "attribute" },
+		},
+	});
 });
 
 describe("RI-1411, the lines the whole-file scan dropped", () => {
@@ -211,17 +206,24 @@ describe("RI-1411, the lines the whole-file scan dropped", () => {
 		expect(withCode(reading, "RI-1411")).toEqual([expect.stringContaining("/tmp/src/logo.tsx")]);
 	});
 
-	test("counts a line wherever it ends: a carriage return, a line or paragraph separator", () => {
+	describe("counts a line wherever it ends", () => {
 		// A file whose lines end in a carriage return is as many lines as it
 		// shows: two long lines are two, and the short one between is read.
-		for (const end of ["\r", "\u2028", "\u2029"]) {
-			const content = `var a="${LONG}";${end}var b="bare-token";${end}var c="${LONG}";`;
-			const { classes, warnings } = readFile({ path: "/tmp/src/a.js", content });
-			expect(warnings, JSON.stringify(end)).toEqual([
-				expect.stringContaining(": 2 line(s) longer"),
-			]);
-			expect(classes).toContain("bare-token");
-		}
+		rows(
+			{
+				"at a carriage return": "\r",
+				"at a line separator": "\u2028",
+				"at a paragraph separator": "\u2029",
+			},
+			(_end, end) => {
+				const content = `var a="${LONG}";${end}var b="bare-token";${end}var c="${LONG}";`;
+				const { classes, warnings } = readFile({ path: "/tmp/src/a.js", content });
+				expect(warnings, JSON.stringify(end)).toEqual([
+					expect.stringContaining(": 2 line(s) longer"),
+				]);
+				expect(classes).toContain("bare-token");
+			},
+		);
 	});
 
 	test("says nothing of a file with no long line, whatever its path", () => {
@@ -258,23 +260,17 @@ describe("a class list longer than the line limit", () => {
 	});
 
 	describe("is read whole", () => {
-		rows<ReadingRow>(
+		readings([
+			...everyDialect(`${LONG} rounded`, WHOLE, "in a class list"),
 			[
-				...everyDialect(`${LONG} rounded`, WHOLE).map(([dialect, row]): [string, ReadingRow] => [
-					`in a class list ${dialect}`,
-					row,
-				]),
-				[
-					"in a helper call",
-					{ path: "x.tsx", content: `const a = cn("${LONG} rounded");`, values: WHOLE },
-				],
-				[
-					"in a safelist() call",
-					{ path: "x.js", content: `safelist("${LONG} rounded");`, values: WHOLE },
-				],
+				"in a helper call",
+				{ path: "x.tsx", content: `const a = cn("${LONG} rounded");`, values: WHOLE },
 			],
-			(_case, row) => expectReading(row),
-		);
+			[
+				"in a safelist() call",
+				{ path: "x.js", content: `safelist("${LONG} rounded");`, values: WHOLE },
+			],
+		]);
 	});
 });
 
@@ -296,23 +292,20 @@ describe("a minified file", () => {
 describe("a template literal that never closes", () => {
 	// A backtick inside a quoted binding is a real template: the quotes hold an
 	// expression.
-	rows<ReadingRow>(
-		{
-			// The template collector drops the unterminated tail, and the token scan
-			// cannot see `p-4` either: `}` is not a token boundary.
-			"loses the chunk after its last interpolation": {
-				path: "/tmp/src/Tail.vue",
-				content: `<div :class="\`a\${y}p-4" />`,
-				values: { "p-4": "absent" },
-			},
-			"is the only one that does: a closed template reads the chunk after an interpolation": {
-				path: "/tmp/src/Tail.vue",
-				content: `<div :class="\`a\${y}p-4\`" />`,
-				values: { "p-4": "read" },
-			},
+	readings({
+		// The template collector drops the unterminated tail, and the token scan
+		// cannot see `p-4` either: `}` is not a token boundary.
+		"loses the chunk after its last interpolation": {
+			path: "/tmp/src/Tail.vue",
+			content: `<div :class="\`a\${y}p-4" />`,
+			values: { "p-4": "absent" },
 		},
-		(_case, row) => expectReading(row),
-	);
+		"is the only one that does: a closed template reads the chunk after an interpolation": {
+			path: "/tmp/src/Tail.vue",
+			content: `<div :class="\`a\${y}p-4\`" />`,
+			values: { "p-4": "read" },
+		},
+	});
 });
 
 // A template value is read as a literal, which is what makes `base: \`px-2\``
@@ -374,14 +367,19 @@ describe("documentation prose", () => {
 		});
 	});
 
-	test.each([
-		// A JSDoc paragraph and a `//` aside, where the span opens right after the
-		// key instead of closing there.
-		"/**\n * Every root rejects a negative class: `-flex`, `-grid`.\n */",
-		"\t// cannot tell a variant name from a class: `size`, `solid` and",
-	])("a comment's code span is prose too: %s", (content) => {
-		const candidates = candidatesOf({ path: "/tmp/src/a.ts", content });
-		expect(candidates.filter((c) => c.origin === "attribute")).toEqual([]);
+	describe("a comment's code span is prose too", () => {
+		// The span opens right after the key instead of closing there.
+		rows(
+			{
+				"in a JSDoc paragraph":
+					"/**\n * Every root rejects a negative class: `-flex`, `-grid`.\n */",
+				"in a `//` aside": "\t// cannot tell a variant name from a class: `size`, `solid` and",
+			},
+			(_comment, content) => {
+				const candidates = candidatesOf({ path: "/tmp/src/a.ts", content });
+				expect(candidates.filter((c) => c.origin === "attribute")).toEqual([]);
+			},
+		);
 	});
 
 	test("a quoted value in a code span is still read", () => {
@@ -401,15 +399,15 @@ describe("documentation prose", () => {
 // rename, swatch or diagnostic in the editor — and lost them outright on a line
 // the token scan drops (above).
 describe("an HTML -class attribute", () => {
-	test.each(["popper-class", "data-class", "content-class"])(
-		"%s holds a class list, with the attribute origin",
-		(attribute) => {
-			expectReading({
+	readings(
+		["popper-class", "data-class", "content-class"].map((attribute): [string, ReadingRow] => [
+			`${attribute} holds a class list, with the attribute origin`,
+			{
 				path: "/tmp/src/a.html",
 				content: `<div ${attribute}="p-2 flex"></div>`,
 				values: { "p-2": "attribute", flex: "attribute" },
-			});
-		},
+			},
+		]),
 	);
 
 	test("is not an attribute merely ending in the letters of class", () => {

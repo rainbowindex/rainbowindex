@@ -4,7 +4,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { freshImport } from "../helpers/modules.js";
+import { freshImport } from "../helpers/fs/modules.js";
 
 describe("optimizeCSS", () => {
 	afterEach(() => {

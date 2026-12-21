@@ -1,7 +1,7 @@
 import { resolve as resolvePath } from "node:path";
 import type { Plugin, PluginCreator } from "postcss";
 import { stop } from "../../diagnostics.js";
-import { nodeReading, type ProjectReading } from "../../project/project.js";
+import { nodeReading, type ProjectReading } from "../../project/node/project.js";
 import { type OptionFields, projectRoot, readIntegrationOptions } from "../options.js";
 import { postcssPlugin } from "./plugin.js";
 
@@ -48,7 +48,7 @@ function aliasesAt(
 
 /**
  * The reading of a plugin that runs outside a bundler: the Node reading
- * (project/project.ts) of the folder `cwd` names, read from the directory a
+ * (project/node/project.ts) of the folder `cwd` names, read from the directory a
  * pass runs in ({@link projectRoot}), with the aliases given in code made
  * absolute there. Made per pass: what is worth keeping between passes, the
  * project read, is kept by project.ts, which owns that lifetime.

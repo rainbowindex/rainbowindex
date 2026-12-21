@@ -14,7 +14,7 @@
  * candidate-pruning.test.ts's; a row here names one only to say what its
  * neighbours are. Each row is the kit's reading row, read through
  * `expectReading`, so it proves the value parity and the span contract as well
- * (helpers/candidates.ts); and every row also holds that the file's
+ * (helpers/engine/candidates.ts); and every row also holds that the file's
  * `authoredCandidates` keep exactly the values whose origin the scanner counts
  * as authored (`isAuthoredOrigin`), and that each class is read as an argument
  * of the helper the row names.
@@ -31,8 +31,8 @@ import {
 	HELPERS,
 	type OriginAt,
 	type ReadingRow,
-} from "../helpers/candidates.js";
-import { rows } from "../helpers/rows.js";
+} from "../helpers/engine/candidates.js";
+import { rows } from "../helpers/kit/rows.js";
 
 /** A reading row, named, whose every value has an origin or is absent; a file with no type has no path. */
 interface Row extends ReadingRow {

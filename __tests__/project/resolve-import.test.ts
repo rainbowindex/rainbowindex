@@ -1,26 +1,23 @@
 /**
  * The Node resolver every surface reads `@import`s through
- * (src/project/resolve-import.ts), on a project on disk: relative paths, paths
+ * (src/project/node/resolve-import.ts), on a project on disk: relative paths, paths
  * from the root, packages and their `exports`, the aliases a project declares,
  * and the configs the frameworks' own templates write.
  */
 
 import { mkdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { inlineDirectiveImports } from "../../src/project/imports.js";
-import { createNodeImportResolver } from "../../src/project/resolve-import.js";
+import { createNodeImportResolver } from "../../src/project/node/resolve-import.js";
 import { type ImportResolver, isImportMiss } from "../../src/project/resolver.js";
-import { stylesheetKind } from "../helpers/entry.js";
-import { posixRelative } from "../helpers/paths.js";
-import { BRAND_THEME, BRAND_COLOR } from "../helpers/fixture-css.js";
-import { rewrite, testProject, write } from "../helpers/test-project.js";
-import { json, TSCONFIG_SRC_PATHS, tsconfigPaths } from "../helpers/fixture-configs.js";
+import { stylesheetKind } from "../helpers/engine/entry.js";
+import { posixRelative } from "../helpers/checkout/paths.js";
+import { BRAND_THEME, BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { rewrite, perTestProject, testProject, write } from "../helpers/fs/test-project.js";
+import { json, TSCONFIG_SRC_PATHS, tsconfigPaths } from "../helpers/fixtures/fixture-configs.js";
 
-let dir: string;
-beforeEach(() => {
-	dir = testProject({}, { perTest: true });
-});
+const dir = perTestProject();
 
 /** The file a resolver answered with, or null where it says why there is none. */
 const fileOf = (found: ReturnType<ImportResolver>) =>
@@ -29,10 +26,10 @@ const fileOf = (found: ReturnType<ImportResolver>) =>
 describe("createNodeImportResolver — a throw", () => {
 	it("is not a missing file, when it comes from the resolver's own reads", () => {
 		// A defect here said "Couldn't resolve" to the author (RI-1041).
-		const entry = write(dir, "src/index.css", "");
-		write(dir, "src/a.css", "");
+		const entry = write(dir(), "src/index.css", "");
+		write(dir(), "src/a.css", "");
 		const resolve = createNodeImportResolver(
-			{ cwd: dir },
+			{ cwd: dir() },
 			{
 				tried: () => {
 					throw new Error("a defect");
@@ -44,11 +41,11 @@ describe("createNodeImportResolver — a throw", () => {
 	});
 
 	it("is a miss, when it comes from the caller's `onAliasConfigs`", () => {
-		const entry = write(dir, "src/index.css", "");
-		write(dir, "src/a.css", ".a{}");
-		write(dir, "tsconfig.json", TSCONFIG_SRC_PATHS);
+		const entry = write(dir(), "src/index.css", "");
+		write(dir(), "src/a.css", ".a{}");
+		write(dir(), "tsconfig.json", TSCONFIG_SRC_PATHS);
 		const resolve = createNodeImportResolver({
-			cwd: dir,
+			cwd: dir(),
 			onAliasConfigs: () => {
 				throw new Error("a watcher's");
 			},
@@ -59,49 +56,49 @@ describe("createNodeImportResolver — a throw", () => {
 
 describe("createNodeImportResolver — paths and packages", () => {
 	it("reads a relative path against the importing file", () => {
-		const entry = write(dir, "src/index.css", "");
-		write(dir, "src/theme/tokens.css", BRAND_COLOR);
-		const resolve = createNodeImportResolver({ cwd: dir });
+		const entry = write(dir(), "src/index.css", "");
+		write(dir(), "src/theme/tokens.css", BRAND_COLOR);
+		const resolve = createNodeImportResolver({ cwd: dir() });
 		expect(fileOf(resolve("./theme/tokens.css", entry))?.content).toBe(BRAND_COLOR);
 	});
 
 	it("reads a relative path against cwd when the entry has no path", () => {
-		write(dir, "tokens.css", "@spacing { base: 0.5rem; }");
-		const resolve = createNodeImportResolver({ cwd: dir });
+		write(dir(), "tokens.css", "@spacing { base: 0.5rem; }");
+		const resolve = createNodeImportResolver({ cwd: dir() });
 		expect(fileOf(resolve("./tokens.css", undefined))?.content).toBe("@spacing { base: 0.5rem; }");
 	});
 
 	it("resolves a bare specifier through the package exports map", () => {
-		const entry = write(dir, "src/index.css", "");
+		const entry = write(dir(), "src/index.css", "");
 		write(
-			dir,
+			dir(),
 			"node_modules/preset-pkg/package.json",
 			json({ name: "preset-pkg", exports: { "./theme.css": "./dist/theme.css" } }),
 		);
-		write(dir, "node_modules/preset-pkg/dist/theme.css", BRAND_COLOR);
-		const resolve = createNodeImportResolver({ cwd: dir });
+		write(dir(), "node_modules/preset-pkg/dist/theme.css", BRAND_COLOR);
+		const resolve = createNodeImportResolver({ cwd: dir() });
 		expect(fileOf(resolve("preset-pkg/theme.css", entry))?.content).toBe(BRAND_COLOR);
 	});
 
 	it("strips a BOM so the tokenizer does not read it as part of a token", () => {
-		const entry = write(dir, "index.css", "");
-		write(dir, "bom.css", `\uFEFF${BRAND_COLOR}`);
-		const resolve = createNodeImportResolver({ cwd: dir });
+		const entry = write(dir(), "index.css", "");
+		write(dir(), "bom.css", `\uFEFF${BRAND_COLOR}`);
+		const resolve = createNodeImportResolver({ cwd: dir() });
 		expect(fileOf(resolve("./bom.css", entry))?.content).toBe(BRAND_COLOR);
 	});
 
 	it("reads a path from the root against cwd, and then as the absolute path it is", () => {
 		// Vite's order: under `root`, then on disk — the second is what an alias
 		// that names an absolute folder makes of `@/tokens.css`.
-		const entry = write(dir, "src/index.css", "");
-		write(dir, "src/styles/tokens.css", BRAND_COLOR);
+		const entry = write(dir(), "src/index.css", "");
+		write(dir(), "src/styles/tokens.css", BRAND_COLOR);
 		const outside = testProject({ "shared.css": "@spacing { base: 0.5rem; }" });
-		const resolve = createNodeImportResolver({ cwd: dir });
+		const resolve = createNodeImportResolver({ cwd: dir() });
 		expect(fileOf(resolve("/src/styles/tokens.css", entry))?.path).toBe(
-			join(dir, "src/styles/tokens.css"),
+			join(dir(), "src/styles/tokens.css"),
 		);
-		expect(fileOf(resolve(join(dir, "src/styles/tokens.css"), entry))?.path).toBe(
-			join(dir, "src/styles/tokens.css"),
+		expect(fileOf(resolve(join(dir(), "src/styles/tokens.css"), entry))?.path).toBe(
+			join(dir(), "src/styles/tokens.css"),
 		);
 		expect(fileOf(resolve(join(outside, "shared.css"), entry))?.content).toBe(
 			"@spacing { base: 0.5rem; }",
@@ -109,7 +106,7 @@ describe("createNodeImportResolver — paths and packages", () => {
 		expect(fileOf(resolve("/site.css", entry))).toBeNull();
 		// A caller with no root to name resolves none of them.
 		expect(
-			fileOf(createNodeImportResolver({ cwd: dir, root: null })("/src/styles/tokens.css", entry)),
+			fileOf(createNodeImportResolver({ cwd: dir(), root: null })("/src/styles/tokens.css", entry)),
 		).toBeNull();
 	});
 
@@ -119,33 +116,33 @@ describe("createNodeImportResolver — paths and packages", () => {
 		// project's copy is the one Vite reads, so it is the one read here.
 		// (`/src/tokens.css` itself cannot be written at the top of a test machine's
 		// disk, so the absolute path is a folder outside the root, mirrored inside it.)
-		const entry = write(dir, "src/index.css", "");
+		const entry = write(dir(), "src/index.css", "");
 		const outside = testProject({ "tokens.css": "@color { outside: 0.5 120; }" });
 		const specifier = join(outside, "tokens.css");
 		// The absolute path mirrored under the root.
-		const underRoot = write(dir, relative("/", specifier), BRAND_COLOR);
-		const read = fileOf(createNodeImportResolver({ cwd: dir })(specifier, entry));
+		const underRoot = write(dir(), relative("/", specifier), BRAND_COLOR);
+		const read = fileOf(createNodeImportResolver({ cwd: dir() })(specifier, entry));
 		expect(read?.path).toBe(underRoot);
 		expect(read?.content).toBe(BRAND_COLOR);
 	});
 
 	it("returns null rather than throwing for anything it cannot read", () => {
-		const entry = write(dir, "index.css", "");
-		const resolve = createNodeImportResolver({ cwd: dir });
+		const entry = write(dir(), "index.css", "");
+		const resolve = createNodeImportResolver({ cwd: dir() });
 		expect(fileOf(resolve("./nope.css", entry))).toBeNull();
 		expect(fileOf(resolve("no-such-package/theme.css", entry))).toBeNull();
 		// A directory, not a file.
-		mkdirSync(join(dir, "adir.css"));
+		mkdirSync(join(dir(), "adir.css"));
 		expect(fileOf(resolve("./adir.css", entry))).toBeNull();
 	});
 });
 
 describe("createNodeImportResolver — aliases", () => {
 	it("opens the first target that is there, and marks it the project's own", () => {
-		const entry = write(dir, "src/index.css", "");
-		write(dir, "tsconfig.json", tsconfigPaths({ "@/*": ["./generated/*", "./src/*"] }));
-		const tokens = write(dir, "src/styles/tokens.css", BRAND_COLOR);
-		const read = createNodeImportResolver({ cwd: dir })("@/styles/tokens.css", entry);
+		const entry = write(dir(), "src/index.css", "");
+		write(dir(), "tsconfig.json", tsconfigPaths({ "@/*": ["./generated/*", "./src/*"] }));
+		const tokens = write(dir(), "src/styles/tokens.css", BRAND_COLOR);
+		const read = createNodeImportResolver({ cwd: dir() })("@/styles/tokens.css", entry);
 		expect(read).toEqual({
 			path: tokens,
 			content: BRAND_COLOR,
@@ -154,13 +151,13 @@ describe("createNodeImportResolver — aliases", () => {
 	});
 
 	it("lets an alias shadow a package, and falls through to the package when the alias opens nothing", () => {
-		const entry = write(dir, "src/index.css", "");
-		write(dir, "tsconfig.json", tsconfigPaths({ "theme/*": ["./src/theme/*"] }));
-		write(dir, "node_modules/theme/package.json", json({ name: "theme" }));
-		write(dir, "node_modules/theme/tokens.css", "/* the package's */");
-		write(dir, "node_modules/theme/base.css", "/* the package's base */");
-		write(dir, "src/theme/tokens.css", "/* the project's */");
-		const resolve = createNodeImportResolver({ cwd: dir });
+		const entry = write(dir(), "src/index.css", "");
+		write(dir(), "tsconfig.json", tsconfigPaths({ "theme/*": ["./src/theme/*"] }));
+		write(dir(), "node_modules/theme/package.json", json({ name: "theme" }));
+		write(dir(), "node_modules/theme/tokens.css", "/* the package's */");
+		write(dir(), "node_modules/theme/base.css", "/* the package's base */");
+		write(dir(), "src/theme/tokens.css", "/* the project's */");
+		const resolve = createNodeImportResolver({ cwd: dir() });
 		expect(fileOf(resolve("theme/tokens.css", entry))?.content).toBe("/* the project's */");
 		expect(resolve("theme/base.css", entry)).toMatchObject({
 			content: "/* the package's base */",
@@ -169,38 +166,38 @@ describe("createNodeImportResolver — aliases", () => {
 	});
 
 	it("never maps a relative path or a path from the root, whatever `paths` says", () => {
-		const entry = write(dir, "src/index.css", "");
-		write(dir, "tsconfig.json", tsconfigPaths({ "*": ["./elsewhere/*"] }));
-		write(dir, "elsewhere/tokens.css", "/* mapped */");
-		const own = write(dir, "src/tokens.css", "/* own */");
-		const resolve = createNodeImportResolver({ cwd: dir });
+		const entry = write(dir(), "src/index.css", "");
+		write(dir(), "tsconfig.json", tsconfigPaths({ "*": ["./elsewhere/*"] }));
+		write(dir(), "elsewhere/tokens.css", "/* mapped */");
+		const own = write(dir(), "src/tokens.css", "/* own */");
+		const resolve = createNodeImportResolver({ cwd: dir() });
 		expect(fileOf(resolve("./tokens.css", entry))?.path).toBe(own);
 		expect(fileOf(resolve("/src/tokens.css", entry))?.path).toBe(own);
 	});
 
 	it("reads css-loader's `~pkg` as the package, and leaves `~/…` to the aliases", () => {
-		const entry = write(dir, "src/index.css", "");
-		write(dir, "node_modules/@acme/theme/package.json", json({ name: "@acme/theme" }));
-		const packaged = write(dir, "node_modules/@acme/theme/tokens.css", BRAND_COLOR);
-		const resolve = createNodeImportResolver({ cwd: dir });
+		const entry = write(dir(), "src/index.css", "");
+		write(dir(), "node_modules/@acme/theme/package.json", json({ name: "@acme/theme" }));
+		const packaged = write(dir(), "node_modules/@acme/theme/tokens.css", BRAND_COLOR);
+		const resolve = createNodeImportResolver({ cwd: dir() });
 		expect(fileOf(resolve("~@acme/theme/tokens.css", entry))?.path).toBe(packaged);
 		expect(fileOf(resolve("~/tokens.css", entry))).toBeNull();
-		write(dir, "rainbowindex.json", json({ aliases: { "~": "src" } }));
-		const own = write(dir, "src/tokens.css", "");
+		write(dir(), "rainbowindex.json", json({ aliases: { "~": "src" } }));
+		const own = write(dir(), "src/tokens.css", "");
 		expect(fileOf(resolve("~/tokens.css", entry))?.path).toBe(own);
 	});
 
 	it("reads rainbowindex.json from the project's root, and the aliases given in code first", () => {
-		const entry = write(dir, "app/styles/index.css", "");
-		write(dir, "rainbowindex.json", json({ aliases: { "@": "app" } }));
-		const fromFile = write(dir, "app/tokens.css", "");
-		const fromCode = write(dir, "design/tokens.css", "");
-		expect(fileOf(createNodeImportResolver({ cwd: dir })("@/tokens.css", entry))?.path).toBe(
+		const entry = write(dir(), "app/styles/index.css", "");
+		write(dir(), "rainbowindex.json", json({ aliases: { "@": "app" } }));
+		const fromFile = write(dir(), "app/tokens.css", "");
+		const fromCode = write(dir(), "design/tokens.css", "");
+		expect(fileOf(createNodeImportResolver({ cwd: dir() })("@/tokens.css", entry))?.path).toBe(
 			fromFile,
 		);
 		expect(
 			fileOf(
-				createNodeImportResolver({ cwd: dir, aliases: { "@": join(dir, "design") } })(
+				createNodeImportResolver({ cwd: dir(), aliases: { "@": join(dir(), "design") } })(
 					"@/tokens.css",
 					entry,
 				),
@@ -208,17 +205,17 @@ describe("createNodeImportResolver — aliases", () => {
 		).toBe(fromCode);
 		// No project named, so no rainbowindex.json.
 		expect(
-			fileOf(createNodeImportResolver({ cwd: dir, root: null })("@/tokens.css", entry)),
+			fileOf(createNodeImportResolver({ cwd: dir(), root: null })("@/tokens.css", entry)),
 		).toBeNull();
 	});
 
 	it("stops at an alias target over the size limit rather than opening a package instead", () => {
-		const entry = write(dir, "src/index.css", "");
-		write(dir, "tsconfig.json", tsconfigPaths({ "theme/*": ["./src/theme/*"] }));
-		write(dir, "src/theme/tokens.css", `/*${"x".repeat(5 * 1024 * 1024)}*/`);
-		write(dir, "node_modules/theme/package.json", json({ name: "theme" }));
-		write(dir, "node_modules/theme/tokens.css", "/* the package's */");
-		expect(fileOf(createNodeImportResolver({ cwd: dir })("theme/tokens.css", entry))).toBeNull();
+		const entry = write(dir(), "src/index.css", "");
+		write(dir(), "tsconfig.json", tsconfigPaths({ "theme/*": ["./src/theme/*"] }));
+		write(dir(), "src/theme/tokens.css", `/*${"x".repeat(5 * 1024 * 1024)}*/`);
+		write(dir(), "node_modules/theme/package.json", json({ name: "theme" }));
+		write(dir(), "node_modules/theme/tokens.css", "/* the package's */");
+		expect(fileOf(createNodeImportResolver({ cwd: dir() })("theme/tokens.css", entry))).toBeNull();
 	});
 
 	it("reads a component that imports the entry through an alias as the consumer it is, with no project to ask", () => {
@@ -228,33 +225,33 @@ describe("createNodeImportResolver — aliases", () => {
 		// the file an alias opens has to be marked the project's own, whatever the
 		// specifier's shape.
 		const card = write(
-			dir,
+			dir(),
 			"src/components/card.css",
 			'@import "@/styles/app.css";\n.card { color: red; }\n',
 		);
-		write(dir, "tsconfig.json", TSCONFIG_SRC_PATHS);
-		write(dir, "src/styles/app.css", BRAND_THEME);
+		write(dir(), "tsconfig.json", TSCONFIG_SRC_PATHS);
+		write(dir(), "src/styles/app.css", BRAND_THEME);
 		const kind = stylesheetKind({
 			css: readFileSync(card, "utf8"),
-			resolve: createNodeImportResolver({ cwd: dir }),
+			resolve: createNodeImportResolver({ cwd: dir() }),
 			from: card,
 		});
-		expect(kind.themeSources).toEqual([join(dir, "src/styles/app.css")]);
+		expect(kind.themeSources).toEqual([join(dir(), "src/styles/app.css")]);
 		expect(kind.entry).toBe(false);
 	});
 
 	it("keeps an aliased file's comments, as it keeps any of the project's own — a `ri-disable` among them", () => {
-		const entry = write(dir, "src/index.css", "");
-		write(dir, "tsconfig.json", TSCONFIG_SRC_PATHS);
-		write(dir, "src/tokens.css", `/* ri-disable RI-1106 */\n${BRAND_COLOR}`);
-		write(dir, "node_modules/pkg/package.json", json({ name: "pkg" }));
+		const entry = write(dir(), "src/index.css", "");
+		write(dir(), "tsconfig.json", TSCONFIG_SRC_PATHS);
+		write(dir(), "src/tokens.css", `/* ri-disable RI-1106 */\n${BRAND_COLOR}`);
+		write(dir(), "node_modules/pkg/package.json", json({ name: "pkg" }));
 		write(
-			dir,
+			dir(),
 			"node_modules/pkg/theme.css",
 			"/* the package's note */\n@color { accent: 0.2 200; }",
 		);
 		const { css } = inlineDirectiveImports('@import "@/tokens.css";\n@import "pkg/theme.css";', {
-			resolve: createNodeImportResolver({ cwd: dir }),
+			resolve: createNodeImportResolver({ cwd: dir() }),
 			from: entry,
 		});
 		expect(css).toContain("ri-disable RI-1106");
@@ -262,13 +259,15 @@ describe("createNodeImportResolver — aliases", () => {
 	});
 
 	it("reads an edited tsconfig on the next import", () => {
-		const entry = write(dir, "src/index.css", "");
-		write(dir, "tsconfig.json", TSCONFIG_SRC_PATHS);
-		const first = write(dir, "src/tokens.css", "");
-		const second = write(dir, "lib/tokens.css", "");
-		expect(fileOf(createNodeImportResolver({ cwd: dir })("@/tokens.css", entry))?.path).toBe(first);
-		rewrite(dir, "tsconfig.json", tsconfigPaths({ "@/*": ["./lib/*"] }));
-		expect(fileOf(createNodeImportResolver({ cwd: dir })("@/tokens.css", entry))?.path).toBe(
+		const entry = write(dir(), "src/index.css", "");
+		write(dir(), "tsconfig.json", TSCONFIG_SRC_PATHS);
+		const first = write(dir(), "src/tokens.css", "");
+		const second = write(dir(), "lib/tokens.css", "");
+		expect(fileOf(createNodeImportResolver({ cwd: dir() })("@/tokens.css", entry))?.path).toBe(
+			first,
+		);
+		rewrite(dir(), "tsconfig.json", tsconfigPaths({ "@/*": ["./lib/*"] }));
+		expect(fileOf(createNodeImportResolver({ cwd: dir() })("@/tokens.css", entry))?.path).toBe(
 			second,
 		);
 	});

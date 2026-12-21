@@ -23,7 +23,7 @@ import {
 	topLevelCSSWordSpans,
 	trimSpan,
 } from "../../src/css/top-level.js";
-import { spanned } from "../helpers/spans.js";
+import { spanned } from "../helpers/kit/spans.js";
 
 /** The name of each word of `text`, cut at commas too, that is one call — `-` for one that is not. */
 function callsAmong(text: string): string[] {

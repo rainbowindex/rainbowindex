@@ -28,7 +28,7 @@ import { boxes, POSITIONS } from "../values.js";
 // for its `position: fixed` descendants: a `fixed inset-0` modal under a bare
 // `transform` wrapper would be positioned against the wrapper. Tailwind's
 // fallbacks are empty for the same reason.
-export const TRANSFORM = optionalSlots("transform", [
+const TRANSFORM = optionalSlots("transform", [
 	"--ri-rotate-x",
 	"--ri-rotate-y",
 	"--ri-rotate-z",
@@ -98,7 +98,7 @@ const SCALE_3D = fallbackSlots(
  * on its own; the inline fallbacks carry the same identity in a browser without
  * `@property`.
  */
-export const TRANSFORM_AXIS_SLOTS: readonly SlotRegistration[] = Object.freeze([
+const TRANSFORM_AXIS_SLOTS: readonly SlotRegistration[] = Object.freeze([
 	...TRANSLATE_3D.slots,
 	...SCALE_3D.slots,
 ]);
@@ -262,9 +262,13 @@ export const TRANSFORMS: Family = {
 			// Any translate or scale slot. The prefixes leave out
 			// `--ri-enter-translate-` and `--ri-exit-translate-`, which the
 			// animation keyframes read.
+			id: "transform-axis",
 			registrations: TRANSFORM_AXIS_SLOTS,
 			test: (css) => css.includes("--ri-translate-") || css.includes("--ri-scale-"),
 		},
-		{ registrations: TRANSFORM.slots },
+		// The `transform` chain, the same shape as the filter chains: left
+		// unregistered, a parent's `rotate-x-12` rotates a child whose only
+		// transform class is `skew-x-6`.
+		{ id: "transform", registrations: TRANSFORM.slots },
 	],
 };

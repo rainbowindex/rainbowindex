@@ -10,12 +10,12 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { expectRules } from "../helpers/compiled-css.js";
-import { withCode } from "../helpers/diagnostics.js";
-import { runDistOk, runDistStatus, spawnDist } from "../helpers/dist.js";
-import { eventually } from "../helpers/eventually.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { entry, read, testProject } from "../helpers/test-project.js";
+import { expectRules } from "../helpers/engine/compiled-css.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { runDistOk, runDistStatus, spawnDist } from "../helpers/checkout/dist.js";
+import { eventually } from "../helpers/kit/eventually.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { entry, read, testProject } from "../helpers/fs/test-project.js";
 
 /** A page, and a stylesheet that is an entry by its `@source` alone. */
 const APP = {

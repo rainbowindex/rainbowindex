@@ -4,11 +4,11 @@
  */
 import { describe, expect, test } from "vitest";
 import { createCompiler } from "../../src/engine/index.js";
-import { withCode } from "../helpers/diagnostics.js";
-import { compileClasses } from "../helpers/rules.js";
-import { compileStylesheet, scannedBuild } from "../helpers/stylesheet.js";
-import { entry } from "../helpers/test-project.js";
-import { shippedDefaults } from "../helpers/theme.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { compileClasses } from "../helpers/engine/rules.js";
+import { compileStylesheet, scannedBuild } from "../helpers/engine/stylesheet.js";
+import { entry } from "../helpers/fs/test-project.js";
+import { shippedDefaults } from "../helpers/engine/theme.js";
 
 const UNKNOWN = "xyzunknown-[notavalue]";
 

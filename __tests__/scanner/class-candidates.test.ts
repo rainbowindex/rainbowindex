@@ -2,7 +2,7 @@
  * The editor's reading of a file (`extractClassCandidates`,
  * scanner/class-extraction.ts): every candidate, with its span, its call and
  * its list, read through `candidatesOf`, so each case also proves value parity
- * with the build's reading and the span contract (helpers/candidates.ts).
+ * with the build's reading and the span contract (helpers/engine/candidates.ts).
  */
 
 import { describe, expect, test } from "vitest";
@@ -13,7 +13,8 @@ import {
 	EACH_DIALECT,
 	expectReading,
 	pastLineLimit,
-} from "../helpers/candidates.js";
+} from "../helpers/engine/candidates.js";
+import { rows } from "../helpers/kit/rows.js";
 
 // ---------------------------------------------------------------------------
 // Value parity + span invariants across file types
@@ -22,20 +23,21 @@ import {
 describe("extractClassCandidates parity with extractClassesFromSource", () => {
 	// Each file is held to both by candidatesOf, which is the whole assertion:
 	// whole files, each mixing constructs no other suite writes together.
-	test.each([
+	rows(
 		[
-			"HTML document",
-			"index.html",
-			`<!doctype html>
+			[
+				"HTML document",
+				"index.html",
+				`<!doctype html>
 <div class="flex px-4 gap-2">
 	<p class="text-lg hover:text-red-500">hi</p>
 	<span class="w-[37rem] bg-(--brand) data-[state=open]:opacity-100">x</span>
 </div>`,
-		],
-		[
-			"JSX with attributes, helpers, template literals, object keys",
-			"App.tsx",
-			`import clsx from "clsx";
+			],
+			[
+				"JSX with attributes, helpers, template literals, object keys",
+				"App.tsx",
+				`import clsx from "clsx";
 export function App({ active }) {
 	const cls = clsx("px-2 py-1", active && "bg-blue-500", {
 		"rounded-lg shadow-md": active,
@@ -47,11 +49,11 @@ export function App({ active }) {
 		</div>
 	);
 }`,
-		],
-		[
-			"cva config with variants, compoundVariants, slots",
-			"button.ts",
-			`const button = cva("inline-flex items-center", {
+			],
+			[
+				"cva config with variants, compoundVariants, slots",
+				"button.ts",
+				`const button = cva("inline-flex items-center", {
 	variants: {
 		intent: { primary: "bg-blue-500 text-white", ghost: "bg-transparent" },
 		size: { sm: "px-2 text-sm", lg: ["px-6", "text-lg"] },
@@ -59,27 +61,29 @@ export function App({ active }) {
 	compoundVariants: [{ intent: "primary", size: "lg", class: "shadow-lg" }],
 	defaultVariants: { intent: "primary", size: "sm" },
 });`,
-		],
-		[
-			"Vue single file component",
-			"Widget.vue",
-			`<template>
+			],
+			[
+				"Vue single file component",
+				"Widget.vue",
+				`<template>
 	<div class="flex flex-col" :class="{ 'bg-red-100 border-red-500': hasError }">x</div>
 </template>`,
-		],
-		[
-			"Svelte class directives",
-			"Widget.svelte",
-			`<div class="grid gap-2" class:opacity-50={dim}>y</div>`,
-		],
-		[
-			"variants, arbitrary values, important, negatives",
-			"kitchen.html",
-			`<div class="hover:text-red-500 sm:hover:bg-gray-700 -translate-x-2 p-[13px]! [color:red]"></div>`,
-		],
-	])("%s", (_case, path, content) => {
-		candidatesOf({ path, content });
-	});
+			],
+			[
+				"Svelte class directives",
+				"Widget.svelte",
+				`<div class="grid gap-2" class:opacity-50={dim}>y</div>`,
+			],
+			[
+				"variants, arbitrary values, important, negatives",
+				"kitchen.html",
+				`<div class="hover:text-red-500 sm:hover:bg-gray-700 -translate-x-2 p-[13px]! [color:red]"></div>`,
+			],
+		].map(([name, path, content]) => [name, { path, content }] as const),
+		(_case, input) => {
+			candidatesOf(input);
+		},
+	);
 });
 
 // ---------------------------------------------------------------------------
@@ -129,9 +133,8 @@ describe("candidate positions", () => {
 		});
 	});
 
-	test.each(EACH_DIALECT)(
-		"child variants, percentages, a second slash and camelCase properties carry exact spans in .%s",
-		(_name, { path, classList, origin }) => {
+	describe("child variants, percentages, a second slash and camelCase properties carry exact spans in", () => {
+		rows(EACH_DIALECT, (_name, { path, classList, origin }) => {
 			const values = [
 				"*:py-2",
 				"hover:**:underline",
@@ -147,8 +150,8 @@ describe("candidate positions", () => {
 				expect(candidate.start, value).toBe(input.content.indexOf(value));
 				expect(candidate.origin, value).toBe(origin);
 			}
-		},
-	);
+		});
+	});
 
 	test("candidates are sorted by position", () => {
 		const content = `<div class="z-10 flex px-2">x</div>`;
@@ -159,7 +162,7 @@ describe("candidate positions", () => {
 });
 
 describe("candidate call ids", () => {
-	/** `values` in `content` at `path`, each as `value: origin helper #call` (`assignments`, helpers/candidates.ts). */
+	/** `values` in `content` at `path`, each as `value: origin helper #call` (`assignments`, helpers/engine/candidates.ts). */
 	const callsOf = (path: string, content: string, values: readonly string[]): string[] =>
 		assignments(candidatesOf({ path, content }), values);
 
@@ -236,35 +239,46 @@ describe("candidate call ids", () => {
 // `"hover:bg-red-500"` — with the class's origin.
 
 describe("variant prefixes are not candidates", () => {
-	test.each([
-		["a.tsx", `<div className="hover:bg-red-500 flex" />`, ["hover:bg-red-500", "flex"]],
-		[
-			"a.tsx",
-			`const a = <div className="sm:hover:focus:flex group-hover/item:underline p-4" />;`,
-			["sm:hover:focus:flex", "group-hover/item:underline", "p-4"],
-		],
-		[
-			"a.tsx",
-			`const o = { className: "sm:hover:focus:flex p-4" };`,
-			["sm:hover:focus:flex", "p-4"],
-		],
-		[
-			"a.tsx",
-			`cn("group-hover/item:underline", on && "md:grid")`,
-			["group-hover/item:underline", "md:grid"],
-		],
-		["a.tsx", `cn(\`hover:{px-2 py-1} $\{on ? 'md:flex' : ''}\`)`, ["md:flex"]],
-		["a.svelte", `<div class="hover:bg-red-500 flex"></div>`, ["hover:bg-red-500", "flex"]],
-		["a.astro", `<div class:list="hover:bg-red-500 flex"></div>`, ["hover:bg-red-500", "flex"]],
-		[
-			"a.vue",
-			`<template><div :class="['hover:bg-red-500', { 'md:flex': on }]"></div></template>`,
-			["hover:bg-red-500", "md:flex"],
-		],
-	] as const)("no class list yields its prefixes in %s: %s", (path, content, expected) => {
-		const candidates = candidatesOf({ path, content });
-		expect(candidates.filter((c) => c.origin !== "plain").map((c) => c.value)).toEqual(expected);
-	});
+	rows(
+		(
+			[
+				["a.tsx", `<div className="hover:bg-red-500 flex" />`, ["hover:bg-red-500", "flex"]],
+				[
+					"a.tsx",
+					`const a = <div className="sm:hover:focus:flex group-hover/item:underline p-4" />;`,
+					["sm:hover:focus:flex", "group-hover/item:underline", "p-4"],
+				],
+				[
+					"a.tsx",
+					`const o = { className: "sm:hover:focus:flex p-4" };`,
+					["sm:hover:focus:flex", "p-4"],
+				],
+				[
+					"a.tsx",
+					`cn("group-hover/item:underline", on && "md:grid")`,
+					["group-hover/item:underline", "md:grid"],
+				],
+				["a.tsx", `cn(\`hover:{px-2 py-1} $\{on ? 'md:flex' : ''}\`)`, ["md:flex"]],
+				["a.svelte", `<div class="hover:bg-red-500 flex"></div>`, ["hover:bg-red-500", "flex"]],
+				["a.astro", `<div class:list="hover:bg-red-500 flex"></div>`, ["hover:bg-red-500", "flex"]],
+				[
+					"a.vue",
+					`<template><div :class="['hover:bg-red-500', { 'md:flex': on }]"></div></template>`,
+					["hover:bg-red-500", "md:flex"],
+				],
+			] as const
+		).map(
+			([path, content, expected]) =>
+				[
+					`no class list yields its prefixes in ${path}: ${content}`,
+					{ path, content, expected },
+				] as const,
+		),
+		(_case, { path, content, expected }) => {
+			const candidates = candidatesOf({ path, content });
+			expect(candidates.filter((c) => c.origin !== "plain").map((c) => c.value)).toEqual(expected);
+		},
+	);
 });
 
 describe("candidate lists", () => {
@@ -277,50 +291,55 @@ describe("candidate lists", () => {
 			]),
 		);
 
-	test.each([
-		[
-			"one attribute value",
-			"a.html",
-			`<div class=" flex px-2 ">`,
-			{ flex: "flex px-2", "px-2": "flex px-2" },
-		],
-		[
-			"two attributes",
-			"a.html",
-			`<i class="p-2"></i><b class="p-4"></b>`,
-			{ "p-2": "p-2", "p-4": "p-4" },
-		],
-		[
-			"a helper's separate arguments",
-			"a.ts",
-			`ri("px-2", "px-4 py-1");`,
-			{ "px-2": "px-2", "px-4": "px-4 py-1", "py-1": "px-4 py-1" },
-		],
-		[
-			"a ternary's two branches",
-			"a.tsx",
-			`<div className={on ? "px-2" : "px-4"} />`,
-			{ "px-2": "px-2", "px-4": "px-4" },
-		],
-		[
-			"a template literal's runs, each its own",
-			"a.ts",
-			// biome-ignore lint/suspicious/noTemplateCurlyInString: the fixture is source text whose template literal must carry a real ${…} interpolation
-			"cn(`p-2 ${x} m-1`);",
-			{ "p-2": "p-2", "m-1": "m-1" },
-		],
-		[
-			"the classes around a brace group, which it holds no class of",
-			"a.html",
-			`<div class="px-2 hover:{underline} px-4">`,
-			{
-				"px-2": "px-2 hover:{underline} px-4",
-				"px-4": "px-2 hover:{underline} px-4",
-			},
-		],
-	] as const)("%s", (_name, path, content, expected) => {
-		expect(listsOf(path, content)).toMatchObject(expected);
-	});
+	rows(
+		(
+			[
+				[
+					"one attribute value",
+					"a.html",
+					`<div class=" flex px-2 ">`,
+					{ flex: "flex px-2", "px-2": "flex px-2" },
+				],
+				[
+					"two attributes",
+					"a.html",
+					`<i class="p-2"></i><b class="p-4"></b>`,
+					{ "p-2": "p-2", "p-4": "p-4" },
+				],
+				[
+					"a helper's separate arguments",
+					"a.ts",
+					`ri("px-2", "px-4 py-1");`,
+					{ "px-2": "px-2", "px-4": "px-4 py-1", "py-1": "px-4 py-1" },
+				],
+				[
+					"a ternary's two branches",
+					"a.tsx",
+					`<div className={on ? "px-2" : "px-4"} />`,
+					{ "px-2": "px-2", "px-4": "px-4" },
+				],
+				[
+					"a template literal's runs, each its own",
+					"a.ts",
+					// biome-ignore lint/suspicious/noTemplateCurlyInString: the fixture is source text whose template literal must carry a real ${…} interpolation
+					"cn(`p-2 ${x} m-1`);",
+					{ "p-2": "p-2", "m-1": "m-1" },
+				],
+				[
+					"the classes around a brace group, which it holds no class of",
+					"a.html",
+					`<div class="px-2 hover:{underline} px-4">`,
+					{
+						"px-2": "px-2 hover:{underline} px-4",
+						"px-4": "px-2 hover:{underline} px-4",
+					},
+				],
+			] as const
+		).map(([name, path, content, expected]) => [name, { path, content, expected }] as const),
+		(_name, { path, content, expected }) => {
+			expect(listsOf(path, content)).toMatchObject(expected);
+		},
+	);
 
 	test("a candidate only the whole-file scan found has none", () => {
 		const candidates = candidatesOf({ path: "a.ts", content: 'const mode = "flex";' });

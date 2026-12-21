@@ -13,11 +13,11 @@
 
 import { describe, expect, it } from "vitest";
 import { THEME_VARIABLES, type ThemeVariable } from "../../src/theme/tokens/variables.js";
-import { captureCommands } from "../helpers/cli.js";
-import { throwsDiagnostic } from "../helpers/diagnostics.js";
-import { expectInOrder } from "../helpers/order.js";
-import { entry, files, read, testProject } from "../helpers/test-project.js";
-import { themeOf } from "../helpers/theme.js";
+import { captureCommands } from "../helpers/engine/cli.js";
+import { throwsDiagnostic } from "../helpers/kit/diagnostics.js";
+import { expectInOrder } from "../helpers/kit/order.js";
+import { entry, files, read, testProject } from "../helpers/fs/test-project.js";
+import { themeOf } from "../helpers/engine/theme.js";
 
 const THEME = entry(`@color { brand: 0.18 330; surface: oklch(0.98 0.01 260); }
 @text { body: 1rem, 1.5; display: 3rem, 1.1; }

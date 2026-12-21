@@ -35,10 +35,7 @@ const NUMERIC_AXES: Readonly<Record<string, readonly string[]>> = {
 };
 
 /** `font-variant-numeric`, one slot per axis a class can set. */
-export const FONT_VARIANT_NUMERIC = optionalSlots(
-	"font-variant-numeric",
-	Object.keys(NUMERIC_AXES),
-);
+const FONT_VARIANT_NUMERIC = optionalSlots("font-variant-numeric", Object.keys(NUMERIC_AXES));
 
 /** Every font-variant-numeric class, writing its axis's slot. */
 const FONT_VARIANT_NUMERIC_STATICS: Readonly<Record<string, UtilityResult>> = Object.fromEntries(
@@ -206,5 +203,5 @@ export const TYPOGRAPHY: Family = {
 		}),
 	],
 	statics: TYPOGRAPHY_STATICS,
-	support: [{ registrations: FONT_VARIANT_NUMERIC.slots }],
+	support: [{ id: "font-variant-numeric", registrations: FONT_VARIANT_NUMERIC.slots }],
 };

@@ -32,6 +32,7 @@ import {
 	isCSSLineBreak,
 	skipWhile,
 } from "../chars.js";
+import { escapeEnd } from "./escape.js";
 
 /**
  * Where `//` opens a comment, which runs to the end of its line.
@@ -244,7 +245,7 @@ export function walk(
 		}
 		if (code === CC_BACKSLASH) {
 			statementStart = false;
-			i += 2;
+			i = escapeEnd(css, i);
 			continue;
 		}
 		if (code === CC_PAREN_OPEN) parens++;

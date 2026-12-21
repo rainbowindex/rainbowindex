@@ -5,16 +5,16 @@
  * The slot's build (font-slot-build.ts) says which options each kind of slot
  * takes; those cases are here, beside the options.
  *
- * Most cases read one slot on its own (helpers/directive-bodies.ts), as the
+ * Most cases read one slot on its own (helpers/engine/directive-bodies.ts), as the
  * resolver reads it; the one about a key in any script reads the whole
  * stylesheet.
  */
 
 import { describe, expect, it } from "vitest";
-import { withCode } from "../helpers/diagnostics.js";
-import { nestedSlot, parseFontBody } from "../helpers/directive-bodies.js";
-import { file } from "../helpers/fonts.js";
-import { readTheme } from "../helpers/theme.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { nestedSlot, parseFontBody } from "../helpers/engine/directive-bodies.js";
+import { file } from "../helpers/engine/fonts.js";
+import { readTheme } from "../helpers/engine/theme.js";
 
 describe("an @font slot's metrics", () => {
 	it.each([

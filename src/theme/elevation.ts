@@ -14,7 +14,7 @@
  * docs/theming.md lists every layer's geometry and colour in a table, and
  * quotes what `shadow-px` compiles to: change a value here and change both.
  */
-import { lightDark } from "./color/declarations.js";
+import { lightDark } from "../css/print.js";
 import type { ThemeScales } from "./resolved-theme.js";
 
 // A layer's colour in each mode is a `light-dark()` pair. A transparent side

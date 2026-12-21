@@ -7,19 +7,19 @@
  * list and gathers what the classes and the user's CSS need.
  */
 
+import { cssWords } from "../css/whitespace.js";
+import { type Diagnostic, stop } from "../diagnostics.js";
+import { createRi } from "../merge/index.js";
+import { type Report, replay } from "../report.js";
+import { DiagnosticSink } from "../sink.js";
+import type { ResolvedTheme } from "../theme/resolved-theme.js";
 import {
 	createTokenUsage,
 	mergeTokenUsage,
 	recordTokenReferences,
 	type TokenUsage,
 } from "../theme/tokens/token-refs.js";
-import { cssWords } from "../css/whitespace.js";
-import { type Diagnostic, stop } from "../diagnostics.js";
-import type { ResolvedTheme } from "../theme/resolved-theme.js";
-import { createRi } from "../merge/index.js";
 import type { SlotRegistration } from "../utilities/slots.js";
-import type { Report } from "../report.js";
-import { DiagnosticSink } from "../sink.js";
 import {
 	type ClassCompileEntry,
 	type CompiledRule,
@@ -32,7 +32,8 @@ import { createThemeSnapshot } from "./theme-snapshot.js";
 /**
  * What a compile produced, and every token its rules read. Besides the two
  * color sets, there is one `used*` set per token family (`usedTextSizes`,
- * `usedFonts`, `usedShadows` and the rest), named in `TOKEN_FAMILIES`.
+ * `usedFonts`, `usedShadows` and the rest), one per row of `DEMAND_FAMILIES`
+ * (theme/tokens/token-refs.ts).
  */
 export interface CompiledClasses extends TokenUsage {
 	/** All compiled CSS rules. */
@@ -90,11 +91,6 @@ export interface CompileInput {
 	readonly userCSS: string;
 }
 
-/** `options` with what a caller left out settled: every class authored, and no user CSS. */
-function settled({ authored, userCSS = "" }: CompileOptions): CompileInput {
-	return { authored: authored ?? "all", userCSS };
-}
-
 /**
  * Compile a class list: each class once, replaying the per-theme memo, the rules
  * sorted deterministically, and the user's CSS read as demand of its own. What it
@@ -128,7 +124,7 @@ export function compileClasses(
 		// memoized containers themselves are never handed out.
 		const recorded = entry.recorded;
 		if (recorded !== null) {
-			for (const found of recorded.diagnostics) report.report(found);
+			replay(recorded.diagnostics, report);
 			mergeTokenUsage(result, recorded);
 		}
 		if (entry.kind === "rule") {
@@ -207,11 +203,7 @@ export function createCompiler(): {
 	let latest: ResolvedTheme | null = null;
 
 	return {
-		compile(
-			classNames: Iterable<string>,
-			theme: ResolvedTheme,
-			options: CompileOptions = {},
-		): CompilationResult {
+		compile(classNames, theme, options = {}) {
 			// Untyped callers reach here, so what they pass is checked here. A bare
 			// string is iterable per-character, so it is read as a class list instead
 			// of compiling nothing, split as a class attribute is: on ASCII
@@ -230,7 +222,12 @@ export function createCompiler(): {
 				);
 			}
 			const sink = new DiagnosticSink();
-			const compiled = compileClasses(list, theme, settled(options), sink);
+			const compiled = compileClasses(
+				list,
+				theme,
+				{ authored: options.authored ?? "all", userCSS: options.userCSS ?? "" },
+				sink,
+			);
 			latest = theme;
 			return { ...compiled, diagnostics: [...sink.diagnostics] };
 		},

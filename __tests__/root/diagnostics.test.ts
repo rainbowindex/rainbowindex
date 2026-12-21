@@ -6,23 +6,25 @@
  * core/diagnostics-api.test.ts's.
  */
 
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
 	DEFAULT_DOCS_ORIGIN,
 	DiagnosticError,
 	diagnostic,
 	diagnosticUrl,
+	docsOriginOf,
 	docsUrl,
 	severityForCode,
 	stop,
 } from "../../src/diagnostics.js";
 import { warningCode } from "../../src/editor/compat.js";
-import { freshImport } from "../helpers/modules.js";
 
 /**
- * `RI_DOCS_ORIGIN` is read once, at module load, so each case needs its own
- * module instance — which is also the honest shape of the thing: a process
- * cannot change where its documentation lives halfway through a build.
+ * What an `RI_DOCS_ORIGIN` value makes the origin, read through the rule the
+ * module reads the variable with (`docsOriginOf`): the module reads it the
+ * first time it builds a link and keeps it, since a process cannot change where
+ * its documentation lives halfway through a build, so no test can set it for
+ * the module after that.
  *
  * The rejection cases are the ones worth pinning. A bad origin does not throw
  * anywhere; it is silently woven into every warning the build emits and into
@@ -30,36 +32,33 @@ import { freshImport } from "../helpers/modules.js";
  * somebody clicks one.
  */
 describe("RI_DOCS_ORIGIN", () => {
-	async function urlWith(origin: string | undefined): Promise<string | null> {
-		const mod = await freshImport(() => import("../../src/diagnostics.js"), {
-			env: { RI_DOCS_ORIGIN: origin },
-		});
-		return mod.diagnosticUrl("RI-1106");
-	}
-
-	test("unset keeps the published origin", async () => {
-		expect(await urlWith(undefined)).toBe("https://rainbowindex.dev/d/RI-1106");
+	test("unset keeps the published origin", () => {
+		expect(docsOriginOf(undefined)).toBe("https://rainbowindex.dev");
 		expect(DEFAULT_DOCS_ORIGIN).toBe("https://rainbowindex.dev");
 	});
 
-	test("an http(s) origin replaces it", async () => {
-		expect(await urlWith("http://localhost:5173")).toBe("http://localhost:5173/d/RI-1106");
-		expect(await urlWith("https://preview.example.com")).toBe(
-			"https://preview.example.com/d/RI-1106",
-		);
+	test("an http(s) origin replaces it", () => {
+		expect(docsOriginOf("http://localhost:5173")).toBe("http://localhost:5173");
+		expect(docsOriginOf("https://preview.example.com")).toBe("https://preview.example.com");
 	});
 
-	test("trailing slashes are stripped, not doubled into the path", async () => {
-		expect(await urlWith("http://localhost:5173///")).toBe("http://localhost:5173/d/RI-1106");
+	test("trailing slashes are stripped, not doubled into the path", () => {
+		expect(docsOriginOf("http://localhost:5173///")).toBe("http://localhost:5173");
 	});
 
-	test("a value that is not an http(s) URL is ignored", async () => {
+	test("a value that is not an http(s) URL is ignored", () => {
 		// The mistake this knob invites: `localhost:5173` parses as a URL whose
 		// protocol is `localhost:`, so a bare-scheme check would let it through
 		// and every link would be unclickable.
 		for (const bad of ["localhost:5173", "rainbowindex.dev", "ftp://example.com", "   ", ""]) {
-			expect(await urlWith(bad)).toBe("https://rainbowindex.dev/d/RI-1106");
+			expect(docsOriginOf(bad)).toBe("https://rainbowindex.dev");
 		}
+	});
+
+	test("is read when a link is first built, and kept after the variable moves", () => {
+		const first = diagnosticUrl("RI-1106");
+		vi.stubEnv("RI_DOCS_ORIGIN", "http://localhost:5173");
+		expect(diagnosticUrl("RI-1106")).toBe(first);
 	});
 });
 

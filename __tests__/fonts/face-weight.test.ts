@@ -9,9 +9,9 @@
 import { describe, expect, it } from "vitest";
 import { readFaceWeight } from "../../src/fonts/face-grammar.js";
 import { describeSlotWeights, weightIsLoaded } from "../../src/fonts/weights.js";
-import { fileFace, googleFace, googleUrlOf, localSlot } from "../helpers/fonts.js";
-import { resolveClass } from "../helpers/resolve.js";
-import { readTheme } from "../helpers/theme.js";
+import { CSS2, fileFace, googleFace, googleUrlOf, localSlot } from "../helpers/engine/fonts.js";
+import { resolveClass } from "../helpers/engine/resolve.js";
+import { readTheme } from "../helpers/engine/theme.js";
 
 const google = (weight: string) => googleFace({ weight, style: "normal" });
 
@@ -25,8 +25,7 @@ const spansOf = (weight: string) => readFaceWeight(weight)?.spans;
 const urlOf = (weight: string): string => googleUrlOf(google(weight));
 
 /** The URL {@link urlOf} writes for a `wght` axis of `values`. */
-const interUrl = (values: string): string =>
-	`https://fonts.googleapis.com/css2?family=Inter:wght@${values}&display=swap`;
+const interUrl = (values: string): string => `${CSS2}Inter:wght@${values}&display=swap`;
 
 describe("the weights a face's weight covers", () => {
 	it("keeps the descriptor as written beside the weights it covers", () => {

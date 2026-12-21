@@ -9,9 +9,9 @@
  */
 
 import { describe, expect, test } from "vitest";
-import { withCode } from "../helpers/diagnostics.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
-import { readTheme } from "../helpers/theme.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
+import { readTheme } from "../helpers/engine/theme.js";
 import { DROPPED, REMOVED_ROWS, REMOVED_SAMPLES, type RemovedRow } from "./removed-spellings.js";
 
 /** What a compile defines: the generated sections, the classes it compiled and the theme. */

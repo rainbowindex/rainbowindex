@@ -28,12 +28,12 @@ import {
 	SOURCE_GLOB,
 } from "../../bench/src/tree.mjs";
 import { hasRuleFor } from "../../scripts/lib/class-rule.mjs";
-import { consoleFromHere } from "../helpers/console.js";
-import { callsOf } from "../helpers/module-source.js";
-import { freshImport } from "../helpers/modules.js";
-import { holdKnown } from "../helpers/policy.js";
-import { readRepoFile, repoFiles, repoPath } from "../helpers/repo.js";
-import { testProject } from "../helpers/test-project.js";
+import { consoleFromHere } from "../helpers/kit/console.js";
+import { callsOf } from "../helpers/checkout/module-source.js";
+import { freshImport } from "../helpers/fs/modules.js";
+import { holdKnown } from "../helpers/checkout/policy.js";
+import { readRepoFile, repoFiles, repoPath } from "../helpers/checkout/repo.js";
+import { testProject } from "../helpers/fs/test-project.js";
 
 /** A tree small enough for a unit test. */
 const COUNT = 8;

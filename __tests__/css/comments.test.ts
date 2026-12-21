@@ -10,7 +10,7 @@
 import { describe, expect, it, test } from "vitest";
 import {
 	blankComments,
-	blankSpan,
+	blankCommentsAndStrings,
 	commentsAbove,
 	commentsIn,
 	firstCode,
@@ -86,10 +86,7 @@ describe("replaceTrivia, the one rewriter", () => {
 	it("replaces comments, strings, or both, and keeps what a replacer declines", () => {
 		const css = `a /* c */ "s/*" b /*! keep */ 'q'`;
 		expect(replaceTrivia(css, VALUE_TEXT, { comment: () => "" })).toBe(`a  "s/*" b  'q'`);
-		const spaces = blankSpan(css);
-		expect(replaceTrivia(css, VALUE_TEXT, { comment: spaces, string: spaces })).toHaveLength(
-			css.length,
-		);
+		expect(blankCommentsAndStrings(css, VALUE_TEXT)).toHaveLength(css.length);
 		expect(
 			replaceTrivia(css, VALUE_TEXT, {
 				comment: (start) => (css.startsWith("/*!", start) ? undefined : ""),
@@ -100,10 +97,8 @@ describe("replaceTrivia, the one rewriter", () => {
 
 	it("blanks a span to spaces, keeping every line break of each kind when asked", () => {
 		const css = 'a /* x\r\ny\rz\u2028w */ "s\\\nt" b';
-		const blanked = (keepLineBreaks: boolean) => {
-			const spaces = blankSpan(css, { keepLineBreaks });
-			return replaceTrivia(css, VALUE_TEXT, { comment: spaces, string: spaces });
-		};
+		const blanked = (keepLineBreaks: boolean) =>
+			blankCommentsAndStrings(css, VALUE_TEXT, { keepLineBreaks });
 		expect(blanked(false)).toBe(`a ${" ".repeat(css.length - 4)} b`);
 		// A carriage return alone is a line break too: the editor's blank once kept only `\n`.
 		expect(blanked(true)).toBe(`a ${"    \r\n \r \u2028    "} ${"   \n  "} b`);

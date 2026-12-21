@@ -47,9 +47,9 @@ import {
 	runtimeImportsReachableFrom,
 	sourceGraph,
 	underSrc,
-} from "../helpers/module-graph.js";
-import { holdKnown, holdRule, type Scope } from "../helpers/policy.js";
-import { sourceFiles } from "../helpers/repo.js";
+} from "../helpers/checkout/module-graph.js";
+import { holdKnown, holdRule, type Scope } from "../helpers/checkout/policy.js";
+import { sourceFiles } from "../helpers/checkout/repo.js";
 
 /** A place in the order: a directory under `src/`, a module at its root, or a module a directory sets apart. */
 interface Place {
@@ -74,6 +74,8 @@ interface Place {
 const ORDER: readonly Place[] = [
 	// The foundation: the root modules, in the order they read each other.
 	{ place: "chars", browser: true },
+	// Records keyed by a closed set of names.
+	{ place: "records", browser: true },
 	{ place: "safelist", browser: true },
 	{ place: "text", browser: true },
 	{ place: "paths", browser: true },
@@ -84,6 +86,8 @@ const ORDER: readonly Place[] = [
 	{ place: "suggest" },
 	{ place: "runtime", browser: true },
 	{ place: "atomic-file" },
+	// How a path on disk is printed: Node-only, below the CLI and the Vite plugin that print one.
+	{ place: "display-path" },
 	{ place: "diagnostic-codes.generated", browser: true },
 	{ place: "diagnostics", browser: true },
 	{ place: "report", browser: true },
@@ -105,16 +109,22 @@ const ORDER: readonly Place[] = [
 	{ place: "utilities" },
 	{ place: "directives/builtin-shadowing" },
 	{ place: "directives/resolver" },
-	// The project, its sources, and the compile.
+	// The project, its sources, and the compile. The project model reads no
+	// disk, so an editor host runs it on its own files; what reads the disk
+	// stands apart, above it, so nothing of the model reaches `node:fs`.
 	{ place: "project" },
+	{ place: "project/node" },
 	{ place: "scanner" },
 	{ place: "engine" },
 	{ place: "compile" },
 	{ place: "migrate" },
 	// The surfaces.
 	{ place: "editor" },
-	{ place: "cli" },
+	// The integrations print through the console helpers below them
+	// (runtime.ts, display-path.ts), never the CLI's, so neither surface reads
+	// the other.
 	{ place: "integrations" },
+	{ place: "cli" },
 	{ place: "entries" },
 ];
 

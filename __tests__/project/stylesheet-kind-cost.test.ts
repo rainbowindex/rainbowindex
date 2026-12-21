@@ -10,9 +10,9 @@ import { hasEntryActivation } from "../../src/directives/activation.js";
 import { isEntry } from "../../src/project/entry-kind.js";
 import type { ImportResolver } from "../../src/project/resolver.js";
 import { stylesheetOf } from "../../src/project/stylesheet.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { memoryTree } from "../helpers/memory-tree.js";
-import { entry } from "../helpers/test-project.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { memoryTree } from "../helpers/fs/memory-tree.js";
+import { entry } from "../helpers/fs/test-project.js";
 
 /** Whether the compiler builds a stylesheet *for* `css`, its imports read through `resolve`, with no entry known. */
 const builtFor = (css: string, resolve: ImportResolver, from?: string): boolean =>

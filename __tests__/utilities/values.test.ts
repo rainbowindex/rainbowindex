@@ -12,9 +12,9 @@ import {
 	signed,
 	spacingLookup,
 } from "../../src/utilities/values.js";
-import { negativeSpacing, spacing } from "../helpers/emitted.js";
-import { declsOf } from "../helpers/resolve.js";
-import { themeOf } from "../helpers/theme.js";
+import { negativeSpacing, spacing } from "../helpers/fixtures/emitted.js";
+import { declsOf } from "../helpers/engine/resolve.js";
+import { themeOf } from "../helpers/engine/theme.js";
 
 describe("spacingLookup", () => {
 	test.each([

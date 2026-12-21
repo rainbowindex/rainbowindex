@@ -5,11 +5,11 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { type PropertyValues, ownDeclarations, readCSS } from "../helpers/compiled-css.js";
-import { withCode } from "../helpers/diagnostics.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
-import { entry } from "../helpers/test-project.js";
-import { readTheme, themeOf } from "../helpers/theme.js";
+import { type PropertyValues, ownDeclarations, readCSS } from "../helpers/engine/compiled-css.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
+import { entry } from "../helpers/fs/test-project.js";
+import { readTheme, themeOf } from "../helpers/engine/theme.js";
 
 describe("@register", () => {
 	it("grouped name list shares one definition across all names", () => {

@@ -10,8 +10,8 @@ import { resolve } from "node:path";
 import type { EntryAnalysis } from "../compile/analyze.js";
 import { clientTheme, type ProjectEntryRead } from "../compile/client-theme.js";
 import type { Diagnostic } from "../diagnostics.js";
-import { nodeReading, type ProjectReading } from "../project/project.js";
-import type { Report } from "../report.js";
+import { nodeReading, type ProjectReading } from "../project/node/project.js";
+import { type Report, replay } from "../report.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
 import type { CliContext } from "./context.js";
 import { type GeneratedFormat, generatedFile } from "./generated.js";
@@ -32,7 +32,8 @@ export function sayRead(
 	{ findings }: Pick<ProjectEntryRead, "findings">,
 	sink: { readonly diagnostics: readonly Diagnostic[] },
 ): void {
-	for (const found of [...findings, ...sink.diagnostics]) out.report(found);
+	replay(findings, out);
+	replay(sink.diagnostics, out);
 }
 
 /**

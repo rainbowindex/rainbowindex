@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SHADOWS } from "../../src/theme/elevation.js";
-import { compileClasses } from "../helpers/rules.js";
+import { compileClasses } from "../helpers/engine/rules.js";
 
 const TOKEN_CLASSES = [
 	"sm:flex",

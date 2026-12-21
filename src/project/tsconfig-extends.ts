@@ -1,8 +1,8 @@
 /**
  * What a tsconfig's `extends` names, resolved TypeScript's way: a relative or
  * absolute path, or a package through its `exports` as `require` would, else
- * its `tsconfig` field, else its `tsconfig.json`. IO-free, like the reader it
- * serves (project/tsconfig.ts): every read goes through the `read` it is handed.
+ * its `tsconfig` field, else its `tsconfig.json`. Like the reader it serves
+ * (project/tsconfig.ts), it reads every file through the `read` it is handed.
  */
 
 import { isJSONObject, parseJSONCObject } from "../jsonc.js";

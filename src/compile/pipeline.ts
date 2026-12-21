@@ -9,25 +9,28 @@ import { stripRIDirectives } from "../directives/strip.js";
 import type { Authored } from "../engine/index.js";
 import { resolveGoogleFonts } from "../fonts/google/index.js";
 import type { Stylesheet } from "../project/stylesheet.js";
+import type { Report } from "../report.js";
 import type { DiagnosticSink } from "../sink.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
 import { analyzeEntry, type EntryAnalysis } from "./analyze.js";
-import { effectiveThemeOf, type FontResolver, type ResolvedFonts, startFonts } from "./fonts.js";
-import { type RenderInput, renderInto, settleRender } from "./render.js";
+import { effectiveThemeOf, type FontResolver, startFonts } from "./fonts.js";
+import type { Section } from "./layers.js";
+import {
+	type PrintedStylesheet,
+	printed,
+	type RenderInput,
+	renderInto,
+	settleRender,
+} from "./render.js";
+import { staged } from "./stages.js";
 
 /** A project's compiled stylesheet, and what compiling it read and said. */
-export interface CompileProjectResult {
-	/** The whole stylesheet: `sections`, then `userCSS`. */
-	css: string;
-	/** Generated output only — user CSS is carried separately in `userCSS`. */
-	sections: string[];
-	/** The user's own CSS (RI directives stripped), appended after `sections` in `css`. */
-	userCSS: string;
+export interface CompileProjectResult extends PrintedStylesheet {
 	classNames: string[];
 	theme: ResolvedTheme;
 	/**
 	 * Everything the analysis and the compile found, in order, each once:
-	 * `sink.diagnostics`, read here and written only through `sink`.
+	 * `sink.diagnostics` itself, read here and written only through `sink`.
 	 */
 	readonly diagnostics: readonly Diagnostic[];
 	/**
@@ -36,6 +39,16 @@ export interface CompileProjectResult {
 	 * silenced by the entry's `ri-disable` like any other.
 	 */
 	sink: DiagnosticSink;
+}
+
+/**
+ * An entry's compile as the engine keeps it: the result its public caller gets,
+ * and the generated sections each with its kind, whose texts are
+ * `compiled.sections`.
+ */
+export interface CompiledEntry {
+	readonly compiled: CompileProjectResult;
+	readonly kinded: readonly Section[];
 }
 
 /** The classes a compile collects before it finishes, and which of them were written by hand. */
@@ -60,62 +73,53 @@ export interface EntryChoices extends Pick<Partial<RenderInput>, "label" | "proc
  *
  * Analyzed through the single-entry memo (`analyzeEntry`, kept), its fonts started,
  * its classes collected by `collectClasses` — which reports what it finds to the
- * analysis's sink — and the stylesheet finished, which says the fonts' and then
- * the render's: so the font warnings follow `collectClasses`'s, as they reach a
- * build.
+ * report it is handed — and the stylesheet rendered: its own `@apply` classes
+ * with the rest. Every warning reaches the analysis's sink, after the
+ * analysis's own, in the entry's order (COMPILE_ORDER, compile/stages.ts):
+ * `collectClasses`'s, the fonts', then the render's, as they reach a build,
+ * though the fonts resolve while the classes are collected.
  */
 export async function compileEntry(
 	sheet: Stylesheet,
 	choices: EntryChoices,
-	collectClasses: (analysis: EntryAnalysis) => CollectedClasses | Promise<CollectedClasses>,
-): Promise<CompileProjectResult> {
+	collectClasses: (
+		analysis: EntryAnalysis,
+		report: Report,
+	) => CollectedClasses | Promise<CollectedClasses>,
+): Promise<CompiledEntry> {
 	const analysis = analyzeEntry(sheet, { kept: true });
+	const { sink } = analysis;
+	const stages = staged("entry");
 	// Its only input is the pre-scan theme, so it runs while the classes are
 	// collected.
-	const fonts = startFonts(analysis.theme, choices.resolveFonts ?? resolveGoogleFonts);
-	const collected = await collectClasses(analysis);
-	return finishCompilation(analysis, collected, await fonts, {
-		label: choices.label ?? sheet.path,
-		processCssFunctions: choices.processCssFunctions,
-	});
-}
-
-/**
- * Finish an entry's compile from its analysis, its classes and its resolved
- * fonts: the stylesheet rendered, its own `@apply` classes with the rest. Every
- * warning goes to the analysis's sink, after the analysis's own and whatever
- * the caller collected the classes with: the fonts', then the render's, in the
- * order they run.
- */
-function finishCompilation(
-	analysis: EntryAnalysis,
-	{ classes, authored }: CollectedClasses,
-	fonts: ResolvedFonts,
-	choices: Pick<Partial<RenderInput>, "label" | "processCssFunctions">,
-): CompileProjectResult {
-	const { sink } = analysis;
-	for (const found of fonts.diagnostics) sink.report(found);
-	const theme = effectiveThemeOf(analysis.theme, fonts.fonts);
+	const fonts = startFonts(
+		analysis.theme,
+		choices.resolveFonts ?? resolveGoogleFonts,
+		stages.at("fonts"),
+	);
+	const { classes, authored } = await collectClasses(analysis, stages.at("classes"));
+	const theme = effectiveThemeOf(analysis.theme, await fonts);
 
 	// The render is the pipeline's core, and the editor's whole stylesheet: it
 	// reads the user's own CSS, stripped of the directives, for the classes its
-	// `@apply` names too. What it says goes through the analysis's sink, so a
+	// `@apply` names too. What it says reaches the analysis's sink, so a
 	// `--theme()` the user CSS cannot resolve is said once and silenced by the
 	// entry's `ri-disable` like every other warning.
-	const rendered = renderInto(
-		theme,
-		classes,
-		settleRender({ ...choices, authored, userCSS: stripRIDirectives(analysis.inlined.css) }),
-		sink,
-	);
+	const input = settleRender({
+		label: choices.label ?? sheet.path,
+		processCssFunctions: choices.processCssFunctions,
+		authored,
+		userCSS: stripRIDirectives(analysis.inlined.css),
+	});
+	const rendered = renderInto(theme, classes, input, stages.at("render"));
+	stages.sayTo(sink);
 
-	return {
-		css: rendered.css,
-		sections: rendered.sections,
-		userCSS: rendered.userCSS,
+	const compiled: CompileProjectResult = {
+		...printed(rendered),
 		classNames: [...rendered.classNames],
 		theme,
 		diagnostics: sink.diagnostics,
 		sink,
 	};
+	return { compiled, kinded: rendered.sections };
 }

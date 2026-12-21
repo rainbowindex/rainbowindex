@@ -10,9 +10,9 @@ import { type DeclarationSite, declarationSites } from "../../src/editor/declara
 import { isEntriesBody } from "../../src/directives/foundation.js";
 import { DIRECTIVES } from "../../src/directives/registry.js";
 import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
-import { SCALE_VALUES, type ValueScaleDirective } from "../helpers/directive-samples.js";
-import { spanned } from "../helpers/spans.js";
-import { themeOf } from "../helpers/theme.js";
+import { SCALE_VALUES, type ValueScaleDirective } from "../helpers/fixtures/directive-samples.js";
+import { spanned } from "../helpers/kit/spans.js";
+import { themeOf } from "../helpers/engine/theme.js";
 
 /** Each site as `kind directive name = text at its span`. */
 const sites = (css: string) =>

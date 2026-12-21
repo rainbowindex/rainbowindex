@@ -7,9 +7,9 @@
 import { describe, expect, it } from "vitest";
 import { type AcceptedLookupOptions, lookUpAccepted } from "../../src/project/accepted-entry.js";
 import { answered } from "../../src/project/entry-lookup.js";
-import { codesOf } from "../helpers/diagnostics.js";
-import { BRAND_THEME } from "../helpers/fixture-css.js";
-import { memoryTree } from "../helpers/memory-tree.js";
+import { codesOf } from "../helpers/kit/diagnostics.js";
+import { BRAND_THEME } from "../helpers/fixtures/fixture-css.js";
+import { memoryTree } from "../helpers/fs/memory-tree.js";
 
 const ROOT = "/p";
 const TAILWIND = '@import "tailwindcss";\n';

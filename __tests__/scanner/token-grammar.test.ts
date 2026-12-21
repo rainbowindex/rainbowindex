@@ -24,16 +24,13 @@ import {
 	type ReadingRow,
 	read,
 	readFile,
-} from "../helpers/candidates.js";
-import { rows, type Table } from "../helpers/rows.js";
-import { entry } from "../helpers/test-project.js";
-import { readTheme } from "../helpers/theme.js";
+	readings,
+} from "../helpers/engine/candidates.js";
+import { rows } from "../helpers/kit/rows.js";
+import { entry } from "../helpers/fs/test-project.js";
+import { readTheme } from "../helpers/engine/theme.js";
 
 type Values = Readonly<Record<string, Reading>>;
-
-/** One test per row, each read through `expectReading`. */
-const readingRows = (table: Table<ReadingRow>): void =>
-	rows(table, (_name, row) => expectReading(row));
 
 /**
  * Each reader a filter applies under, by the path it reads a file at: the
@@ -67,7 +64,7 @@ describe("the classes the scan reads", () => {
 		values: read(...classes),
 	});
 
-	readingRows({
+	readings({
 		"an HTML class attribute": scan('<div class="flex items-center p-4">', [
 			"flex",
 			"items-center",
@@ -161,7 +158,7 @@ describe("the candidate filters", () => {
 	// read by every reader: what the token scan rejects, no file type's
 	// collectors bring back.
 	describe("drop", () => {
-		readingRows(
+		readings(
 			Object.entries({
 				"a JS subscript expression": {
 					content: "const x = lessons[activeIndex - 1];",
@@ -244,17 +241,17 @@ describe("the candidate filters", () => {
  */
 describe("a named group", () => {
 	describe("is one token", () => {
-		readingRows(whole(["group/item", "group-hover/item:underline"], ["underline"]));
+		readings(whole(["group/item", "group-hover/item:underline"], ["underline"]));
 	});
 
 	describe("is one token for a named peer and a named container", () => {
-		readingRows(whole(["peer-checked/sidebar:block", "@sidebar/sm:flex"], ["block"]));
+		readings(whole(["peer-checked/sidebar:block", "@sidebar/sm:flex"], ["block"]));
 	});
 
 	describe("leaves a utility's own value modifier alone", () => {
 		// `text-lg/7` and `bg-red-500/50` carry a slash in the value rather than
 		// the variant, and were never affected.
-		readingRows(whole(["text-lg/7", "bg-red-500/50"], []));
+		readings(whole(["text-lg/7", "bg-red-500/50"], []));
 	});
 });
 
@@ -266,11 +263,11 @@ describe("a named group", () => {
  */
 describe("a nested bracket", () => {
 	describe("keeps its variant one token, and invents no class from the torn tail", () => {
-		readingRows(whole(["group-[&[href]]:underline", "has-[[data-x]]:flex"], ["underline", "flex"]));
+		readings(whole(["group-[&[href]]:underline", "has-[[data-x]]:flex"], ["underline", "flex"]));
 	});
 
 	describe("keeps one token", () => {
-		readingRows(
+		readings(
 			[
 				// Grid line names are the ordinary reason a bracket sits inside a value.
 				["a utility's value", "grid-cols-[[full-start]_1fr_[full-end]]", "grid-cols-[[full-start]"],
@@ -283,14 +280,14 @@ describe("a nested bracket", () => {
 	});
 
 	describe("reads a value's lone `[` flat, as a quoted character", () => {
-		readingRows(whole(["before:content-['[']"], []));
+		readings(whole(["before:content-['[']"], []));
 	});
 
 	// Read nested over whitespace, a JavaScript array became one rejected
 	// token that took every word in it along; read over a line break, a
 	// comment's `[start, end)` reached a `]` lines later.
 	describe("nests no further than a line, and nowhere over whitespace in a value", () => {
-		readingRows({
+		readings({
 			"an array of literals": {
 				content: `for (const junk of [null, "nope", [], { a: "no" }]) {}`,
 				values: { nope: "read", no: "read" },
@@ -327,7 +324,7 @@ describe("a nested bracket", () => {
  */
 describe("class shapes the grammar did not know", () => {
 	describe("keeps the child variants `*` and `**` on their class", () => {
-		readingRows(
+		readings(
 			whole(
 				["*:py-2", "**:rounded", "hover:*:underline", "*:hover:p-2", "*:[&_p]:flex"],
 				["py-2", "rounded", "underline", "hover:p-2", "flex"],
@@ -338,11 +335,11 @@ describe("class shapes the grammar did not know", () => {
 	describe("keeps a star inside a compound variant name on its class", () => {
 		// `not-*` is not a variant the engine accepts, but tearing it left `p-1`,
 		// a real utility, as a class nobody wrote.
-		readingRows(whole(["not-*:p-1"], ["not-", "p-1"]));
+		readings(whole(["not-*:p-1"], ["not-", "p-1"]));
 	});
 
 	describe("keeps a percentage value and a percentage modifier", () => {
-		readingRows(
+		readings(
 			whole(
 				[
 					"from-10%",
@@ -359,7 +356,7 @@ describe("class shapes the grammar did not know", () => {
 	});
 
 	describe("keeps a second slash segment", () => {
-		readingRows(
+		readings(
 			whole(
 				["text-fluid-sm/3xl/7", "text-fluid-sm/3xl/tight", "text-fluid-sm/3xl/[1.3]"],
 				["text-fluid-sm/3xl"],
@@ -381,7 +378,7 @@ describe("class shapes the grammar did not know", () => {
 			expect(variants).toEqual(expect.arrayContaining(["*", "**", "md", "@md", "hocus"]));
 		});
 
-		readingRows(
+		readings(
 			whole(
 				variants.map((variant) => `${variant}:flex`),
 				["flex"],
@@ -398,7 +395,7 @@ describe("class shapes the grammar did not know", () => {
  */
 describe("a mixed-case custom property name", () => {
 	describe("keeps its paren shorthand through the case filter", () => {
-		readingRows(
+		readings(
 			whole(
 				[
 					"w-(--sidebarWidth)",
@@ -413,7 +410,7 @@ describe("a mixed-case custom property name", () => {
 	});
 
 	describe("is no excuse for a mixed-case name outside the property span", () => {
-		readingRows(
+		readings(
 			everyDialect(
 				"FooBar sm:MixedCase Bg-(--brand) w-(Foo) p-4",
 				keptAndDropped(["p-4"], ["FooBar", "sm:MixedCase", "Bg-(--brand)", "w-(Foo)"]),
@@ -434,7 +431,7 @@ describe("a non-ASCII name", () => {
 	describe("is one class in every dialect, a helper call's arguments included", () => {
 		// The truncated form is what the ASCII grammar produced: it reaches the
 		// compiler as an unknown class while the real one is missing.
-		readingRows([
+		readings([
 			...whole(["animate-ふわっ", "p-4"], ["animate-"]),
 			[
 				"in a helper call's two arguments",
@@ -450,7 +447,7 @@ describe("a non-ASCII name", () => {
 	describe("is one class in every part of a token", () => {
 		// Variant, important marker, value modifier and named group: one grammar,
 		// so a name character is one everywhere.
-		readingRows(
+		readings(
 			whole(
 				[
 					"hover:animate-ふわっ!",
@@ -464,14 +461,16 @@ describe("a non-ASCII name", () => {
 		);
 	});
 
-	test.each(EACH_DIALECT)("is reported at the span the author can see in %s", (_name, dialect) => {
+	describe("is reported at the span the author can see in", () => {
 		// The `u` flag changes what matches, not how an index counts, and the
 		// editor surface is the one that would notice if it did: candidatesOf
 		// holds the span to the text it covers.
-		byValue(
-			candidatesOf({ path: dialect.path, content: dialect.classList("animate-ふわっ") }),
-			"animate-ふわっ",
-		);
+		rows(EACH_DIALECT, (_name, dialect) => {
+			byValue(
+				candidatesOf({ path: dialect.path, content: dialect.classList("animate-ふわっ") }),
+				"animate-ふわっ",
+			);
+		});
 	});
 
 	test("takes letters, marks and digits, and no punctuation", () => {

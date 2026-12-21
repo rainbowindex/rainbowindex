@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
 import { printDeclaration } from "../../../src/css/print.js";
 import { createClassInspector } from "../../../src/engine/inspector.js";
 import type { CSSDeclaration } from "../../../src/utilities/result.js";
-import { applyTo } from "../../helpers/apply.js";
+import { applyTo } from "../../helpers/engine/apply.js";
 import {
 	type CSSInput,
 	nestedAtRule,
@@ -22,8 +22,8 @@ import {
 	readRules,
 	rootVariables,
 	ruleShapes,
-} from "../../helpers/compiled-css.js";
-import { withCode } from "../../helpers/diagnostics.js";
+} from "../../helpers/engine/compiled-css.js";
+import { withCode } from "../../helpers/kit/diagnostics.js";
 import {
 	BACKDROP_CHAIN,
 	BOX_SHADOW,
@@ -31,14 +31,14 @@ import {
 	negativeSpacing,
 	radius,
 	spacing,
-} from "../../helpers/emitted.js";
-import { runPostcss } from "../../helpers/postcss.js";
-import { type Emitted, resolveClass } from "../../helpers/resolve.js";
-import { emits } from "../../helpers/rows.js";
-import { compileClasses, compiledRuleText } from "../../helpers/rules.js";
-import { compileStylesheet } from "../../helpers/stylesheet.js";
-import { entry, testProject } from "../../helpers/test-project.js";
-import { readTheme, themeOf } from "../../helpers/theme.js";
+} from "../../helpers/fixtures/emitted.js";
+import { runPostcss } from "../../helpers/engine/postcss.js";
+import { type Emitted, resolveClass } from "../../helpers/engine/resolve.js";
+import { emits } from "../../helpers/engine/emits.js";
+import { compileClasses, compiledRuleText } from "../../helpers/engine/rules.js";
+import { compileStylesheet } from "../../helpers/engine/stylesheet.js";
+import { entry, testProject } from "../../helpers/fs/test-project.js";
+import { readTheme, themeOf } from "../../helpers/engine/theme.js";
 import { SHEETS, sheetTheme } from "./sheets.js";
 
 /** A declaration of a nested block, as the resolver returns it. */

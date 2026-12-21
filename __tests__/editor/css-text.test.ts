@@ -7,7 +7,7 @@
 
 import { describe, expect, test } from "vitest";
 import { blankTrivia, closingBrace, cssTrivia } from "../../src/editor/css-text.js";
-import { spanned } from "../helpers/spans.js";
+import { spanned } from "../helpers/kit/spans.js";
 
 /** Each comment and string in `css`, as `kind:text` with `?` for one that did not close. */
 const trivia = (css: string) =>

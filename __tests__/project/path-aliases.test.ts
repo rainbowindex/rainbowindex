@@ -12,9 +12,9 @@
 import { posix } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type AliasFileReads, createPathAliases } from "../../src/project/path-aliases.js";
-import { expectLinear } from "../helpers/linear.js";
-import { memoryTree } from "../helpers/memory-tree.js";
-import { json, TSCONFIG_SRC_PATHS } from "../helpers/fixture-configs.js";
+import { expectLinear } from "../helpers/kit/linear.js";
+import { memoryTree } from "../helpers/fs/memory-tree.js";
+import { json, TSCONFIG_SRC_PATHS } from "../helpers/fixtures/fixture-configs.js";
 
 /** What `specifier`, written in a stylesheet in `fromDir`, maps to in the project at `/p`. */
 function mapped(

@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { canonicalVariants } from "../../src/merge/variants.js";
 import { parseUtility } from "../../src/utilities/parser.js";
 import { classParts } from "../../src/vocabulary/class-parts.js";
-import { riFor } from "../helpers/merge.js";
+import { riFor } from "../helpers/engine/merge.js";
 
 /** `ri()` bound to the shipped defaults, so no merge here reads what another suite published. */
 const ri = riFor();

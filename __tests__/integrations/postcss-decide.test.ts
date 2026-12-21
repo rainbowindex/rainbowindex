@@ -9,10 +9,10 @@
 import { join } from "node:path";
 import postcss from "postcss";
 import { describe, expect, it } from "vitest";
-import { BRAND_THEME } from "../helpers/fixture-css.js";
+import { BRAND_THEME } from "../helpers/fixtures/fixture-css.js";
 import { decided, inputOf, passOf } from "../../src/integrations/postcss/decide.js";
-import { nodeReading } from "../../src/project/project.js";
-import { testProject, write } from "../helpers/test-project.js";
+import { nodeReading } from "../../src/project/node/project.js";
+import { testProject, write } from "../helpers/fs/test-project.js";
 
 const root = testProject({
 	"src/styles.css": BRAND_THEME,

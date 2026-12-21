@@ -5,17 +5,17 @@
  * The suites in `__tests__/migrate/` prove the translation, and
  * `__tests__/migrate/migrate-project.test.ts` the command in process; this
  * proves it through the bundle — entry detection, the preset resolving through
- * an installed package (helpers/dist.ts), the dual build against real source
+ * an installed package (helpers/checkout/dist.ts), the dual build against real source
  * files, what gets written, and above all that **nothing is overwritten
  * without `--write`**. Each test has a project of its own: `--write` replaces
  * the Tailwind entry every other test needs to find.
  */
 
 import { beforeEach, describe, expect, it } from "vitest";
-import { expectRules, rulesFor } from "../helpers/compiled-css.js";
-import { withCode } from "../helpers/diagnostics.js";
-import { linkedConsumer, runDistOk, runDistStatus } from "../helpers/dist.js";
-import { ACTIVATE, entry, read, testProject } from "../helpers/test-project.js";
+import { expectRules, rulesFor } from "../helpers/engine/compiled-css.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { linkedConsumer, runDistOk, runDistStatus } from "../helpers/checkout/dist.js";
+import { ACTIVATE, entry, read, testProject } from "../helpers/fs/test-project.js";
 
 const ENTRY = `@import "tailwindcss";
 @plugin "@tailwindcss/typography";

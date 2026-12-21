@@ -24,6 +24,7 @@ import { BARE_SCALE_KEY } from "../theme/scales.js";
 import type { Keyframes, ShadowFamily, ThemeDeclaration } from "./model.js";
 import { type ShadowKey, shadowKey } from "./shadows.js";
 import type { NamespaceStepKind } from "./steps.js";
+import { isCustomPropertyName } from "../css/names.js";
 
 /**
  * Tailwind theme namespace → the directive that holds the same tokens, in the
@@ -228,7 +229,7 @@ export type Target =
  * what makes a key a namespace, in a `@theme` block and in `--value()` alike.
  */
 export function namespacePrefix(key: string): string | null {
-	return key.startsWith("--") && key.endsWith("-*") ? key.slice(0, -1) : null;
+	return isCustomPropertyName(key) && key.endsWith("-*") ? key.slice(0, -1) : null;
 }
 
 /**

@@ -13,8 +13,8 @@ import {
 	type PaletteContrastOptions,
 	type PaletteUsage,
 } from "../../src/theme/color/contrast.js";
-import { type Heard, heard } from "../helpers/diagnostics.js";
-import { FIXTURE_COLORS } from "../helpers/fixture-colors.js";
+import { type Heard, heard } from "../helpers/kit/diagnostics.js";
+import { FIXTURE_COLORS } from "../helpers/fixtures/fixture-colors.js";
 import { DARK_OFF, paletteOf } from "./palette.js";
 
 /**

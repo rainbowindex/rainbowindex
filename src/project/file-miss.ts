@@ -6,7 +6,7 @@
  * ({@link missClause}) every diagnostic about an unread file composes. Each
  * reader keeps its own policy for a reason — an `@import` passes over a
  * folder, the entry lookup lists an unreadable candidate ({@link hidesEntry}) —
- * and applies it to this shape. IO-free.
+ * and applies it to this shape.
  */
 
 import { MAX_DIRECTIVE_INPUT_SIZE } from "../directives/extract.js";

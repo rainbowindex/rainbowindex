@@ -69,11 +69,3 @@ export function insideProject(cwd: string, path: string, what: string): string {
 	}
 	return full;
 }
-
-/**
- * A path the way the CLI and the Vite plugin print it to the author: from the
- * project root, with forward slashes on every platform; the root itself is `.`.
- */
-export function displayPath(cwd: string, path: string): string {
-	return slashes(relative(cwd, path)) || ".";
-}

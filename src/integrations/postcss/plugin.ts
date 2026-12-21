@@ -20,7 +20,7 @@ import {
 	stop,
 } from "../../diagnostics.js";
 import { errorMessage } from "../../io.js";
-import { type ProjectReading, restsOn } from "../../project/project.js";
+import { type ProjectReading, restsOn } from "../../project/node/project.js";
 import { compileCSSFunctions, hasCSSFunctions } from "../../theme/tokens/functions.js";
 import type { ResolvedTheme } from "../../theme/resolved-theme.js";
 import type { Report } from "../../report.js";
@@ -258,7 +258,7 @@ async function runPass(
 }
 
 /**
- * Tell the bundler every file a compile of `parent` rests on (project/project.ts
+ * Tell the bundler every file a compile of `parent` rests on (project/node/project.ts
  * `restsOn`): the stylesheets inlined into it, the ones the theme was read from,
  * even where the `@import` stays for the bundler, and the alias configs the
  * project's imports went through. Without the message, a bundler that compiles

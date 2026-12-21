@@ -8,7 +8,7 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { commitStaged, discardStaged, stageFile } from "../../src/atomic-file.js";
-import { read, testProject } from "../helpers/test-project.js";
+import { read, testProject } from "../helpers/fs/test-project.js";
 
 describe("stageFile", () => {
 	it("leaves the file as it was until the staged text is committed", async () => {

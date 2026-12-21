@@ -13,10 +13,8 @@
 
 import { type Diagnostic, DiagnosticError, diagnostic } from "../diagnostics.js";
 import { errorMessage } from "../io.js";
-import type { Report } from "../report.js";
-
-/** The prefix on every line the CLI says about itself. */
-export const PREFIX = "[rainbowindex] ";
+import { PREFIX } from "../runtime.js";
+import { once, type Report } from "../report.js";
 
 /** A line in the two tenses a plan is said in: what was done, and what a dry run would do. */
 export interface Line {
@@ -152,20 +150,17 @@ export function speakingTo(report: Report, stdio: Stdio = PROCESS_STDIO): Termin
  * test's context hands in another.
  */
 export function terminal(indent = "", stdio: Stdio = PROCESS_STDIO): Terminal {
-	const printed = new Set<string>();
-	const linked = new Set<string>();
-	return speakingTo(
-		{
-			report(diagnostic) {
-				if (printed.has(diagnostic.message)) return;
-				printed.add(diagnostic.message);
-				stdio.error(`${indent}${diagnostic.message}`);
-				const { code, url } = diagnostic;
-				if (linked.has(code)) return;
-				linked.add(code);
-				stdio.error(`${indent}  ${url}`);
-			},
+	// The terminal prints a message, not where it stands, so one message is
+	// said once; the link is said once per code.
+	const link = once({ report: ({ url }) => stdio.error(`${indent}  ${url}`) }, ({ code }) => code);
+	const print: Report = {
+		report(diagnostic) {
+			stdio.error(`${indent}${diagnostic.message}`);
+			link.report(diagnostic);
 		},
+	};
+	return speakingTo(
+		once(print, ({ message }) => message),
 		stdio,
 	);
 }

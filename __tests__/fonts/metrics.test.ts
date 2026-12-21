@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { slotMetrics } from "../../src/fonts/metrics.js";
 import type { FontMetrics } from "../../src/fonts/model.js";
-import { fileFace, googleSlot, localSlot } from "../helpers/fonts.js";
+import { fileFace, googleSlot, localSlot } from "../helpers/engine/fonts.js";
 
 /** Inter's numbers in the metrics table, matched against Arial, its category's default. */
 const INTER_ON_ARIAL: FontMetrics = {

@@ -11,10 +11,10 @@ import { join } from "node:path";
 import type { AcceptedPlugin } from "postcss";
 import { build } from "vite";
 import rainbowindex from "../../src/integrations/vite.js";
-import { type Heard, heard } from "../helpers/diagnostics.js";
-import { linkedConsumer } from "../helpers/dist.js";
-import type { ProjectFiles } from "../helpers/test-project.js";
-import { logged, spyLogger } from "../helpers/vite.js";
+import { type Heard, heard } from "../helpers/kit/diagnostics.js";
+import { linkedConsumer } from "../helpers/checkout/dist.js";
+import type { ProjectFiles } from "../helpers/fs/test-project.js";
+import { logged, spyLogger } from "../helpers/engine/vite.js";
 
 /**
  * The running test's own app of `files`, removed when it finishes. Beside them:
@@ -48,7 +48,7 @@ export interface ViteBuildOptions {
 	readonly postcss?: readonly AcceptedPlugin[];
 }
 
-/** What a build wrote, and what Vite logged: each warning and error, as `logged` (helpers/vite.ts) reads it, as `warnings`. */
+/** What a build wrote, and what Vite logged: each warning and error, as `logged` (helpers/engine/vite.ts) reads it, as `warnings`. */
 export interface ViteBuild extends Heard {
 	/** Every bundled stylesheet, joined. */
 	readonly css: string;

@@ -5,16 +5,16 @@
  * faces that duplicate one another (RI-1214), and a face default the slot
  * cannot take.
  *
- * Some cases read one slot on its own (helpers/directive-bodies.ts), as the
+ * Some cases read one slot on its own (helpers/engine/directive-bodies.ts), as the
  * resolver reads it; the rest read the whole stylesheet.
  */
 
 import { describe, expect, it } from "vitest";
-import { withCode } from "../helpers/diagnostics.js";
-import { nestedSlot, parseFontBody } from "../helpers/directive-bodies.js";
-import { file, slotOf, styleText } from "../helpers/fonts.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
-import { readTheme } from "../helpers/theme.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { nestedSlot, parseFontBody } from "../helpers/engine/directive-bodies.js";
+import { file, slotOf, styleText } from "../helpers/engine/fonts.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
+import { readTheme } from "../helpers/engine/theme.js";
 
 describe("an @font slot", () => {
 	// A face's own options are read once, as the slot's defaults are, before

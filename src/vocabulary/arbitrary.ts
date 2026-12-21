@@ -16,7 +16,7 @@
 
 import { CSS_NAME_CLASS } from "../css/names.js";
 import { wordList } from "../text.js";
-import { modifierIndex } from "./grammar.js";
+import { arbitraryOpener, modifierIndex } from "./grammar.js";
 
 // ---------------------------------------------------------------------------
 // The split: hint, value, modifier
@@ -92,14 +92,13 @@ export interface ArbitraryParts {
  * the value itself (`w-1/2`, `aspect-16/9`).
  */
 export function arbitraryParts(classValue: string): ArbitraryParts | null {
-	const first = classValue[0];
+	const opener = arbitraryOpener(classValue);
 	// A named value (`red-500`, `2`) opens with neither; most values are named.
-	if (first !== "[" && first !== "(") return null;
+	if (opener === null) return null;
 	const slash = modifierIndex(classValue);
 	const end = slash === -1 ? classValue.length : slash;
-	const last = classValue[end - 1];
-	const shorthand = first === "(" && last === ")";
-	if (!shorthand && !(first === "[" && last === "]")) return null;
+	const shorthand = opener === "(";
+	if (classValue[end - 1] !== (shorthand ? ")" : "]")) return null;
 	const inner = classValue.slice(1, end - 1);
 	const hint = leadingTypeHint(inner);
 	const value = hint === null ? inner : inner.slice(hint.length + 1);
@@ -146,7 +145,7 @@ export function classArbitraryValue(className: string): string | null {
  * at a shorter root (`to-r-[foo:bar]/7`). Null when it writes none.
  */
 export function arbitrarySpelling(value: string): string | null {
-	return value[0] === "[" || value[0] === "(" ? value : classArbitraryValue(value);
+	return arbitraryOpener(value) !== null ? value : classArbitraryValue(value);
 }
 
 /** What decides whether any family can read a value. {@link ArbitraryParts} is one. */

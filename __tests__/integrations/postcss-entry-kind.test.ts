@@ -15,11 +15,11 @@
 
 import { basename, dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { BRAND_SPACING, BRAND_THEME } from "../helpers/fixture-css.js";
+import { BRAND_SPACING, BRAND_THEME } from "../helpers/fixtures/fixture-css.js";
 import { compileScannedProject } from "../../src/compile/scan.js";
-import { compiledAs, declared, tokenLayer } from "../helpers/compiled-css.js";
-import { runPostcssFile } from "../helpers/postcss.js";
-import { entry, testProject } from "../helpers/test-project.js";
+import { compiledAs, declared, tokenLayer } from "../helpers/engine/compiled-css.js";
+import { runPostcssFile } from "../helpers/engine/postcss.js";
+import { entry, testProject } from "../helpers/fs/test-project.js";
 
 // The real scan, observed: an entry runs it and a referencing compile does not.
 vi.mock("../../src/compile/scan.js", async (original) =>

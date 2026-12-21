@@ -19,9 +19,9 @@ import {
 	type RuleTextKind,
 	ruleText,
 } from "../../src/vocabulary/rule-text.js";
-import { emits } from "../helpers/rows.js";
-import { compileClasses } from "../helpers/rules.js";
-import { themeOf } from "../helpers/theme.js";
+import { emits } from "../helpers/engine/emits.js";
+import { compileClasses } from "../helpers/engine/rules.js";
+import { themeOf } from "../helpers/engine/theme.js";
 
 /** One row of what a place takes: the text as written, the text the rule takes, and why it takes none. */
 type Takes = readonly [written: string, text: string | null, refused: NoRuleText | null];

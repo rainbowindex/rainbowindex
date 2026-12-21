@@ -40,7 +40,7 @@
  */
 
 import { printDeclaration } from "../src/css/print.js";
-import { SCALES } from "../src/directives/scales.js";
+import { shippedScaleTokens } from "../src/directives/scales.js";
 import { NO_COMMENTS, SHADOW_FAMILIES } from "../src/migrate/model.js";
 import { applyModifiers } from "../src/migrate/modifiers.js";
 import {
@@ -49,20 +49,17 @@ import {
 	printShadowUtility,
 	printSourceBlock,
 } from "../src/migrate/print.js";
-import { shadowDeclarations } from "../src/migrate/shadows.js";
+import { placeValue } from "../src/migrate/placement.js";
 import { readTailwindTheme, target } from "../src/migrate/theme.js";
-import { defaultTheme } from "../src/theme/defaults.js";
-import { BARE_SCALE_KEY, FLAT_SCALES } from "../src/theme/scales.js";
+import { BARE_SCALE_KEY } from "../src/theme/scales.js";
 import { command, moduleDoc } from "./lib/generated.mjs";
 import { packNames, wrapDocComment } from "./lib/layout.mjs";
 import { installedTailwindTheme } from "./lib/tailwind-install.mjs";
 import { DIFFERENCES } from "./preset/differences.mjs";
 
 /** @typedef {import("../src/migrate/model.js").Bucket} Bucket */
-/** @typedef {import("../src/migrate/model.js").ThemeDeclaration} Declaration */
 /** @typedef {import("../src/migrate/model.js").DefinedEntry} DefinedEntry */
 /** @typedef {import("../src/migrate/model.js").Entry} Entry */
-/** @typedef {import("../src/migrate/model.js").Modifier} Modifier */
 /** @typedef {import("../src/migrate/model.js").ShadowUtility} ShadowUtility */
 /** @typedef {import("../src/migrate/model.js").Theme} Theme */
 
@@ -152,74 +149,34 @@ function readUpstream(source) {
 // ---------------------------------------------------------------------------
 
 /**
- * An upstream declaration as the migrator reads one: no comments, since the
- * preset writes its own.
- *
- * @param {string} key
- * @param {string} value
- * @returns {Declaration}
- */
-const declarationOf = (key, value) => ({ property: key, value, comments: NO_COMMENTS });
-
-/**
- * A declaration's value as the entry it becomes.
- *
- * @param {Declaration} declaration
- * @returns {DefinedEntry}
- */
-const entryOf = ({ property, value }) => ({
-	kind: "defined",
-	value,
-	nested: null,
-	found: `${property}: ${value}`,
-	comments: NO_COMMENTS,
-	block: 0,
-});
-
-/**
- * Upstream's declarations, each where the migrator puts the same key: a
- * directive's entries by directive, each modifier landed on the entry it
- * modifies, and each shadow size as its utility. A key with nowhere to go here —
- * a namespace with no counterpart — is left out, as is a value the migrator
- * would report: a shadow the engine emits nothing for, or a modifier with no
- * place, throws.
+ * Upstream's declarations, each where the migrator puts the same key
+ * (`placeValue`, src/migrate/placement.ts): a directive's entries by directive,
+ * each modifier landed on the entry it modifies, and each shadow size as its
+ * utility. A key with nowhere to go here — a namespace with no counterpart, or
+ * `:root` — is left out; anything the migrator would report, such as a shadow
+ * the engine emits nothing for or a modifier with no place, throws.
  *
  * @param {readonly (readonly [string, string])[]} declarations
  * @returns {Theme}
  */
 function translate(declarations) {
-	/** @type {Map<string, Map<string, Entry>>} */
-	const directives = new Map();
-	/** @type {Map<string, ShadowUtility>} */
-	const utilities = new Map();
-	/** @type {Modifier[]} */
-	const modifiers = [];
-	for (const [key, value] of declarations) {
-		const declaration = declarationOf(key, value);
-		const where = target(key);
-		if (where.kind === "entry") {
-			const bucket = directives.get(where.directive) ?? new Map();
-			directives.set(where.directive, bucket);
-			bucket.set(where.token, entryOf(declaration));
-		} else if (where.kind === "modifier") {
-			const { directive, token, modifier, modifies } = where;
-			modifiers.push({ directive, token, modifier, modifies, declaration, block: 0 });
-		} else if (where.kind === "utility") {
-			const body = shadowDeclarations(where.family, value);
-			if (body === null) throw new Error(`the engine emits nothing for ${where.family}: ${value}`);
-			const shadow = { family: where.family, declarations: body, entry: entryOf(declaration) };
-			utilities.set(where.utility, shadow);
+	/** @type {import("../src/migrate/placement.js").Placing} */
+	const placing = {
+		theme: { directives: new Map(), utilities: new Map(), root: new Map(), modifiers: [] },
+		steps: [],
+		handedBack: [],
+	};
+	for (const [property, value] of declarations) {
+		const where = target(property);
+		if (where.kind === "entry" || where.kind === "modifier" || where.kind === "utility") {
+			placeValue(placing, { property, value, comments: NO_COMMENTS }, where, 0);
 		}
 	}
-	const { theme, steps = [] } = applyModifiers({
-		directives,
-		utilities,
-		root: new Map(),
-		modifiers,
-	});
-	if (steps.length > 0) {
+	const { theme, steps = [] } = applyModifiers(placing.theme);
+	const unplaced = [...placing.steps, ...steps];
+	if (unplaced.length > 0) {
 		throw new Error(
-			`upstream theme.css has what the migrator cannot place:\n${steps
+			`upstream theme.css has what the migrator cannot place:\n${unplaced
 				.map(({ found, reason }) => `  ${found}: ${reason}`)
 				.join("\n")}`,
 		);
@@ -254,7 +211,15 @@ const BLOCKS = [
  * `leading-<name>` reads the theme. Name it explicitly or the single most-used
  * line height in Tailwind's vocabulary resolves to nothing.
  */
-const LEADING_NONE = entryOf(declarationOf("--leading-none", "1"));
+/** @type {DefinedEntry} */
+const LEADING_NONE = {
+	kind: "defined",
+	value: "1",
+	nested: null,
+	found: "--leading-none: 1",
+	comments: NO_COMMENTS,
+	block: 0,
+};
 
 /**
  * `entries` with the bare form first: upstream keeps the bare forms apart, in
@@ -364,35 +329,6 @@ function shadowFamilies({ utilities }) {
 // ---------------------------------------------------------------------------
 
 /**
- * Each theme record a scale directive fills, by the directive: the scales of
- * their own, the flat ones, and those of `@rounded`, `@weight` and `@text`.
- */
-const SCALE_RECORDS = new Map(
-	/** @type {[string, string][]} */ ([
-		["color", "colors"],
-		["spacing", "spacing"],
-		...Object.entries(FLAT_SCALES).map(([directive, { field }]) => [directive, field]),
-		...Object.entries(SCALES).map(([directive, { field }]) => [directive, field]),
-		["animate", "animations"],
-	]),
-);
-
-/**
- * The scales Rainbow Index ships a token in before any directive runs, each
- * with the names it ships: what the default theme holds.
- *
- * @returns {[string, string[]][]}
- */
-function shippedScales() {
-	const theme = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (defaultTheme()));
-	return [...SCALE_RECORDS].flatMap(([directive, field]) => {
-		const record = theme[field];
-		const names = record !== null && typeof record === "object" ? Object.keys(record) : [];
-		return names.length === 0 ? [] : [/** @type {[string, string[]]} */ ([directive, names])];
-	});
-}
-
-/**
  * `items` as prose: `a`, `a and b`, `a, b and c`.
  *
  * @param {readonly string[]} items
@@ -406,7 +342,7 @@ const inProse = (items) =>
  * @returns {string}
  */
 function shippedSentence() {
-	const scales = shippedScales();
+	const scales = [...shippedScaleTokens()];
 	const listed = inProse(
 		scales.map(([directive, names]) => `\`@${directive}\` (${names.join(", ")})`),
 	);

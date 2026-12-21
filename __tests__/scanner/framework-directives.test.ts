@@ -7,11 +7,12 @@ import {
 	keptAndDropped,
 	type ReadingRow,
 	readFile,
-} from "../helpers/candidates.js";
-import { readRules } from "../helpers/compiled-css.js";
-import { withCode } from "../helpers/diagnostics.js";
-import { rows } from "../helpers/rows.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
+	readings,
+} from "../helpers/engine/candidates.js";
+import { readRules } from "../helpers/engine/compiled-css.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { rows } from "../helpers/kit/rows.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
 
 /** The selector of every rule `css` holds, at any depth. */
 const selectorsIn = (css: string): string[] => readRules(css).map(({ selector }) => selector);
@@ -58,18 +59,22 @@ const DIRECTIVE_SOURCES = [
 ] as const;
 
 describe("framework directive namespaces", () => {
-	test.each(DIRECTIVE_SOURCES)(
-		"no directive attribute leaves a variant-shaped token behind in %s",
-		(path, content, namespaces) => {
-			const classes = classesOf({ path, content });
-			for (const namespace of namespaces) {
-				expect(
-					classes.filter((cls) => cls.startsWith(`${namespace}:`)),
-					namespace,
-				).toEqual([]);
-			}
-		},
-	);
+	describe("no directive attribute leaves a variant-shaped token behind in", () => {
+		rows(
+			DIRECTIVE_SOURCES.map(
+				([path, content, namespaces]) => [path, { content, namespaces }] as const,
+			),
+			(path, { content, namespaces }) => {
+				const classes = classesOf({ path, content });
+				for (const namespace of namespaces) {
+					expect(
+						classes.filter((cls) => cls.startsWith(`${namespace}:`)),
+						namespace,
+					).toEqual([]);
+				}
+			},
+		);
+	});
 
 	test("a class list inside a directive value is still read", () => {
 		// The namespace is dropped, not the payload: Alpine's transition classes
@@ -129,7 +134,7 @@ describe("framework directive namespaces", () => {
 			},
 		};
 
-		rows(WRITTEN, (_case, row) => expectReading(row));
+		readings(WRITTEN);
 
 		test("and reaches the compiler, which resolves it", async () => {
 			const css =

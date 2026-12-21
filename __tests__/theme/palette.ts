@@ -8,9 +8,9 @@
 
 import type { ColorDefinition } from "../../src/theme/color/colors.js";
 import type { DarkModeConfig } from "../../src/theme/dark-mode.js";
-import { quiet } from "../helpers/diagnostics.js";
-import { parseColorBody } from "../helpers/directive-bodies.js";
-import { themeOf } from "../helpers/theme.js";
+import { quiet } from "../helpers/kit/diagnostics.js";
+import { parseColorBody } from "../helpers/engine/directive-bodies.js";
+import { themeOf } from "../helpers/engine/theme.js";
 
 /**
  * The palette `@color { body }` defines, each colour finished as the resolver

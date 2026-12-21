@@ -10,6 +10,7 @@ import { isCSSWhitespace, skipWhile, skipWhileBack } from "../../src/chars.js";
 
 /** Each exported code, as the character its name says. */
 const NAMED: Readonly<Record<string, string>> = {
+	CC_NUL: "\u0000",
 	CC_TAB: "\t",
 	CC_NEWLINE: "\n",
 	CC_RETURN: "\r",

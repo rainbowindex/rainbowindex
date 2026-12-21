@@ -12,15 +12,15 @@
  * A link's `#section` is checked too, wherever it points into a markdown file
  * of this repository, the page it is on included: against the anchors GitHub
  * gives that file's headings, by the rule `anchorsOf` states
- * (helpers/docs.ts), whose own suite holds the rule.
+ * (helpers/checkout/docs.ts), whose own suite holds the rule.
  */
 
 import { existsSync } from "node:fs";
 import { posix } from "node:path";
 import { describe, expect, it } from "vitest";
-import { anchorsOf, linksOf } from "../helpers/docs.js";
-import { holdKnown } from "../helpers/policy.js";
-import { readRepoFile, repoFiles, repoPath } from "../helpers/repo.js";
+import { anchorsOf, linksOf } from "../helpers/checkout/docs.js";
+import { holdKnown } from "../helpers/checkout/policy.js";
+import { readRepoFile, repoFiles, repoPath } from "../helpers/checkout/repo.js";
 
 /** One link a checked page makes, both paths relative to the checkout's root. */
 interface Link {

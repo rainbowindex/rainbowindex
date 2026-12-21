@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { readRepoJSON, readRepoYAML } from "../helpers/repo.js";
+import { readRepoJSON, readRepoYAML } from "../helpers/checkout/repo.js";
 
 interface Field {
 	readonly id?: string;

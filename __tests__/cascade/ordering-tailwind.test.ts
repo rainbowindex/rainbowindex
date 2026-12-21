@@ -9,18 +9,24 @@
 
 import { describe, expect, it } from "vitest";
 import { compareCascadeKeys, compareVariantOrders } from "../../src/cascade/ordering.js";
-import { cascadeKeyOf, emittedPositions, variantOrderOf, weightOf } from "../helpers/cascade.js";
-import { expectAscending } from "../helpers/order.js";
-import { type Allowed, type Hit, holdRule } from "../helpers/policy.js";
-import { rows } from "../helpers/rows.js";
-import { withFixtures } from "../helpers/theme.js";
+import {
+	cascadeKeyOf,
+	emittedPositions,
+	fixedOrderOf,
+	variantOrderOf,
+} from "../helpers/engine/cascade.js";
+import { expectAscending } from "../helpers/kit/order.js";
+import { type Allowed, type Hit, holdRule } from "../helpers/checkout/policy.js";
+import { rows } from "../helpers/kit/rows.js";
+import { withFixtures } from "../helpers/engine/theme.js";
 
 /** The fixture scales, whose breakpoints the stacks name, under the media dark strategy. */
 const theme = withFixtures(["scales"]);
 
 /**
  * Two variants, compared by their places in the variant order. The widths and
- * the `group-`/`peer-`/`not-` spellings have no weight to read instead.
+ * the `group-`/`peer-`/`not-` spellings have no row of their own in the table
+ * to read instead.
  */
 const byPlace = (a: string, b: string): number =>
 	compareVariantOrders(variantOrderOf(a, theme), variantOrderOf(b, theme));
@@ -241,7 +247,7 @@ const THIRD_VARIANT_ORDER: ReadonlyArray<readonly [string, string]> = [
 describe("Tailwind parity for the variant tiers and ranks", () => {
 	describe("each fixed variant is in Tailwind 4.3.3's tier", () => {
 		rows(TAILWIND_TIERS, (name, tier) => {
-			expect(Math.floor(weightOf(name) / 100)).toBe(tier);
+			expect(fixedOrderOf(name)[0]).toBe(tier);
 		});
 	});
 
@@ -249,7 +255,7 @@ describe("Tailwind parity for the variant tiers and ranks", () => {
 		rows(
 			TAILWIND_RANKS.map((band) => [band.join(" < "), band] as const),
 			(_band, band) => {
-				expectAscending(band, (a, b) => weightOf(a) - weightOf(b));
+				expectAscending(band, (a, b) => compareVariantOrders(fixedOrderOf(a), fixedOrderOf(b)));
 			},
 		);
 	});

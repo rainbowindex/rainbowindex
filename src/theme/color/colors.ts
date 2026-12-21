@@ -3,14 +3,17 @@
  * of one: the definitions, the shipped palette, the builtin colours and the
  * poles, which `--color-*` variables an entry stands for, and the two lookups
  * by input — what a name means as an alias source ({@link colorNamed}) and what
- * a variable holds ({@link colorToken}).
+ * a variable holds ({@link colorToken}). What a palette's names mean is worked
+ * out once per palette ({@link paletteIndex}), and every lookup reads that.
  */
 
 import { varArgument, wholeCall } from "../../css/calls.js";
 import { asciiLowercase } from "../../chars.js";
 import { CSS_NAME_RE } from "../../css/names.js";
+import { getOrCreate, weakMemo } from "../../memo.js";
 import { chainEnd } from "../chains.js";
 import { CSS_NAMED_COLORS, splitColorStop } from "../../vocabulary/colors.js";
+import { isOwnKey } from "../../records.js";
 
 /** Per-color dark mode override strategy. */
 export type ColorDarkOverride =
@@ -66,6 +69,13 @@ export type ColorDefinition =
 export type ValueColor = Exclude<ColorDefinition, AliasColor>;
 
 /**
+ * A theme's palette, by entry name. Read-only: a palette is read once it is
+ * whole, and what is worked out from it is kept for as long as it lives
+ * ({@link paletteIndex}).
+ */
+export type Palette = Readonly<Record<string, ColorDefinition>>;
+
+/**
  * The fixed special colours and the CSS each is: every theme has them, a class
  * writes the value where it is used, and no palette entry replaces one
  * ({@link colorNamed}).
@@ -77,9 +87,6 @@ export const BUILTIN_COLORS = Object.freeze({
 	black: "oklch(0 0 0)",
 	white: "oklch(1 0 0)",
 } as const);
-
-/** One of the {@link BUILTIN_COLORS}. */
-type BuiltinColorName = keyof typeof BUILTIN_COLORS;
 
 /**
  * The poles: `paper` is white in light mode and black in dark, `ink` the
@@ -94,6 +101,11 @@ export const POLES = Object.freeze({
 
 /** One of the {@link POLES}. */
 export type PoleName = keyof typeof POLES;
+
+/** Whether `name` is one of the {@link POLES}. */
+export function isPoleName(name: string): name is PoleName {
+	return Object.hasOwn(POLES, name);
+}
 
 // ---------------------------------------------------------------------------
 // The colour variables: `--color-<token>`, written and read
@@ -140,7 +152,7 @@ export function colorVariableName(text: string): string | null {
  * colors it needs with `@color` directives, so nothing unused reaches the
  * emitted token layer.
  */
-export const DEFAULT_COLORS: Readonly<Record<string, ColorDefinition>> = Object.freeze({
+export const DEFAULT_COLORS: Palette = Object.freeze({
 	theme: Object.freeze<GenerativeColor>({
 		type: "generative",
 		chroma: 0,
@@ -192,12 +204,11 @@ export function colorNamed<D = ColorDefinition>(
 	colors: Readonly<Record<string, D>>,
 	name: string,
 ): NamedColor<D> | undefined {
-	if (Object.hasOwn(BUILTIN_COLORS, name)) {
-		const value = BUILTIN_COLORS[name as BuiltinColorName];
-		return { from: "builtin", def: { type: "keyword", value } };
+	if (isOwnKey(BUILTIN_COLORS, name)) {
+		return { from: "builtin", def: { type: "keyword", value: BUILTIN_COLORS[name] } };
 	}
 	if (Object.hasOwn(colors, name)) return { from: "palette", def: colors[name] };
-	if (Object.hasOwn(POLES, name)) return { from: "builtin", def: POLES[name as PoleName] };
+	if (isPoleName(name)) return { from: "builtin", def: POLES[name] };
 	if (!CSS_NAMED_COLORS.has(asciiLowercase(name))) return undefined;
 	return { from: "css", def: { type: "keyword", value: name } };
 }
@@ -213,19 +224,21 @@ export type AliasTarget =
 /**
  * Follow an alias chain to the definition it ultimately names: the walker of
  * alias chains, for emission, validation, and every reader that asks which
- * variables an entry has ({@link colorVariableShape}).
+ * variables an entry has ({@link colorVariables}).
  *
  * `accent: mid; mid: brand;` resolves `accent` to `brand`'s definition. Each
  * name in the chain means what {@link colorNamed} says, so a chain may end on a
  * special color (`line: white`, `fg: current`, which read as a keyword) or a
  * pole (`surface: paper`). The walk is safe on the cyclic input RI-1107 only
  * warns about: the colors stay in the theme, so every consumer has to survive
- * them.
+ * them. Each start is walked once per palette ({@link paletteIndex}).
  */
-export function resolveAliasTarget(
-	colors: Record<string, ColorDefinition>,
-	source: string,
-): AliasTarget {
+export function resolveAliasTarget(colors: Palette, source: string): AliasTarget {
+	return getOrCreate(paletteIndex(colors).aliasEnds, source, (start) => walkAlias(colors, start));
+}
+
+/** The walk {@link resolveAliasTarget} answers by, done afresh. */
+function walkAlias(colors: Palette, source: string): AliasTarget {
 	const end = chainEnd(source, (name) => {
 		const def = colorNamed(colors, name)?.def;
 		return def?.type === "alias" ? def.source : undefined;
@@ -246,11 +259,12 @@ export type ColorVariables =
 	| { readonly shape: "single"; readonly target: ExplicitColor | PairColor | KeywordColor }
 	| { readonly shape: "inline"; readonly target: KeywordColor };
 
-/** The `--color-*` variables an entry stands for — see {@link colorVariableShape}. */
+/** The `--color-*` variables an entry stands for — see {@link colorVariables}. */
 export type ColorVariableShape = ColorVariables["shape"];
 
 /**
- * Which `--color-*` variables an entry stands for:
+ * Which `--color-*` variables an entry stands for, and the definition they are
+ * written from:
  *
  * - `stops` — one per stop, `--color-<name>-<stop>`: a ramp, and an alias
  *   whose chain ends on one;
@@ -263,31 +277,11 @@ export type ColorVariableShape = ColorVariables["shape"];
  *
  * The one answer the emitter writes by and every reader of a variable checks
  * against — a color utility's suffix, `--theme()` and its suggestions — so
- * none of them can name a variable the build does not write.
+ * none of them can name a variable the build does not write. Read off the
+ * palette's index ({@link paletteIndex}), which works it out once per entry.
  */
-export function colorVariableShape(
-	colors: Record<string, ColorDefinition>,
-	name: string,
-): ColorVariableShape | null {
-	return colorVariables(colors, name)?.shape ?? null;
-}
-
-/** An entry's {@link ColorVariables}, or null where {@link colorVariableShape} is. */
-export function colorVariables(
-	colors: Record<string, ColorDefinition>,
-	name: string,
-): ColorVariables | null {
-	if (!Object.hasOwn(colors, name)) return null;
-	const def = colors[name];
-	if (def.type === "keyword") return { shape: "inline", target: def };
-	if (def.type !== "alias") return standingFor(def);
-	const end = resolveAliasTarget(colors, def.source);
-	return end.kind === "color" ? standingFor(end.def) : null;
-}
-
-/** The variables an entry has whose value is `target`, itself or through an alias. */
-function standingFor(target: ValueColor): ColorVariables {
-	return target.type === "generative" ? { shape: "stops", target } : { shape: "single", target };
+export function colorVariables(colors: Palette, name: string): ColorVariables | null {
+	return paletteIndex(colors).entries.get(name)?.variables ?? null;
 }
 
 /**
@@ -318,32 +312,118 @@ export type ColorToken =
  * token, never an alias source ({@link colorNamed}):
  *
  * 1. **An entry of the whole name** that writes a variable of its own
- *    ({@link colorVariableShape} `single`), which shadows a stop of the same
+ *    ({@link colorVariables} `single`), which shadows a stop of the same
  *    spelling (`red-500` beside `red`) and the pole of its name;
  * 2. **a stop of a ramp**, its name split off the whole (vocabulary/colors.ts,
  *    `splitColorStop`);
  * 3. **a pole** ({@link POLES}), which every theme writes.
  *
+ * The whole names, the first and the last, are the index's
+ * ({@link PaletteIndex}'s `tokens`), so only a stop is worked out here: a pole
+ * has no dash, and is never a stop's spelling.
+ *
  * Null for a name no variable is written under: a whole ramp, a keyword, an
  * alias whose chain ends nowhere, and a name the theme does not hold.
  */
-export function colorToken(
-	colors: Readonly<Record<string, ColorDefinition>>,
-	token: string,
-): ColorToken | null {
-	if (colorVariableShape(colors, token) === "single") {
-		return { kind: "entry", name: token, def: colors[token] };
-	}
+export function colorToken(colors: Palette, token: string): ColorToken | null {
+	const index = paletteIndex(colors);
+	const whole = index.tokens.get(token);
+	if (whole !== undefined) return whole;
 	const split = splitColorStop(token);
-	if (split !== null) {
-		const ramp = colorVariables(colors, split[0]);
-		if (ramp?.shape === "stops") {
-			return { kind: "stop", ramp: split[0], stop: split[1], def: ramp.target };
-		}
+	if (split === null) return null;
+	const ramp = index.entries.get(split[0])?.variables;
+	return ramp?.shape === "stops"
+		? { kind: "stop", ramp: split[0], stop: split[1], def: ramp.target }
+		: null;
+}
+
+// ---------------------------------------------------------------------------
+// The palette's index
+// ---------------------------------------------------------------------------
+
+/** One entry of the palette that stands for variables, as {@link PaletteIndex} holds it. */
+export interface PaletteEntry {
+	readonly name: string;
+	/** The entry as written: an alias stays one. */
+	readonly def: ColorDefinition;
+	readonly variables: ColorVariables;
+	/**
+	 * The name an alias names, which its variables refer to so the emitted CSS
+	 * mirrors the chain the author wrote; null for an entry that is no alias.
+	 */
+	readonly source: string | null;
+}
+
+/**
+ * What a palette's names mean, worked out once per palette: every lookup of
+ * this module reads it, so each rule about names — a stop shadowed by an entry
+ * of its whole name, a pole replaced by an entry, an alias followed to where
+ * its chain ends — is applied in one place.
+ */
+export interface PaletteIndex {
+	/**
+	 * Each entry that stands for variables ({@link colorVariables}), in the
+	 * palette's order. An alias whose chain ends nowhere is not among them.
+	 */
+	readonly entries: ReadonlyMap<string, PaletteEntry>;
+	/**
+	 * What each whole-name `--color-<token>` holds ({@link colorToken}): the
+	 * poles no entry replaces, in {@link POLES}' order, then each entry of shape
+	 * `single`. A stop is not listed: a ramp has a variable for every stop a
+	 * stylesheet reads.
+	 */
+	readonly tokens: ReadonlyMap<string, ColorToken>;
+	/** Where an alias chain starting at each name ends, filled as asked ({@link resolveAliasTarget}). */
+	readonly aliasEnds: Map<string, AliasTarget>;
+}
+
+/**
+ * The palette's {@link PaletteIndex}, built the first time it is asked for and
+ * held as long as the palette is. A palette is read only once it is whole, and
+ * the resolver freezes it then, so the index never goes stale.
+ */
+export const paletteIndex: (colors: Palette) => PaletteIndex = weakMemo(buildIndex);
+
+function buildIndex(colors: Palette): PaletteIndex {
+	const entries = new Map<string, PaletteEntry>();
+	const tokens = new Map<string, ColorToken>();
+	// Filled here rather than through `resolveAliasTarget`, which asks for the
+	// index this is still building.
+	const aliasEnds = new Map<string, AliasTarget>();
+	const endOf = (source: string) =>
+		getOrCreate(aliasEnds, source, (start) => walkAlias(colors, start));
+	for (const [name, def] of Object.entries(colors)) {
+		const variables = variablesOf(def, endOf);
+		if (variables === null) continue;
+		const source = def.type === "alias" ? def.source : null;
+		entries.set(name, { name, def, variables, source });
 	}
-	if (Object.hasOwn(POLES, token)) {
-		const name = token as PoleName;
-		return { kind: "pole", name, def: POLES[name] };
+	for (const [name, def] of Object.entries(POLES) as [PoleName, PairColor][]) {
+		// An entry of a pole's name that writes a variable of its own replaces it.
+		if (entries.get(name)?.variables.shape === "single") continue;
+		tokens.set(name, { kind: "pole", name, def });
 	}
-	return null;
+	for (const { name, def, variables } of entries.values()) {
+		if (variables.shape === "single") tokens.set(name, { kind: "entry", name, def });
+	}
+	return { entries, tokens, aliasEnds };
+}
+
+/**
+ * An entry's {@link ColorVariables}, its alias followed to where `endOf` says
+ * its chain ends: null for a chain that ends nowhere.
+ */
+function variablesOf(
+	def: ColorDefinition,
+	endOf: (source: string) => AliasTarget,
+): ColorVariables | null {
+	if (def.type === "keyword") return { shape: "inline", target: def };
+	if (def.type !== "alias") return standingFor(def);
+	const end = endOf(def.source);
+	return end.kind === "color" ? standingFor(end.def) : null;
+}
+
+/** The variables an entry has whose value is `target`, itself or through an alias. */
+function standingFor(target: ValueColor): ColorVariables {
+	return target.type === "generative" ? { shape: "stops", target } : { shape: "single", target };
 }

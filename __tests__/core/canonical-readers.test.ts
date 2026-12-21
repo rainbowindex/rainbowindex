@@ -25,11 +25,11 @@
  * many lines and where they are going; a count that no longer matches fails
  * either way, so a new bypass cannot hide in a pending file and the list
  * shrinks as the readers move over rather than going stale. The bookkeeping is
- * the kit's (`holdCanonical`, helpers/policy.ts).
+ * the kit's (`holdCanonical`, helpers/checkout/policy.ts).
  */
 
 import { describe, it } from "vitest";
-import { type Canonical, holdCanonical, type Scope } from "../helpers/policy.js";
+import { type Canonical, holdCanonical, type Scope } from "../helpers/checkout/policy.js";
 
 /**
  * What reads no CSS text, so no rule here is its business: a module, or a

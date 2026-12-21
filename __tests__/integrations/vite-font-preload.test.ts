@@ -6,9 +6,9 @@
 
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { withCode } from "../helpers/diagnostics.js";
-import { entry, testProject } from "../helpers/test-project.js";
-import { fakeServer, startedPlugin, warned } from "../helpers/vite.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { entry, testProject } from "../helpers/fs/test-project.js";
+import { fakeServer, startedPlugin, warned } from "../helpers/engine/vite.js";
 
 /** An entry whose `sans` slot has one preloaded face per src. */
 const fontCSS = (...srcs: string[]) =>

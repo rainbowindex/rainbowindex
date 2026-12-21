@@ -10,21 +10,22 @@
 
 import { describe, expect, test } from "vitest";
 import { extractClassesFromSource } from "../../src/scanner/class-extraction.js";
-import { MAX_FILE_SIZE } from "../../src/scanner/scan-cache.js";
+import { MAX_FILE_SIZE } from "../../src/scanner/read-source.js";
 import { MAX_LINE_LENGTH } from "../../src/scanner/token-grammar.js";
 import { DiagnosticSink } from "../../src/sink.js";
-import { pastLineLimit, readFile } from "../helpers/candidates.js";
-import { codesOf } from "../helpers/diagnostics.js";
-import { spanText } from "../helpers/spans.js";
-import { testProject, write } from "../helpers/test-project.js";
+import { pastLineLimit, readFile } from "../helpers/engine/candidates.js";
+import { codesOf } from "../helpers/kit/diagnostics.js";
+import { spanText } from "../helpers/kit/spans.js";
+import { testProject, write } from "../helpers/fs/test-project.js";
 import { scanProject } from "./project-scan.js";
+import { rows } from "../helpers/kit/rows.js";
 
 describe("a file's diagnostics", () => {
 	test("a problem written twice in a file is reported at each place", () => {
 		const group = "hover:{p-1 p-2}";
 		const content = `<div className="${group}" /> <p className="${group}" />`;
 		// The build and the editor report the same two (`readFile`): one
-		// sentence said at two places is two diagnostics (`placeKey`).
+		// sentence said at two places is two diagnostics (`Problems`).
 		const { codes, found } = readFile({ path: "/p/src/App.tsx", content });
 		expect(codes).toEqual(["RI-1413", "RI-1413"]);
 		expect(found.map(({ span }) => span?.[0])).toEqual([
@@ -52,17 +53,25 @@ describe("a file's diagnostics", () => {
 				readFile({ path, content }).found.find(({ code }) => code === "RI-1413"),
 			);
 
-		test.each([
-			["an attribute", "/p/a.html", `\n<i class="m-1 ${group} p-3"></i>`],
-			["a JSX attribute", "/p/a.tsx", `\nconst a = <i className="${group}" />;`],
-			["a helper call", "/p/a.ts", `\nconst a = ri("m-1", "${group}");`],
-			["a template literal", "/p/a.ts", `\nconst a = cn(\`\${b} ${group} p-3\`);`],
-			["a safelist call", "/p/a.ts", `\nsafelist(["${group}"]);`],
-			["a Vue attribute", "/p/a.vue", `<template>\n<i class="${group}" /></template>`],
-			["a line past a dropped one", "/p/a.html", `${pastLineLimit()}\n<i class="${group}"></i>`],
-			["blanked SVG geometry", "/p/a.html", `<path d="M0 0 L1 1" />\n<i class="${group}"></i>`],
-		])("is the group as written in %s", (_where, path, content) => {
-			expect(groupAt(path, content)).toBe(group);
+		describe("is the group as written in", () => {
+			rows(
+				{
+					"an attribute": ["/p/a.html", `\n<i class="m-1 ${group} p-3"></i>`],
+					"a JSX attribute": ["/p/a.tsx", `\nconst a = <i className="${group}" />;`],
+					"a helper call": ["/p/a.ts", `\nconst a = ri("m-1", "${group}");`],
+					"a template literal": ["/p/a.ts", `\nconst a = cn(\`\${b} ${group} p-3\`);`],
+					"a safelist call": ["/p/a.ts", `\nsafelist(["${group}"]);`],
+					"a Vue attribute": ["/p/a.vue", `<template>\n<i class="${group}" /></template>`],
+					"a line past a dropped one": [
+						"/p/a.html",
+						`${pastLineLimit()}\n<i class="${group}"></i>`,
+					],
+					"blanked SVG geometry": ["/p/a.html", `<path d="M0 0 L1 1" />\n<i class="${group}"></i>`],
+				},
+				(_where, [path, content]) => {
+					expect(groupAt(path, content)).toBe(group);
+				},
+			);
 		});
 
 		test("takes in a `!` after the group and the prefix before it", () => {

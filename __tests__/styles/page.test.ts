@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { rootVariables } from "../helpers/compiled-css.js";
+import { rootVariables } from "../helpers/engine/compiled-css.js";
 import { compiled, paintOf } from "./controls/reader.js";
 
 describe("the control heights", () => {

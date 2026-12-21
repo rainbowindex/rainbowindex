@@ -10,10 +10,10 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createThemeSnapshot } from "../../src/engine/theme-snapshot.js";
 import { hydrateSnapshot } from "../../src/merge/snapshot.js";
-import { captureCommands } from "../helpers/cli.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { entry, read, testProject } from "../helpers/test-project.js";
-import { themeOf } from "../helpers/theme.js";
+import { captureCommands } from "../helpers/engine/cli.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { entry, read, testProject } from "../helpers/fs/test-project.js";
+import { themeOf } from "../helpers/engine/theme.js";
 
 const THEME = entry(
 	`@text { lg: 1.125rem, 1.5; }\n${BRAND_COLOR}@font { display: "Satoshi"; }\n@utility card { border-radius: 4px; }\n`,

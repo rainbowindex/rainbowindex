@@ -10,10 +10,10 @@
 
 import { describe, expect, test } from "vitest";
 import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { withCode } from "../helpers/diagnostics.js";
-import { slotOf } from "../helpers/fonts.js";
-import { readTheme, themeOf } from "../helpers/theme.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { slotOf } from "../helpers/engine/fonts.js";
+import { readTheme, themeOf } from "../helpers/engine/theme.js";
 
 describe("@fluid", () => {
 	test("reads min, max, unit and multiplier, all of them or some", () => {

@@ -11,13 +11,13 @@ import { systemStack } from "../../src/fonts/model.js";
 import { designTokenTree, type Token, type Tree } from "../../src/theme/tokens/design-tokens.js";
 import { createTokenUsage, recordTokenReferences } from "../../src/theme/tokens/token-refs.js";
 import { THEME_VARIABLES } from "../../src/theme/tokens/variables.js";
-import { rootVariables } from "../helpers/compiled-css.js";
-import { compileFunctions, themeRefuses, themeValue } from "../helpers/functions.js";
-import { literalsOf } from "../helpers/module-source.js";
-import { holdRule } from "../helpers/policy.js";
-import { readRepoFile, sourceFiles } from "../helpers/repo.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
-import { themeOf } from "../helpers/theme.js";
+import { rootVariables } from "../helpers/engine/compiled-css.js";
+import { compileFunctions, themeRefuses, themeValue } from "../helpers/engine/functions.js";
+import { literalsOf } from "../helpers/checkout/module-source.js";
+import { holdRule } from "../helpers/checkout/policy.js";
+import { readRepoFile, sourceFiles } from "../helpers/checkout/repo.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
+import { themeOf } from "../helpers/engine/theme.js";
 
 /** A theme with at least one token in every family the table lists. */
 const THEME_CSS = `

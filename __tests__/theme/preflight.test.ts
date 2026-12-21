@@ -13,9 +13,9 @@ import {
 	preflightModules,
 	printPreflight,
 } from "../../src/theme/preflight.js";
-import { type ReadRule, readRules } from "../helpers/compiled-css.js";
-import { rows } from "../helpers/rows.js";
-import { compileAfterTheme } from "../helpers/shipped-styles.js";
+import { type ReadRule, readRules } from "../helpers/engine/compiled-css.js";
+import { rows } from "../helpers/kit/rows.js";
+import { compileAfterTheme } from "../helpers/engine/shipped-styles.js";
 
 /** Every category off: a config to turn single ones back on in. */
 const NONE: PreflightConfig = perPreflightCategory(false);

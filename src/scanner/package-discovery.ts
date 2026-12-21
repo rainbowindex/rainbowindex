@@ -39,7 +39,7 @@ import { type Diagnostic, diagnostic } from "../diagnostics.js";
 import { readPackageManifest } from "../json-file.js";
 import { BoundedMap } from "../memo.js";
 import { nodeModulesFolders } from "../paths.js";
-import { stampOnDisk } from "../project/disk.js";
+import { stampOnDisk } from "../project/node/disk.js";
 import { type Kept, kept, type ReadLog } from "../project/stamps.js";
 import { validateGlobPattern, withoutDotSlash } from "./glob-utils.js";
 
@@ -65,31 +65,39 @@ const EMPTY: SafelistDiscoveryResult = Object.freeze({ globs: [], diagnostics: [
 const MAX_DISCOVERIES = 8;
 
 /**
- * Per-cwd memo for discovery results, kept as `project/` keeps what it reads
+ * A per-cwd memo for discovery results, kept as `project/` keeps what it reads
  * (project/stamps.ts). Discovery runs in the PostCSS `Once` hook on every
  * rebuild, and what it saves is reading and parsing each dependency's manifest:
  * a result is kept while the consumer's manifest, and every place a
  * dependency's manifest was found or looked for, carries the stamp it was read
  * at. A dependency can be installed, or a linked package gain
  * `safelistSources`, with the consumer's manifest untouched.
+ *
+ * A value rather than module state, so its lifetime is its holder's: a process
+ * discovers through {@link DEFAULT_DISCOVERIES}, and a test that wants nothing
+ * kept from before it makes one of its own ({@link createSafelistDiscoveries}).
  */
-const discoveryCache = new BoundedMap<string, Kept<SafelistDiscoveryResult>>(MAX_DISCOVERIES, {
-	evict: "oldest",
-});
+export type SafelistDiscoveries = BoundedMap<string, Kept<SafelistDiscoveryResult>>;
 
-/** Test-only: clear the per-cwd discovery memo. */
-export function resetSafelistDiscoveryCache(): void {
-	discoveryCache.clear();
+/** An empty discovery memo, bounded at {@link MAX_DISCOVERIES} roots, oldest out first. */
+export function createSafelistDiscoveries(): SafelistDiscoveries {
+	return new BoundedMap(MAX_DISCOVERIES, { evict: "oldest" });
 }
+
+/** The memo every discovery in the process keeps its results in unless it is handed another. */
+const DEFAULT_DISCOVERIES = createSafelistDiscoveries();
 
 /**
  * Discover safelist sources from every direct dependency of the project
- * rooted at `cwd`. Returns an empty result when `cwd` has no `package.json`
- * or no qualifying deps.
+ * rooted at `cwd`, kept in `discoveries`. Returns an empty result when `cwd`
+ * has no `package.json` or no qualifying deps.
  */
-export function discoverPackageSafelistSources(cwd: string): SafelistDiscoveryResult {
+export function discoverPackageSafelistSources(
+	cwd: string,
+	discoveries: SafelistDiscoveries = DEFAULT_DISCOVERIES,
+): SafelistDiscoveryResult {
 	const cwdAbs = resolve(cwd);
-	return kept(discoveryCache, cwdAbs, stampOnDisk, (log) => {
+	return kept(discoveries, cwdAbs, stampOnDisk, (log) => {
 		const consumer = join(cwdAbs, "package.json");
 		log.tried(consumer);
 		// No consumer package.json — nothing to discover. Not an error; rainbowindex

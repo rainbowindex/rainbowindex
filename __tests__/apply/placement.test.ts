@@ -6,9 +6,9 @@
 
 import postcss from "postcss";
 import { describe, expect, it } from "vitest";
-import { applyTo } from "../helpers/apply.js";
-import { ruleBody } from "../helpers/compiled-css.js";
-import { withCode } from "../helpers/diagnostics.js";
+import { applyTo } from "../helpers/engine/apply.js";
+import { ruleBody } from "../helpers/engine/compiled-css.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
 import { applyEntry, markupRuleBody } from "./kit.js";
 
 // The kit's project holds one page and no classes: every class compiled and

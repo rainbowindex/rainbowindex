@@ -17,7 +17,7 @@ import { TAILWIND_VALUE_CALLS } from "../vocabulary/utility-value.js";
 import type { BlockEntry, BodyEntry, ScannedEntry } from "./entries/scan.js";
 import type { DirectiveVariant, ResolveContext, UtilityBlocks } from "./foundation.js";
 import { atEntry, checkName, excerpt, type NameRule } from "./report.js";
-import { appends, CUSTOM_UTILITIES, optional, RAW_BODY } from "./rows.js";
+import { appends, CUSTOM_UTILITIES, optional, RAW_BODY, readsNamed, readsText } from "./rows.js";
 
 /** Maximum allowed length for @utility body content to prevent unbounded CSS output. */
 const MAX_UTILITY_BODY_LENGTH = 10_000;
@@ -204,8 +204,13 @@ export const NAMED_UTILITY: DirectiveVariant = {
 			return checkName(DISCARD, name, UTILITY_NAME) ? name : null;
 		},
 	},
-	resolve: appends(CUSTOM_UTILITIES, ({ prelude, raw, report }) =>
-		optional(parseUtilityDirective(raw?.text ?? "", prelude ?? "", report)),
+	resolve: appends(
+		CUSTOM_UTILITIES,
+		readsNamed(
+			readsText(({ prelude, raw, report }) =>
+				optional(parseUtilityDirective(raw.text, prelude, report)),
+			),
+		),
 	),
 };
 

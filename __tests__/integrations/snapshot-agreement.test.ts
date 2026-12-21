@@ -20,10 +20,10 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { holdRule } from "../helpers/policy.js";
-import { runPostcss } from "../helpers/postcss.js";
-import { entry, testProject } from "../helpers/test-project.js";
-import { unpluginSnapshot, viteSnapshot } from "../helpers/vite.js";
+import { holdRule } from "../helpers/checkout/policy.js";
+import { runPostcss } from "../helpers/engine/postcss.js";
+import { entry, testProject } from "../helpers/fs/test-project.js";
+import { unpluginSnapshot, viteSnapshot } from "../helpers/engine/vite.js";
 import type { RainbowIndexOptions } from "../../src/integrations/postcss/index.js";
 import { compilesProbe, PROBE, PROBE_CLASS, publishesProbe } from "./integration-readers.js";
 
@@ -74,7 +74,7 @@ const SNAPSHOTS: Readonly<Record<string, (root: string, css: string) => Promise<
 
 /**
  * Pairs that disagree today, each `pair: route`. Both halves of each pair read
- * through one contract now (project/project.ts), but not through one reading:
+ * through one contract now (project/node/project.ts), but not through one reading:
  * the app configures them apart, and nothing hands one the other's.
  */
 const DISAGREE = [

@@ -11,10 +11,15 @@
  * host may call without one takes it optionally, and an absent one is
  * {@link DISCARD}. No signature takes a `string[]`, and no code is read back
  * out of text.
+ *
+ * What a Report does to what passes through it on the way to another is one of
+ * the helpers here, not a literal at the call: {@link replay} hands a held list
+ * on, {@link placed} places each diagnostic as it passes,
+ * and {@link once} says each problem once.
  */
 
 import type { DevOnlyCode, RiCode } from "./diagnostic-codes.generated.js";
-import type { Diagnostic } from "./diagnostics.js";
+import { type Diagnostic, placedAt, type Span } from "./diagnostics.js";
 import { devWarn } from "./runtime.js";
 
 /**
@@ -94,6 +99,32 @@ export function throttled<C extends RiCode>(report: ReportOf<C>, ms: number): Re
 			if (now - (last.get(found.code) ?? Number.NEGATIVE_INFINITY) < ms) return;
 			last.set(found.code, now);
 			report.report(found);
+		},
+	};
+}
+
+/** Report each of `found` to `into`, in order: a held list handed on. */
+export function replay(found: Iterable<Diagnostic>, into: Report): void {
+	for (const each of found) into.report(each);
+}
+
+/** `into`, hearing each diagnostic placed at `span` where it carries no span of its own ({@link placedAt}). */
+export function placed(into: Report, span: Span | undefined): Report {
+	return span === undefined ? into : { report: (found) => into.report(placedAt(found, span)) };
+}
+
+/**
+ * `into`, hearing each diagnostic once per `keyOf`, for a surface that shows
+ * less than a diagnostic carries: a terminal prints the message, not the span.
+ */
+export function once(into: Report, keyOf: (found: Diagnostic) => string): Report {
+	const said = new Set<string>();
+	return {
+		report: (found) => {
+			const key = keyOf(found);
+			if (said.has(key)) return;
+			said.add(key);
+			into.report(found);
 		},
 	};
 }

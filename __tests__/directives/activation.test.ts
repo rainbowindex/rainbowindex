@@ -10,11 +10,11 @@ import {
 	hasRIActivation,
 	readReferenceTargets,
 } from "../../src/directives/activation.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { codesOf } from "../helpers/diagnostics.js";
-import { spanned } from "../helpers/spans.js";
-import { entry } from "../helpers/test-project.js";
-import { readTheme } from "../helpers/theme.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { codesOf } from "../helpers/kit/diagnostics.js";
+import { spanned } from "../helpers/kit/spans.js";
+import { entry } from "../helpers/fs/test-project.js";
+import { readTheme } from "../helpers/engine/theme.js";
 
 describe("hasRIActivation", () => {
 	it.each([

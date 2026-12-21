@@ -9,15 +9,13 @@
  * cascade never reads the parser.
  */
 
-import { CC_AT, CC_HYPHEN } from "../chars.js";
+import { CC_AT } from "../chars.js";
 import { parseDeclaration, parseRuleBody, type RuleBodyNode } from "../css/rule-body.js";
 import { applyClassLists } from "../directives/apply-statement.js";
 import { weakMemo } from "../memo.js";
 import type { CustomUtility, ResolvedTheme } from "../theme/resolved-theme.js";
 import { DISCARD } from "../report.js";
-import { bracketText, ruleText } from "../vocabulary/rule-text.js";
-import { splitModifier } from "../vocabulary/grammar.js";
-import { acceptsNegative } from "../vocabulary/roots.js";
+import { type CustomNames, matchCustomName } from "../vocabulary/custom-match.js";
 import type {
 	CustomUtilityBodyNode,
 	CustomUtilityStatement,
@@ -27,39 +25,29 @@ import type {
 import { parseUtility } from "./parser.js";
 
 /**
- * Statics keyed by exact name, functional roots in longest-first order so
- * `@utility tab-size-*` answers `tab-size-4` even when `@utility tab-*` also
- * exists. The two live in separate tables because `@utility glow` and
- * `@utility glow-*` share the name `glow` and must both stay reachable.
+ * The theme's `@utility` names as the matcher reads them (vocabulary/custom-match.ts):
+ * statics keyed by exact name, functional roots longest first so `@utility
+ * tab-size-*` answers `tab-size-4` even when `@utility tab-*` also exists. The
+ * two live in separate tables because `@utility glow` and `@utility glow-*`
+ * share the name `glow` and must both stay reachable.
  */
-interface CustomUtilityIndex {
-	statics: Map<string, CustomUtility>;
-	functional: CustomUtility[];
-}
-
-const getCustomUtilityIndex = weakMemo((theme: ResolvedTheme): CustomUtilityIndex => {
-	const statics = new Map<string, CustomUtility>();
-	const functional = new Map<string, CustomUtility>();
-	for (const cu of theme.customUtilities) {
-		// The entries are stored as they are, not cloned: the resolver freezes
-		// the theme's list of them, though not each entry, and nothing writes to
-		// an entry once the theme is resolved. A redefined name replaces the
-		// earlier one in both tables — last declaration wins.
-		(cu.functional ? functional : statics).set(cu.name, cu);
-	}
-	return {
-		statics,
-		functional: [...functional.values()].sort((a, b) => b.name.length - a.name.length),
-	};
-});
-
-/** The text a functional utility substitutes for `var(--value)`, or null when it
- *  cannot be written into a rule. `[2px_4px]` decodes to `2px 4px`, and a bracket
- *  has that one answer; a bare `4` is used as written, held to the same refusal. */
-function functionalValue(suffix: string): string | null {
-	if (suffix[0] === "[") return bracketText(suffix);
-	return ruleText(suffix, "suffix").text;
-}
+const getCustomUtilityIndex = weakMemo(
+	(theme: ResolvedTheme): CustomNames<CustomUtility, CustomUtility> => {
+		const statics = new Map<string, CustomUtility>();
+		const functional = new Map<string, CustomUtility>();
+		for (const cu of theme.customUtilities) {
+			// The entries are stored as they are, not cloned: the resolver freezes
+			// the theme's list of them, though not each entry, and nothing writes to
+			// an entry once the theme is resolved. A redefined name replaces the
+			// earlier one in both tables — last declaration wins.
+			(cu.functional ? functional : statics).set(cu.name, cu);
+		}
+		return {
+			staticNamed: (name) => statics.get(name),
+			roots: [...functional].sort(([a], [b]) => b.length - a.length),
+		};
+	},
+);
 
 /** A custom utility that answers a parsed class, plus the text its body
  *  substitutes for `var(--value)` (null for a static utility) and the
@@ -71,74 +59,31 @@ export interface CustomUtilityMatch {
 }
 
 /**
- * Resolve a parsed class to the custom utility that owns it.
+ * Resolve a parsed class to the custom utility that owns it, by the matcher
+ * `ri()` reads too ({@link matchCustomName}, whose account is the order).
  *
  * A static utility matches its exact name only: the bare name when the class
  * carries no value (`card`), or the reconstructed `utility-value` when it does
  * (`pg-mg` parsed as utility="pg" value="mg"). Matching the bare name while a
  * value is present would let a static custom utility named `min-h` swallow
- * `min-h-<value>` classes that belong to the built-in `min-h-*` family.
- *
- * A functional utility (`@utility glow-*`) matches any class that extends its
- * root by a `-` and a suffix. An exact static name wins over a functional
- * match, the longest functional root wins among themselves, and a negated
- * class never matches a functional root.
- *
- * A negated class is read under two spellings, the literal one first: a project
- * can write the sign into the name it declares, and `@utility -mt-4` then names
- * the class `-mt-4` itself, as Tailwind reads it too. That name is not a
- * negation of anything, so the sign table does not speak for it: `@utility
- * -zork` answers `-zork`. Only when nothing declares it is the unsigned name
- * asked, and only where the sign table lets the root negate
- * ({@link acceptsNegative}) — which is how `@utility inset-auto`
- * answers `-inset-auto`, while `@utility flex` leaves `-flex` no class.
- *
- * A name nothing answers is tried again without its `/modifier`, so a class can
- * carry one past the utility's own name: `text-shadow-lg/50` is the preset's
- * `text-shadow-lg` at 50% alpha. The retry runs *second* because a functional
- * root's suffix is whatever the class wrote, slash and all — `@utility ratio-*`
- * answering `ratio-16/9` is a ratio, not a modifier. What the modifier means,
- * once one is found, is the resolver's answer, not this one's.
+ * `min-h-<value>` classes that belong to the built-in `min-h-*` family. What the
+ * modifier means, once one is found, is the resolver's answer, not this one's.
  */
 export function matchCustomUtility(
 	{ name, value, negative }: UtilityRequest,
 	theme: ResolvedTheme,
 ): CustomUtilityMatch | null {
-	const spellings = !negative ? [name] : acceptsNegative(name) ? [`-${name}`, name] : [`-${name}`];
-	for (const spelling of spellings) {
-		const direct = matchName(spelling, value === null, negative, theme);
-		if (direct) return direct;
-	}
-	for (const spelling of spellings) {
-		const { base, modifier } = splitModifier(spelling);
-		if (modifier === null) continue;
-		const match = matchName(base, value === null, negative, theme);
-		if (match !== null) return { ...match, modifier };
-	}
-	return null;
-}
-
-/** {@link matchCustomUtility} for one spelling of the name. `bare` is a class
- *  the parser kept whole (`flex-row`), which no functional root may swallow. */
-function matchName(
-	name: string,
-	bare: boolean,
-	negative: boolean,
-	theme: ResolvedTheme,
-): CustomUtilityMatch | null {
-	const index = getCustomUtilityIndex(theme);
-
-	const exact = index.statics.get(name);
-	if (exact) return { cu: exact, substitution: null, modifier: null };
-
-	if (negative || bare) return null;
-	for (const cu of index.functional) {
-		if (name.length <= cu.name.length + 1) continue;
-		if (!name.startsWith(cu.name) || name.charCodeAt(cu.name.length) !== CC_HYPHEN) continue;
-		const substitution = functionalValue(name.slice(cu.name.length + 1));
-		return substitution === null ? null : { cu, substitution, modifier: null };
-	}
-	return null;
+	const match = matchCustomName(
+		name,
+		{ negative, bare: value === null },
+		getCustomUtilityIndex(theme),
+	);
+	if (match === null) return null;
+	return {
+		cu: match.entry,
+		substitution: match.kind === "functional" ? match.substitution : null,
+		modifier: match.modifier,
+	};
 }
 
 /** A parsed custom-utility body: its root level, and whether any level applies a class. */

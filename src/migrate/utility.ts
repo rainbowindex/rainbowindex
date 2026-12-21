@@ -42,6 +42,8 @@ import type { MigrationModel, Reading, Splice, Statement, StepOutput } from "./m
 import { splice } from "./statements.js";
 import { type ManualStep, manualStep } from "./steps.js";
 import { namespacePrefix } from "./theme.js";
+import { spacingSteps } from "../theme/tokens/names.js";
+import { arbitraryOpener } from "../vocabulary/grammar.js";
 
 /**
  * The CSS data types Tailwind validates a suffix against, from its own table
@@ -101,7 +103,7 @@ function valueArg(text: string): ValueArg {
 	const prefix = namespacePrefix(text);
 	if (prefix !== null) return { kind: "namespace", text, prefix };
 	if (DATA_TYPES.has(text)) return { kind: "type", text };
-	if (text.startsWith("[")) return { kind: "bracketed", text };
+	if (arbitraryOpener(text) === "[") return { kind: "bracketed", text };
 	if (isQuoteCode(text.charCodeAt(0))) return { kind: "literal", text };
 	return { kind: "unknown", text };
 }
@@ -155,7 +157,7 @@ function rewriteSpacing(text: string): string {
 	return rewriteCalls(
 		text,
 		"--spacing",
-		({ inner }) => (inner.includes(VALUE_PLACEHOLDER) ? `calc(${inner} * var(--spacing))` : null),
+		({ inner }) => (inner.includes(VALUE_PLACEHOLDER) ? spacingSteps(inner) : null),
 		STYLESHEET,
 	);
 }

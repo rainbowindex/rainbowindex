@@ -8,9 +8,6 @@
  */
 
 import { type Diagnostic, diagnostic } from "../diagnostics.js";
-import type { FontSlot } from "../fonts/model.js";
-import type { PropertyRegistration } from "../css/print.js";
-import type { CustomUtility, CustomVariant, SourceDirective } from "../theme/resolved-theme.js";
 import { FLAT_ENTRIES } from "./entries/scan.js";
 import type {
 	BodyRefused,
@@ -162,23 +159,6 @@ export const raw = (
 	...own,
 });
 
-/**
- * A list where a name is defined once, the last one winning: `items` with each
- * earlier definition dropped, and `dropped` told the name of each.
- */
-function lastDefinitionWins<T>(
-	items: readonly T[],
-	keyOf: (item: T) => string,
-	dropped: (key: string) => void,
-): readonly T[] {
-	const last = new Map(items.map((item, index) => [keyOf(item), index]));
-	return items.filter((item, index) => {
-		const kept = last.get(keyOf(item)) === index;
-		if (!kept) dropped(keyOf(item));
-		return kept;
-	});
-}
-
 // ---------------------------------------------------------------------------
 // The settled fields
 // ---------------------------------------------------------------------------
@@ -256,78 +236,57 @@ export function configures<T extends object, O extends Partial<T> = Partial<T>>(
 // The lists
 // ---------------------------------------------------------------------------
 
-/**
- * A theme list a directive appends to: how it is read off the theme and
- * written back whole, and what names each item — null for a list whose items
- * name nothing (`@source`).
- */
-export interface ThemeList<T> {
-	readonly get: (theme: ThemeDraft) => readonly T[];
-	readonly set: (theme: ThemeDraft, items: readonly T[]) => void;
-	readonly nameOf: ((item: T) => string) | null;
-}
-
 /** The theme fields that hold a list. */
 type ListField = {
 	[F in keyof ThemeDraft]: ThemeDraft[F] extends readonly unknown[] ? F : never;
 }[keyof ThemeDraft];
 
-/** A theme list whose items each name something, which a later definition can redefine. */
-export interface NamedList<T> extends ThemeList<T> {
-	readonly nameOf: (item: T) => string;
-}
+type Item<F extends ListField> = ThemeDraft[F][number];
 
-/** The theme list `field`, its items named by `nameOf`. */
-function themeList<F extends ListField, T>(field: F, nameOf: (item: T) => string): NamedList<T>;
-function themeList<F extends ListField, T>(field: F, nameOf: null): ThemeList<T>;
-function themeList<F extends ListField, T>(
-	field: F,
-	nameOf: ((item: T) => string) | null,
-): ThemeList<T> {
-	return {
-		// `ThemeDraft[F]` is `readonly T[]` for each list below, which TypeScript
-		// cannot see through the index.
-		get: (theme) => theme[field] as readonly T[],
-		set: (theme, items) => {
-			theme[field] = items as ThemeDraft[F];
-		},
-		nameOf,
-	};
+/**
+ * A theme list a directive appends to: its field, and what names each item —
+ * left out for a list whose items name nothing (`@source`).
+ */
+export interface ThemeList<F extends ListField> {
+	readonly field: F;
+	readonly nameOf?: (item: Item<F>) => string;
 }
 
 /** The `@font` slots. */
-export const FONTS = themeList<"fonts", FontSlot>("fonts", (slot) => slot.slot);
+export const FONTS = {
+	field: "fonts",
+	nameOf: ({ slot }) => slot,
+} as const satisfies ThemeList<"fonts">;
 
 /** The `@register` registrations. */
-export const REGISTRATIONS = themeList<"registeredProperties", PropertyRegistration>(
-	"registeredProperties",
-	(registration) => registration.name,
-);
+export const REGISTRATIONS = {
+	field: "registeredProperties",
+	nameOf: ({ name }) => name,
+} as const satisfies ThemeList<"registeredProperties">;
 
 /** The `@custom` variants. */
-export const CUSTOM_VARIANTS = themeList<"customVariants", CustomVariant>(
-	"customVariants",
-	(variant) => variant.name,
-);
+export const CUSTOM_VARIANTS = {
+	field: "customVariants",
+	nameOf: ({ name }) => name,
+} as const satisfies ThemeList<"customVariants">;
 
 /** The custom utilities: a named `@utility`'s, and each block a body lifts. */
-export const CUSTOM_UTILITIES = themeList<"customUtilities", CustomUtility>(
-	"customUtilities",
-	(utility) => utility.name,
-);
+export const CUSTOM_UTILITIES = {
+	field: "customUtilities",
+	nameOf: ({ name }) => name,
+} as const satisfies ThemeList<"customUtilities">;
 
 /** The `@source` globs and inline lists, which name nothing. */
-export const SOURCES = themeList<"sources", SourceDirective>("sources", null);
+export const SOURCES = { field: "sources" } as const satisfies ThemeList<"sources">;
 
 /** Append `items` to `list` on `theme`, and give the names they declare. */
-export function append<T>(
-	list: ThemeList<T>,
+export function append<F extends ListField>(
+	{ field, nameOf }: ThemeList<F>,
 	theme: ThemeDraft,
-	items: readonly T[],
+	items: readonly Item<F>[],
 ): readonly string[] {
-	list.set(theme, [...list.get(theme), ...items]);
-	const { nameOf } = list;
-	return nameOf === null ? [] : items.map(nameOf);
+	theme[field] = [...theme[field], ...items] as ThemeDraft[F];
+	return nameOf === undefined ? [] : items.map(nameOf);
 }
 
 /**
@@ -335,11 +294,52 @@ export function append<T>(
  * body's items, and the names declared are theirs. The list twin of
  * {@link merges}.
  */
-export function appends<T>(
-	list: ThemeList<T>,
-	read: (context: ResolveContext) => readonly T[],
+export function appends<F extends ListField>(
+	list: ThemeList<F>,
+	read: (context: ResolveContext) => readonly Item<F>[],
 ): Resolve {
 	return (context) => append(list, context.theme, read(context));
+}
+
+/** The context of a row whose body the reading hands over as text ({@link RAW_BODY}). */
+export type TextContext = ResolveContext & { readonly raw: NonNullable<ResolveContext["raw"]> };
+
+/**
+ * The context of a variant a prelude names (`otherwise: "variant"`): the
+ * prelude is the name of what the body defines, so it is written.
+ */
+export type NamedContext = ResolveContext & { readonly prelude: string };
+
+/**
+ * A reader of a body read as text. The reading hands every {@link RAW_BODY}
+ * row its text (reading.ts' `readBody`), so the reader is typed with it, and a
+ * row that reached here without it is a reading bug, said loudly rather than
+ * read as an empty body.
+ */
+export function readsText<C extends ResolveContext, R>(
+	read: (context: C & TextContext) => R,
+): (context: C) => R {
+	return (context) => {
+		const { raw } = context;
+		if (raw === null) throw new Error(`@${context.report.directive}'s body was not read as text.`);
+		return read({ ...context, raw });
+	};
+}
+
+/**
+ * A reader of a variant a prelude names. The reading settles such a variant
+ * only for a written prelude (reading.ts' `settlePrelude`), so the reader is
+ * typed with it, and one reached without it is a reading bug, said loudly.
+ */
+export function readsNamed<C extends ResolveContext, R>(
+	read: (context: C & NamedContext) => R,
+): (context: C) => R {
+	return (context) => {
+		const { prelude } = context;
+		if (prelude === undefined)
+			throw new Error(`@${context.report.directive} was read with no name.`);
+		return read({ ...context, prelude });
+	};
 }
 
 /** The one item `item` is, or none: what a reader that reads one item or refuses it appends. */
@@ -350,17 +350,19 @@ export const optional = <T>(item: T | null): readonly T[] => (item === null ? []
  * later block, or a later file — keeps its last definition, and `redefined` is
  * said of each earlier one, about the entry that declared the name last.
  */
-export function definedOnce<T>(
+export function definedOnce<F extends ListField>(
 	type: DirectiveType,
-	list: NamedList<T>,
+	{ field, nameOf }: Required<ThemeList<F>>,
 	redefined: (name: string) => Diagnostic,
 ): Finish {
 	return (theme, about) => {
-		list.set(
-			theme,
-			lastDefinitionWins(list.get(theme), list.nameOf, (name) =>
-				about(type, name, redefined(name)),
-			),
-		);
+		const items: readonly Item<F>[] = theme[field];
+		const last = new Map(items.map((item, index) => [nameOf(item), index]));
+		theme[field] = items.filter((item, index) => {
+			const name = nameOf(item);
+			const kept = last.get(name) === index;
+			if (!kept) about(type, name, redefined(name));
+			return kept;
+		}) as ThemeDraft[F];
 	};
 }

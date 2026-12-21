@@ -4,32 +4,20 @@
  * with each that may hide the entry listed as it is met. {@link textReader}
  * reads the texts, which a lookup for a stylesheet to rewrite judges itself;
  * {@link sheetReader} reads them as the compiler does, in a session of its own.
- * IO-free.
+ *
  */
 
 import { reachesATheme } from "./entry-kind.js";
-import { type FileMiss, type FileRead, hidesEntry, missClause } from "./file-miss.js";
+import { type FileMiss, hidesEntry, missClause } from "./file-miss.js";
+import type { HostFiles } from "./host-files.js";
 import { readSession } from "./read-session.js";
 import type { ImportResolver } from "./resolver.js";
 import { type EntryRelation, type EntrySheet, wholeStylesheet } from "./stylesheet.js";
-
-/** What a host's `readText` answers: the text, why there is none, or `undefined` for nothing there. */
-export type SheetText = FileRead | undefined;
 
 /** A candidate that is there and could not be read, with why, as RI-1404 says it (`missClause`). */
 export interface UnreadableCandidate {
 	readonly path: string;
 	readonly message: string;
-}
-
-/**
- * How a lookup reads a host's files: the text, or why there is none — never a
- * throw, nor `undefined` (`readOrMiss`) — and the one spelling a file that is
- * there goes by.
- */
-export interface SheetFiles {
-	readonly readText: (path: string) => FileRead;
-	readonly identity: (path: string) => string;
 }
 
 /** A stylesheet's text, read under its one spelling. */
@@ -51,7 +39,7 @@ export interface TextReader {
  * asked and its one spelling both. A path whose miss may hide the entry
  * (`hidesEntry`) is added to `unreadable`, in the order it was met.
  */
-export function textReader(files: SheetFiles, unreadable: UnreadableCandidate[]): TextReader {
+export function textReader(files: HostFiles, unreadable: UnreadableCandidate[]): TextReader {
 	const reads = new Map<string, ReadText | FileMiss>();
 	return {
 		read(path) {
@@ -95,7 +83,7 @@ export interface SheetReader {
  * stylesheets reach through one importer is read once.
  */
 export function sheetReader(
-	files: SheetFiles,
+	files: HostFiles,
 	resolve: ImportResolver,
 	unreadable: UnreadableCandidate[],
 ): SheetReader {

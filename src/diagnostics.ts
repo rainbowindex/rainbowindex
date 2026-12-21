@@ -5,8 +5,8 @@
  * takes the code, the sentence and its place, and from then on the code, the
  * severity, the page that explains it and its place — the file it is about and
  * the span it was found at, where the emitter knows them — are fields, every
- * one of them enumerable, so what a consumer places and dedupes by
- * ({@link placeKey}) is what a test sees and JSON carries. `message` is the formatted text,
+ * one of them enumerable, so what a consumer places ({@link placeKey}) and
+ * dedupes by ({@link Problems}) is what a test sees and JSON carries. `message` is the formatted text,
  * `[RI-NNNN] sentence`, or `[RI-NNNN] file: sentence` for a diagnostic about a
  * file: what a surface that prints prints, and the one place the code and the
  * file are spelled in text.
@@ -76,23 +76,85 @@ export interface DiagnosticPlace {
 }
 
 /**
- * A diagnostic as a key — its message at its place — the one identity every
- * consumer that dedupes or places diagnostics reads (the sink, a source file's
- * report, an editor): equal for the same problem found twice at one place
- * (read once as an attribute and once as the helper call in it), and
- * different for one sentence said at two places. The message names the file;
- * a diagnostic with no span is keyed by its message alone.
+ * A diagnostic as a key — its message at its place — for a consumer that marks
+ * diagnostics where they stand (an editor's markers): different for one
+ * sentence said at two places, and the message alone for one with no span.
+ * Which diagnostics are the same problem is {@link Problems}'s to say, not
+ * this key's: a sentence with no place is the same problem as that sentence
+ * placed, and this key tells the two apart.
  */
 export function placeKey(found: Diagnostic): string {
 	const { span } = found;
 	return span ? `${found.message}\u0000${span[0]}:${span[1]}` : found.message;
 }
 
-/** The origin when `RI_DOCS_ORIGIN` names none, or names one that is not an http(s) URL. */
+/** The place of a sentence said with no span, which covers every other. */
+const ANYWHERE = "";
+
+const placeOf = (span: Span | null): string => (span ? `${span[0]}:${span[1]}` : ANYWHERE);
+
+/**
+ * The one rule for "the same problem", which every Report that dedupes keeps
+ * (the compile's sink, a source file's report): one sentence at one place is
+ * one problem, and at two places is two — two directives raising the same
+ * text, each spanned. A sentence said with no place is the same problem as
+ * that sentence said anywhere, so a stage that repeats one with no position to
+ * give adds nothing, and one said first with no place is not said again where
+ * a later stage places it.
+ */
+export class Problems {
+	/** The places each message was said at: none yet for one said, but not known where. */
+	readonly #said = new Map<string, Set<string>>();
+
+	/** Whether `found` is a problem already said. */
+	has({ message, span }: Diagnostic): boolean {
+		const places = this.#said.get(message);
+		if (places === undefined) return false;
+		return span === null || places.has(ANYWHERE) || places.has(placeOf(span));
+	}
+
+	/** Remember `found` as said. */
+	add({ message, span }: Diagnostic): void {
+		this.#placesOf(message).add(placeOf(span));
+	}
+
+	/**
+	 * Remember `message` as said, but not where: a sentence with no place is
+	 * then said, and the same sentence at a place is not.
+	 */
+	addMessage(message: string): void {
+		this.#placesOf(message);
+	}
+
+	/** Whether `found` is new, remembering it: what a Report that says each problem once asks. */
+	firstTime(found: Diagnostic): boolean {
+		if (this.has(found)) return false;
+		this.add(found);
+		return true;
+	}
+
+	/** The same memory, sharing nothing mutable with this one. */
+	clone(): Problems {
+		const copy = new Problems();
+		for (const [message, places] of this.#said) copy.#said.set(message, new Set(places));
+		return copy;
+	}
+
+	#placesOf(message: string): Set<string> {
+		const places = this.#said.get(message) ?? new Set();
+		this.#said.set(message, places);
+		return places;
+	}
+}
+
 export const DEFAULT_DOCS_ORIGIN = "https://rainbowindex.dev";
 
-function resolveDocsOrigin(): string {
-	const raw = readEnv("RI_DOCS_ORIGIN");
+/**
+ * The origin an `RI_DOCS_ORIGIN` value asks for: `raw` with its trailing
+ * slashes stripped, or {@link DEFAULT_DOCS_ORIGIN} when it is unset or is not
+ * an http(s) URL (see {@link docsOrigin} for why).
+ */
+export function docsOriginOf(raw: string | undefined): string {
 	if (!raw) return DEFAULT_DOCS_ORIGIN;
 	const trimmed = raw.trim().replace(/\/+$/, "");
 	try {
@@ -102,6 +164,9 @@ function resolveDocsOrigin(): string {
 		return DEFAULT_DOCS_ORIGIN;
 	}
 }
+
+/** The origin {@link docsOrigin} read, once it has. */
+let docsOriginRead: string | undefined;
 
 /**
  * The documentation origin every URL the compiler prints is built from, through
@@ -119,8 +184,16 @@ function resolveDocsOrigin(): string {
  * editor turns into a link, so a typo would be repeated a few hundred times
  * before anyone read one closely — and `localhost:5173`, the mistake this knob
  * invites, is a URL whose protocol is `localhost:`.
+ *
+ * It is read the first time a link is built, not when the module loads, and
+ * kept from then on: a process cannot change where its documentation lives
+ * halfway through a build. Importing the module reads nothing, so what a value
+ * means is {@link docsOriginOf}'s to answer, without a module loaded again.
  */
-const DOCS_ORIGIN = resolveDocsOrigin();
+function docsOrigin(): string {
+	docsOriginRead ??= docsOriginOf(readEnv("RI_DOCS_ORIGIN"));
+	return docsOriginRead;
+}
 
 /**
  * The page explaining one diagnostic code.
@@ -130,7 +203,7 @@ const DOCS_ORIGIN = resolveDocsOrigin();
  * link reads all of it. One page per code is the smallest useful answer.
  */
 export function diagnosticUrl(code: string): string {
-	return `${DOCS_ORIGIN}/d/${code}`;
+	return `${docsOrigin()}/d/${code}`;
 }
 
 /**
@@ -140,7 +213,7 @@ export function diagnosticUrl(code: string): string {
  * `migrating.md#differences-to-expect`.
  */
 export function docsUrl(page: string, section?: string): string {
-	return `${DOCS_ORIGIN}/docs/${page}.md${section === undefined ? "" : `#${section}`}`;
+	return `${docsOrigin()}/docs/${page}.md${section === undefined ? "" : `#${section}`}`;
 }
 
 /**

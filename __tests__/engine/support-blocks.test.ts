@@ -20,13 +20,15 @@ import type { CompilationResult } from "../../src/engine/index.js";
 import { SUPPORT_BLOCKS, type SupportBlock } from "../../src/engine/support-blocks.js";
 import { propertyBlock } from "../../src/css/print.js";
 import { ANIMATION_SLOTS } from "../../src/utilities/animations.js";
+import { FAMILIES } from "../../src/utilities/roots/index.js";
+import { SUPPORT_ORDER } from "../../src/utilities/roots/types.js";
 import type { SlotRegistration } from "../../src/utilities/slots.js";
 import { BACKDROP_FILTER_SLOTS, FILTER_SLOTS } from "../../src/utilities/effects/filters.js";
-import { offered } from "../helpers/offered.js";
-import { type Allowed, holdKnown, holdRule } from "../helpers/policy.js";
-import { compileClasses } from "../helpers/rules.js";
-import { presetTheme } from "../helpers/shipped-styles.js";
-import { shippedDefaults, themeOf, withFixtures } from "../helpers/theme.js";
+import { offered } from "../helpers/engine/offered.js";
+import { type Allowed, holdKnown, holdRule } from "../helpers/checkout/policy.js";
+import { compileClasses } from "../helpers/engine/rules.js";
+import { presetTheme } from "../helpers/engine/shipped-styles.js";
+import { shippedDefaults, themeOf, withFixtures } from "../helpers/engine/theme.js";
 
 /** How an engine slot is spelled: `--ri-` and its name. */
 const RI_SLOT = String.raw`--ri-[\w-]+`;
@@ -417,4 +419,11 @@ describe("a composed property's slots", () => {
 		const registered = compileClasses([cls]).registrations.map((slot) => slot.name);
 		expect(registered).toEqual(expect.arrayContaining(slots));
 	});
+});
+
+test("each support row is one family's, once, in a place of the emission order", () => {
+	// The families own their rows (`Family.support`) and the engine only orders
+	// them, so a row no family registers, or two families register, is caught here.
+	const ids = FAMILIES.flatMap(({ support = [] }) => support.map(({ id }) => id));
+	expect([...ids].sort()).toEqual([...SUPPORT_ORDER].sort());
 });

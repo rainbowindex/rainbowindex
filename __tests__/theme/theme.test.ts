@@ -14,8 +14,8 @@ import { VALUE_TEXT } from "../../src/css/lexer.js";
 import { splitTopLevel } from "../../src/css/top-level.js";
 import { DEFAULT_DARK_CONFIG } from "../../src/theme/dark-mode.js";
 import { DEFAULT_PREFLIGHT } from "../../src/theme/preflight.js";
-import { rows } from "../helpers/rows.js";
-import { NEUTRAL } from "../helpers/fixture-colors.js";
+import { rows } from "../helpers/kit/rows.js";
+import { NEUTRAL } from "../helpers/fixtures/fixture-colors.js";
 
 describe("DEFAULT_COLORS", () => {
 	it("ships only the achromatic theme palette", () => {

@@ -17,8 +17,8 @@ import {
 	MAX_EXPANSION_INPUT_LENGTH,
 	MAX_VARIANT_GROUP_DEPTH,
 } from "../../src/vocabulary/groups.js";
-import { readFile } from "../helpers/candidates.js";
-import { hearing, withCode } from "../helpers/diagnostics.js";
+import { readFile } from "../helpers/engine/candidates.js";
+import { hearing, withCode } from "../helpers/kit/diagnostics.js";
 
 /** `depth` groups, each the only member of the one around it, around `x`. */
 const nest = (depth: number): string => `${"a:{".repeat(depth)}x${"}".repeat(depth)}`;

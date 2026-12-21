@@ -123,3 +123,15 @@ describe("blocks", () => {
 		expect(preludeEnd("@color dark", 6, STYLESHEET)).toBe(-1);
 	});
 });
+
+/**
+ * The walk steps over each escape whole (escapeEnd), so an escaped brace or
+ * semicolon, spelled as itself or in hex, is no stop.
+ */
+describe("the walk over hex escapes", () => {
+	test("an escaped brace is no brace, spelled either way", () => {
+		expect(firstStop(String.raw`\7b {`, 0, "{", STYLESHEET)).toBe(4);
+		expect(firstStop(String.raw`\{ {`, 0, "{", STYLESHEET)).toBe(3);
+		expect(firstStop(String.raw`a\31 23;b`, 0, ";", STYLESHEET)).toBe(7);
+	});
+});

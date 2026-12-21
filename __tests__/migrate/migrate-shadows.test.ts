@@ -7,7 +7,7 @@
 
 import { describe, expect, test } from "vitest";
 import { shadowDeclarations, shadowKey } from "../../src/migrate/shadows.js";
-import { occurrences } from "../helpers/text.js";
+import { occurrences } from "../helpers/kit/text.js";
 import { expectMigrated, expectSteps, migrate } from "./helpers.js";
 
 /** A `@theme` block of `theme` translated, held to a second run changing nothing. */

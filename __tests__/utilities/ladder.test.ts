@@ -10,10 +10,10 @@ import { UTILITY_VALUE_SPACES } from "../../src/utilities/enumerate.js";
 import { percentAsFraction, readLadder, type ValueSteps } from "../../src/utilities/ladder.js";
 import { settleRow } from "../../src/utilities/roots/types.js";
 import { FONT_STRETCH } from "../../src/utilities/font.js";
-import { hearing } from "../helpers/diagnostics.js";
-import { negativeSpacing } from "../helpers/emitted.js";
-import { resolverContext } from "../helpers/resolve.js";
-import { ladderOf } from "../helpers/roots.js";
+import { hearing } from "../helpers/kit/diagnostics.js";
+import { negativeSpacing } from "../helpers/fixtures/emitted.js";
+import { resolverContext } from "../helpers/engine/resolve.js";
+import { ladderOf } from "../helpers/engine/roots.js";
 
 /**
  * What a ladder at the root `x` reads `value` as, signed or not: the class read

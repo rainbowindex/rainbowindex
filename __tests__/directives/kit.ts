@@ -29,8 +29,8 @@ import {
 	SCALE_VALUES,
 	scaleEntry,
 	type ValueScaleDirective,
-} from "../helpers/directive-samples.js";
-import { shippedDefaults } from "../helpers/theme.js";
+} from "../helpers/fixtures/directive-samples.js";
+import { shippedDefaults } from "../helpers/engine/theme.js";
 
 /** A body a stylesheet opens, and what reads it. */
 export interface Opener {

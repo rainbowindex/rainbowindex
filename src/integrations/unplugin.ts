@@ -15,13 +15,13 @@
  * The snapshot comes off disk rather than out of a `transform` hook, because
  * these bundlers hand CSS to a loader chain this plugin is not part of: the
  * client theme (compile/client-theme.ts) of the project's entry, found and read
- * through the Node reading of `cwd` (project/project.ts), as a PostCSS plugin
+ * through the Node reading of `cwd` (project/node/project.ts), as a PostCSS plugin
  * given no `aliases` reads it, so the two publish one theme.
  */
 
 import { createUnplugin, type UnpluginFactory, type UnpluginInstance } from "unplugin";
 import { clientTheme } from "../compile/client-theme.js";
-import { nodeReading } from "../project/project.js";
+import { nodeReading } from "../project/node/project.js";
 import { type OptionFields, projectRoot, readIntegrationOptions } from "./options.js";
 import { moduleFile, SNAPSHOT_IDS, snapshotModule } from "./snapshot-module.js";
 

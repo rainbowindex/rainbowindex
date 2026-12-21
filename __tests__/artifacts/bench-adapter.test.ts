@@ -8,9 +8,9 @@ import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { Adapter } from "../../bench/src/engines/index.mjs";
 import type { Source } from "../../bench/src/tree.mjs";
-import { expectRules } from "../helpers/compiled-css.js";
-import { consoleFromHere } from "../helpers/console.js";
-import { repoPath } from "../helpers/repo.js";
+import { expectRules } from "../helpers/engine/compiled-css.js";
+import { consoleFromHere } from "../helpers/kit/console.js";
+import { repoPath } from "../helpers/checkout/repo.js";
 
 const adapterUrl = pathToFileURL(repoPath("bench/src/engines/rainbowindex.mjs")).href;
 

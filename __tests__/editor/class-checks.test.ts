@@ -3,7 +3,7 @@
  * (editor/class-checks.ts through editor/session.ts): `classProblems`, the
  * classes an author wrote that compile to nothing and the project's own CSS
  * does not style, and `classConflicts`, the classes a later class of the same
- * list overrides. The shared rows (helpers/class-check-cases.ts) hold a
+ * list overrides. The shared rows (helpers/fixtures/class-check-cases.ts) hold a
  * session through the published entry, beside the lint rules, in
  * host-parity.test.ts; here is what each answer is at the edges only a session
  * shows: its fix, a rule under an at-rule, what an author did not write, the
@@ -12,9 +12,9 @@
 
 import { describe, expect, test } from "vitest";
 import { createEditorSession } from "../../src/editor/session.js";
-import { memoryTree } from "../helpers/memory-tree.js";
-import { spanned } from "../helpers/spans.js";
-import { entry } from "../helpers/test-project.js";
+import { memoryTree } from "../helpers/fs/memory-tree.js";
+import { spanned } from "../helpers/kit/spans.js";
+import { entry } from "../helpers/fs/test-project.js";
 
 const THEME = entry(".card { border: 0; }\n@media (width > 1px) { .panel { margin: 0; } }\n");
 

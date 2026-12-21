@@ -20,12 +20,12 @@ import {
 	readRules,
 	rootVariables,
 	rulesFor,
-} from "../helpers/compiled-css.js";
-import { codesOf, withCode } from "../helpers/diagnostics.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { expectInOrder } from "../helpers/order.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
-import { themeOf } from "../helpers/theme.js";
+} from "../helpers/engine/compiled-css.js";
+import { codesOf, withCode } from "../helpers/kit/diagnostics.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { expectInOrder } from "../helpers/kit/order.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
+import { themeOf } from "../helpers/engine/theme.js";
 
 const THEME_CSS = `
 @color { brand: 0.18 330; ink: oklch(0.2 0.02 260); }

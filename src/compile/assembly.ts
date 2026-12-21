@@ -28,9 +28,9 @@ import {
 	printTokenBlock,
 	propertyBlock,
 } from "../css/print.js";
-import type { Report } from "../report.js";
-import { layeredSections } from "./layers.js";
-import { ASSEMBLY_ORDER, staged } from "./stages.js";
+import { type Report, replay } from "../report.js";
+import { type BaseSectionKind, layeredSections, type Section, sectionTexts } from "./layers.js";
+import { staged } from "./stages.js";
 import { closeDemand, tokenDeclarations } from "./token-layer.js";
 
 /** What assembly reads from a compile: the tokens its rules read, and the engine's own blocks. */
@@ -44,10 +44,11 @@ interface BaseOutput {
 	/** Font `@import` rules, which CSS reads only ahead of every other rule. */
 	imports: string[];
 	/**
-	 * The sections that are not empty, in canonical order: `@property`,
-	 * `@font-face`, `:root`, `[data-theme]`, corner shape, `@keyframes`.
+	 * The sections that are not empty, each with its kind, in canonical order:
+	 * `@property`, `@font-face`, `:root`, `[data-theme]`, corner shape,
+	 * `@keyframes`.
 	 */
-	sections: string[];
+	sections: Section<BaseSectionKind>[];
 	/** The preflight sheet, its layer left to compile/layers.ts; null for no module. */
 	preflight: string | null;
 	/**
@@ -75,7 +76,7 @@ function closeBase(input: AssemblyInput, theme: ResolvedTheme, report: Report): 
 	return closeDemand(
 		demand,
 		(read) => renderBase(input, theme, read, report),
-		(base) => [...base.sections, base.preflight ?? ""].join("\n"),
+		(base) => [...sectionTexts(base.sections), base.preflight ?? ""].join("\n"),
 	);
 }
 
@@ -94,18 +95,27 @@ function renderBase(
 	const compile = (css: string) => compileCSSFunctions(css, theme, report);
 	const slots = themeSlots(theme.fonts).filter(({ slot }) => demand.usedFonts.has(slot));
 	const fonts = slots.map(fontOutputOf);
-	const sections = [
-		compile(propertyBlocks(theme.registeredProperties, input.registrations).join("\n\n")),
-		compile(fonts.flatMap((font) => font.fontFaces).join("\n\n")),
-		compile(printTokenBlock(":root", tokenDeclarations(theme, demand))),
-		generateThemeOverrides(theme.colors, demand.usedColorNames).join("\n\n"),
-		cornerShapeBlock(theme) ?? "",
-		compile([...input.keyframes, ...themeKeyframes(theme, demand)].join("\n\n")),
+	const sections: Section<BaseSectionKind>[] = [
+		{
+			kind: "properties",
+			css: compile(propertyBlocks(theme.registeredProperties, input.registrations).join("\n\n")),
+		},
+		{ kind: "font-faces", css: compile(fonts.flatMap((font) => font.fontFaces).join("\n\n")) },
+		{ kind: "tokens", css: compile(printTokenBlock(":root", tokenDeclarations(theme, demand))) },
+		{
+			kind: "theme-overrides",
+			css: generateThemeOverrides(theme.colors, demand.usedColorNames).join("\n\n"),
+		},
+		{ kind: "corner-shape", css: cornerShapeBlock(theme) ?? "" },
+		{
+			kind: "keyframes",
+			css: compile([...input.keyframes, ...themeKeyframes(theme, demand)].join("\n\n")),
+		},
 	];
 	const preflight = printPreflight(preflightModules(theme.preflight));
 	return {
 		imports: fonts.flatMap((font) => font.imports),
-		sections: sections.filter((section) => section !== ""),
+		sections: sections.filter(({ css }) => css !== ""),
 		preflight: preflight !== "" ? preflight : null,
 		fonts: slots,
 	};
@@ -161,18 +171,19 @@ export function utilitiesCSS(compilation: Pick<CompiledClasses, "rules">): strin
 }
 
 /**
- * The generated sections a compilation and its theme make, in canonical order
- * and in the layers `@cascade` names: what every surface emits ahead of the
- * project's own CSS. Their problems go to `report` in ASSEMBLY_ORDER
- * (compile/stages.ts), the order the stylesheet reads: the fonts written, the
- * CSS functions in what the theme wrote, then the contrast check.
+ * The generated sections a compilation and its theme make, each with its kind,
+ * in canonical order and in the layers `@cascade` names: what every surface
+ * emits ahead of the project's own CSS. Their problems go to `report` in the
+ * assembly's order (COMPILE_ORDER, compile/stages.ts), the order the
+ * stylesheet reads: the fonts written, the CSS functions in what the theme
+ * wrote, then the contrast check.
  */
 export function assembleStylesheet(
 	compilation: CompiledClasses,
 	theme: ResolvedTheme,
 	report: Report,
-): string[] {
-	const stages = staged(ASSEMBLY_ORDER);
+): Section[] {
+	const stages = staged("assembly");
 	// Which fonts the base writes is known once its demand is closed.
 	const base = closeBase(compilation, theme, stages.at("functions"));
 	// RI-1220: a slot written whose fallback metrics the author asked for and
@@ -190,12 +201,10 @@ export function assembleStylesheet(
 	// and which colors a `color:` declaration read. The dark mode goes with it
 	// because it decides what is written: `mode: off` emits a pair's light value
 	// only, and a side this section drops is a side to say nothing about.
-	const contrast = stages.at("contrast");
-	for (const found of checkPaletteContrast(theme.colors, compilation, {
-		darkConfig: theme.darkConfig,
-	})) {
-		contrast.report(found);
-	}
+	replay(
+		checkPaletteContrast(theme.colors, compilation, { darkConfig: theme.darkConfig }),
+		stages.at("contrast"),
+	);
 	stages.sayTo(report);
 
 	// The utility rules, already in cascade order. Their `@property` and

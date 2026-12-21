@@ -2,7 +2,7 @@
  * The documented path, walked exactly as `README.md` and `docs/getting-started.md`
  * tell a new user to walk it: `rainbowindex init`, then one of the two starts,
  * then a build — with the built CLI, in a project that has the package
- * installed (helpers/dist.ts).
+ * installed (helpers/checkout/dist.ts).
  *
  * The unit suite builds themes in memory, which is why it stayed green through a
  * release where the Tailwind-familiar start silently loaded no theme at all —
@@ -17,10 +17,10 @@
 
 import { describe, expect, it } from "vitest";
 import { viteApp } from "../cli/cli-kit.js";
-import { expectNoRules, expectRules } from "../helpers/compiled-css.js";
-import { linkedConsumer, runDistOk } from "../helpers/dist.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { ACTIVATE, read, write } from "../helpers/test-project.js";
+import { expectNoRules, expectRules } from "../helpers/engine/compiled-css.js";
+import { linkedConsumer, runDistOk } from "../helpers/checkout/dist.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { ACTIVATE, read, write } from "../helpers/fs/test-project.js";
 
 /** A bare Vite project, as `npm create vite` leaves it once rainbowindex is installed. */
 const CREATED_APP = viteApp(

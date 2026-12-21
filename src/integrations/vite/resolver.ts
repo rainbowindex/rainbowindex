@@ -6,7 +6,7 @@
 
 import type { Alias, ResolvedConfig } from "vite";
 import { aliasNames } from "../../project/config.js";
-import { createNodeImportResolver } from "../../project/resolve-import.js";
+import { createNodeImportResolver } from "../../project/node/resolve-import.js";
 import { type ImportResolver, isImportMiss, lookUpImport } from "../../project/resolver.js";
 import { isLocalSpecifier, isRootRelativeSpecifier } from "../../project/specifiers.js";
 

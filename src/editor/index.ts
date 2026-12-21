@@ -183,12 +183,11 @@ export { passedOverDiagnostic } from "../project/entry-findings.js";
 export type {
 	AnsweredLookup,
 	EntryLookup,
-	EntryLookupFiles,
 	EntryLookupOptions,
-	FolderReadingFiles,
 	LookedUpEntry,
 	StoppedLookup,
 } from "../project/entry-lookup.js";
+export type { EntryLookupFiles, FolderReadingFiles } from "../project/host-files.js";
 /**
  * The entry lookup, whole: `lookUpEntry({ root, files, resolve })` answers which
  * of a project's stylesheets is its entry — the file a caller names, else `css`
@@ -202,7 +201,7 @@ export type {
  * secondEntries, found }` — the entry as read or with why it could not be, and
  * what else the lookup met, as the diagnostics every command says in `found`.
  */
-export { lookUpEntry } from "../project/entry-lookup.js";
+export { lookUpEntry } from "../project/compiler-entry.js";
 export type { AcceptedAnswer, AcceptedLookupOptions } from "../project/accepted-entry.js";
 /**
  * The stylesheet to rewrite rather than compile — a Tailwind entry to migrate:
@@ -210,7 +209,8 @@ export type { AcceptedAnswer, AcceptedLookupOptions } from "../project/accepted-
  * the caller's own test of a stylesheet's text, reading nothing but the text.
  */
 export { lookUpAccepted } from "../project/accepted-entry.js";
-export type { SheetText, UnreadableCandidate } from "../project/entry-sheets.js";
+export type { SheetText } from "../project/host-files.js";
+export type { UnreadableCandidate } from "../project/entry-sheets.js";
 /** Why a path had no stylesheet to read: what a host's `readText` may answer, and an unread entry carries. */
 export type { FileMiss as SheetMiss } from "../project/file-miss.js";
 export type {

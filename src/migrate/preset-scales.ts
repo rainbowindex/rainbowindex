@@ -24,9 +24,7 @@
  * what it says.
  */
 
-import { SCALES } from "../directives/scales.js";
-import { defaultTheme } from "../theme/defaults.js";
-import { FLAT_SCALES } from "../theme/scales.js";
+import { shippedScaleTokens } from "../directives/scales.js";
 import { wordList } from "../text.js";
 import { PRESET_TOKENS } from "./preset-scales.generated.js";
 import type { ManualStepKind } from "./steps.js";
@@ -50,16 +48,15 @@ const PRESET_SCALES: ReadonlyMap<string, readonly string[]> = new Map(
  * clear is reported as, leaves them standing. Unlike {@link BUILT_IN_CLEARS},
  * each is a scale token, and `token: initial` takes it out.
  */
-export const SHIPPED_SCALES: ReadonlyMap<string, readonly string[]> = shippedScales();
-
-function shippedScales(): Map<string, readonly string[]> {
-	const theme = defaultTheme();
-	return new Map(
-		Object.entries({ ...FLAT_SCALES, ...SCALES })
-			.map(([directive, { field }]) => [directive, Object.keys(theme[field])] as const)
-			.filter(([, tokens]) => tokens.length > 0),
-	);
-}
+export const SHIPPED_SCALES: ReadonlyMap<string, readonly string[]> = new Map(
+	// The colour and spacing scales ship a token each too (the `theme` colour, the
+	// spacing `base`), but neither is a scale token a Tailwind clear names: a
+	// `--color-*: initial` clears the preset's palette, not the base RI builds
+	// every colour on, and `--spacing-*` no token at all.
+	[...shippedScaleTokens()].filter(
+		([directive]) => directive !== "color" && directive !== "spacing",
+	),
+);
 
 /**
  * What a clear of `directive`'s namespace has to remove: the tokens the preset

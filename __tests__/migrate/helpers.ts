@@ -22,8 +22,8 @@ import {
 	type MigrationResult,
 	migrateTailwindCSS,
 } from "../../src/migrate/tailwind.js";
-import { PRESET } from "../helpers/shipped-styles.js";
-import { readTheme, type ThemeRead } from "../helpers/theme.js";
+import { PRESET } from "../helpers/engine/shipped-styles.js";
+import { readTheme, type ThemeRead } from "../helpers/engine/theme.js";
 
 /**
  * `css` without the header every migration writes ({@link HEADER},

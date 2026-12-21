@@ -6,11 +6,11 @@
  */
 
 import { describe, expect, test } from "vitest";
-import { withCode } from "../helpers/diagnostics.js";
-import { resolveClass } from "../helpers/resolve.js";
-import { BETWEEN_CHILDREN, negativeSpacing, spacing } from "../helpers/emitted.js";
-import { emits } from "../helpers/rows.js";
-import { shippedDefaults } from "../helpers/theme.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { resolveClass } from "../helpers/engine/resolve.js";
+import { BETWEEN_CHILDREN, negativeSpacing, spacing } from "../helpers/fixtures/emitted.js";
+import { emits } from "../helpers/engine/emits.js";
+import { shippedDefaults } from "../helpers/engine/theme.js";
 
 describe("each root's property", () => {
 	// A physical side spelling (`pt`, `pl`) writes the logical property, as `mt`

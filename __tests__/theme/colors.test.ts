@@ -1,6 +1,6 @@
 /**
  * Which `--color-*` variables an entry has (theme/color/colors.ts): one answer,
- * `colorVariableShape`, that the emitter (theme/color/declarations.ts), the colour
+ * `colorVariables`, that the emitter (theme/color/declarations.ts), the colour
  * utilities, `--theme()` and its suggestions all read; and what a token's
  * variable holds, `colorToken`, which the emitter and the readers of a token
  * follow alike.
@@ -10,29 +10,33 @@ import { describe, expect, it } from "vitest";
 import {
 	BUILTIN_COLORS,
 	colorToken,
-	colorVariableShape,
 	colorVariables,
 	POLES,
 	resolveAliasTarget,
 } from "../../src/theme/color/colors.js";
 import { SPECIAL_COLOR_NAMES } from "../../src/vocabulary/colors.js";
-import { compileFunctions } from "../helpers/functions.js";
-import { rows } from "../helpers/rows.js";
-import { compileClasses } from "../helpers/rules.js";
-import { themeOf } from "../helpers/theme.js";
-import { SHAPE_COLORS, SHAPE_MATRIX, VIVID, writtenColors } from "../helpers/fixture-colors.js";
+import { compileFunctions } from "../helpers/engine/functions.js";
+import { rows } from "../helpers/kit/rows.js";
+import { compileClasses } from "../helpers/engine/rules.js";
+import { themeOf } from "../helpers/engine/theme.js";
+import {
+	SHAPE_COLORS,
+	SHAPE_MATRIX,
+	VIVID,
+	writtenColors,
+} from "../helpers/fixtures/fixture-colors.js";
 
 const colors = SHAPE_COLORS;
 
-describe("colorVariableShape follows an alias to where its chain ends", () => {
+describe("colorVariables follows an alias to where its chain ends", () => {
 	rows(SHAPE_MATRIX, (name, { shape }) => {
-		expect(colorVariableShape(colors, name)).toBe(shape);
+		expect(colorVariables(colors, name)?.shape ?? null).toBe(shape);
 	});
 });
 
-describe("colorVariableShape", () => {
+describe("colorVariables", () => {
 	it("has no shape for a name the palette does not hold, an inherited one included", () => {
-		expect(colorVariableShape(colors, "constructor")).toBeNull();
+		expect(colorVariables(colors, "constructor")).toBeNull();
 	});
 
 	it("hands the emitter the definition the chain ends on, with the shape", () => {

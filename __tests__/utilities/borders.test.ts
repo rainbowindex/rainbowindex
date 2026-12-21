@@ -5,10 +5,10 @@
 
 import { describe, expect, it, test } from "vitest";
 import { BORDERS } from "../../src/utilities/borders.js";
-import { BETWEEN_CHILDREN, radius } from "../helpers/emitted.js";
-import { emits, everyStatic } from "../helpers/rows.js";
-import { compileClasses } from "../helpers/rules.js";
-import { readTheme, shippedDefaults } from "../helpers/theme.js";
+import { BETWEEN_CHILDREN, radius } from "../helpers/fixtures/emitted.js";
+import { emits, everyStatic } from "../helpers/engine/emits.js";
+import { compileClasses } from "../helpers/engine/rules.js";
+import { readTheme, shippedDefaults } from "../helpers/engine/theme.js";
 
 /** What an outline width writes, in order: the width, drawn in the style slot's style (solid when unset). */
 const outlineWidth = (width: string) => ({

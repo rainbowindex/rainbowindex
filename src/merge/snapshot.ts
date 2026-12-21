@@ -57,6 +57,18 @@ export type CustomFunctionalEntry = readonly [root: string, claim: UtilityClaim]
  */
 export type SnapshotNameSet = "textSizes" | "fontFamilies" | "colorNames" | "movingVariants";
 
+/**
+ * A name set as a reading asks it: whether it holds a name, and nothing else.
+ * The one question {@link watchUnpublished} watches, so a reading typed with it
+ * cannot ask an unpublished theme anything the watch would not see.
+ */
+export type NameQuery = Pick<ReadonlySet<string>, "has">;
+
+/** A snapshot as the readings read it (merge/resolve.ts): its name sets asked by {@link NameQuery} alone. */
+export type SnapshotReading = Omit<CompilationSnapshot, SnapshotNameSet> & {
+	readonly [S in SnapshotNameSet]: NameQuery;
+};
+
 /** `make(set)` for each name set. */
 export function nameSets<T>(make: (set: SnapshotNameSet) => T): Record<SnapshotNameSet, T> {
 	return {
@@ -129,7 +141,11 @@ export interface WatchedSnapshot {
 	readonly missed: boolean;
 }
 
-/** A name set that records on `watch` each time it is asked for a name it does not hold. */
+/**
+ * A name set that records on `watch` each time it is asked for a name it does
+ * not hold. It watches `has` alone, which is all a {@link SnapshotReading} can
+ * ask.
+ */
 class WatchedNames extends Set<string> {
 	readonly #watch: { missed: boolean };
 	constructor(names: Iterable<string>, watch: { missed: boolean }) {

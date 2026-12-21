@@ -10,9 +10,9 @@
 import { describe, expect, it } from "vitest";
 import { printDeclaration } from "../../src/css/print.js";
 import { parseUtility } from "../../src/utilities/parser.js";
-import { riFor } from "../helpers/merge.js";
-import { compileClasses, ruleShape } from "../helpers/rules.js";
-import { shippedDefaults } from "../helpers/theme.js";
+import { riFor } from "../helpers/engine/merge.js";
+import { compileClasses, ruleShape } from "../helpers/engine/rules.js";
+import { shippedDefaults } from "../helpers/engine/theme.js";
 
 /** `ri()` bound to the shipped defaults, so no merge here reads what another suite published. */
 const ri = riFor();

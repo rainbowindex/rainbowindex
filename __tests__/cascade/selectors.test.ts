@@ -20,9 +20,9 @@ import {
 	authoredSelector,
 	stateWrapper,
 } from "../../src/cascade/wrappers.js";
-import { wrapperSelector } from "../helpers/cascade.js";
-import { compileClasses } from "../helpers/rules.js";
-import { themeOf } from "../helpers/theme.js";
+import { wrapperSelector } from "../helpers/engine/cascade.js";
+import { compileClasses } from "../helpers/engine/rules.js";
+import { themeOf } from "../helpers/engine/theme.js";
 
 describe("a template, filled", () => {
 	it("takes the subject at each `&` that is not text", () => {

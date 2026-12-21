@@ -6,14 +6,14 @@
  * What it keeps for each family of classes is merge/resolve.test.ts's; what a
  * variant stack does to a claim is merge/variants.test.ts's; the cache in front
  * of every merge, and what is published, merge/published.test.ts's. Everything
- * here reads a bound instance, which merges the same way (helpers/merge.ts),
+ * here reads a bound instance, which merges the same way (helpers/engine/merge.ts),
  * but for a value only a fresh module's default `ri()` can show.
  */
 
 import { describe, expect, test } from "vitest";
 import type { ClassInput } from "../../src/merge/index.js";
-import { calls, freshMerge, merges, riFor } from "../helpers/merge.js";
-import { compileClasses } from "../helpers/rules.js";
+import { calls, freshMerge, merges, riFor } from "../helpers/engine/merge.js";
+import { compileClasses } from "../helpers/engine/rules.js";
 
 const ri = riFor();
 

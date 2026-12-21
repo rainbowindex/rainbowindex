@@ -8,7 +8,7 @@
  * whole of it: the shelf, the freshness check, and the log the answer's reads
  * are stamped into as it computes, with the one stamp the shelf checks.
  *
- * IO-free: the stamp is the host's to take. The Node surfaces take an mtime; an
+ * The stamp is the host's to take. The Node surfaces take an mtime; an
  * editor host hands its own.
  */
 
@@ -59,43 +59,20 @@ export function kept<K, T>(
 ): Kept<T> {
 	const known = shelf.get(key);
 	if (known !== undefined && isFresh(known, stamp)) return known;
-	const log = new StampedReads(stamp);
-	const fresh = { value: compute(log), stamps: log.stamps };
-	if (log.stampable || keepUnstampable) shelf.set(key, fresh);
+	// The first stamp of a path is the one kept: a file stamped before it was read
+	// and changed after is read again, which is the safe direction.
+	const stamps = new Map<string, Stamp>();
+	let keep = true;
+	const value = compute({
+		tried(path) {
+			if (!stamps.has(path)) stamps.set(path, stamp?.(path));
+		},
+		unstampable() {
+			keep = keepUnstampable;
+		},
+	});
+	const fresh = { value, stamps };
+	if (keep) shelf.set(key, fresh);
 	else shelf.delete(key);
 	return fresh;
-}
-
-/**
- * The stamps one answer rests on, taken as it reads. The first stamp of a path
- * is the one kept: a file stamped before it was read and changed after is read
- * again, which is the safe direction.
- */
-class StampedReads implements ReadLog {
-	readonly #stamp: StampOf | undefined;
-	readonly #stamps = new Map<string, Stamp>();
-	#unstampable = false;
-
-	/** `stamp` is the host's; without one, nothing is stamped and what is kept stays. */
-	constructor(stamp: StampOf | undefined) {
-		this.#stamp = stamp;
-	}
-
-	tried(path: string): void {
-		if (!this.#stamps.has(path)) this.#stamps.set(path, this.#stamp?.(path));
-	}
-
-	unstampable(): void {
-		this.#unstampable = true;
-	}
-
-	/** Whether {@link unstampable} was said. */
-	get stampable(): boolean {
-		return !this.#unstampable;
-	}
-
-	/** Every stamp taken, in the order the answer read. */
-	get stamps(): ReadonlyMap<string, Stamp> {
-		return this.#stamps;
-	}
 }

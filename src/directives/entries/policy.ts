@@ -13,14 +13,15 @@ import type {
 	DeclarationEntry,
 	BlockedEntry,
 	BlockEntry,
-	StrayEntry,
-	RemovalEntry,
 	UnclosedEntry,
 	UnclosedTextEntry,
 	ScannedEntry,
+	EntryKind,
+	EntryOfKind,
 	EntrySpan,
 } from "./scan.js";
-import { nameOf } from "./scan.js";
+import { isKeyed, nameOf } from "./scan.js";
+import { isCustomPropertyName } from "../../css/names.js";
 
 /**
  * RI-1054 for a `name: initial` where nothing can be removed: a body of
@@ -35,23 +36,6 @@ export function removalRefused(where: string, key: string): Diagnostic {
 }
 
 /**
- * What an entry states with a colon: a declaration's key and value, a blocked
- * or an unclosed one's. Null for a block, a stray value or a removal.
- */
-export function declarationOf(
-	entry: ScannedEntry,
-): DeclarationEntry | BlockedEntry | UnclosedEntry | null {
-	switch (entry.kind) {
-		case "declaration":
-		case "blocked":
-		case "unclosed":
-			return entry;
-		default:
-			return null;
-	}
-}
-
-/**
  * What a reader makes of one malformed entry: what it says, and the declaration
  * it reads in the entry's place. Neither: it drops the entry in silence.
  */
@@ -61,23 +45,46 @@ export interface MalformedReading {
 }
 
 /**
+ * The kinds a reader does not take as they stand: every kind but a
+ * declaration and a `name { … }` block. `blocked` is `key: value { … }`,
+ * `stray` text with no colon and no block, `unclosed` a declaration whose
+ * block never closes, `unclosed-text` colon-less text whose block never
+ * closes, and `removal` a `key: initial` in a block the resolver did not take
+ * the removals out of.
+ */
+export type MalformedKind = Exclude<EntryKind, "block" | "declaration">;
+
+/** What a reader makes of each {@link MalformedKind}, keyed by the kind itself. */
+export type KindPolicy = {
+	readonly [K in MalformedKind]: (entry: EntryOfKind<K>) => MalformedReading;
+};
+
+/**
  * What a reader makes of each entry that is neither a declaration with a value
  * nor a `name { … }` block. One screen per reader, so a gap in what is reported
  * is a line someone wrote, and a reader added later has to answer each of them.
+ *
+ * One answer per {@link MalformedKind}, so a kind added to the scan does not
+ * compile until every reader answers it, and one more, `empty`, for `key: ;`.
+ * That is a declaration, not a kind of its own: every reader past the policy
+ * (a slot's value, `@animate`'s `animation`) meets it as the declaration it is.
  */
-export interface MalformedPolicy {
-	/** `key: value { … }`. */
-	readonly blocked: (entry: BlockedEntry) => MalformedReading;
-	/** Text with no colon and no block. */
-	readonly stray: (entry: StrayEntry) => MalformedReading;
-	/** A declaration whose block never closes. */
-	readonly unclosed: (entry: UnclosedEntry) => MalformedReading;
-	/** Colon-less text whose block never closes. */
-	readonly unclosedText: (entry: UnclosedTextEntry) => MalformedReading;
-	/** `key: ;`. */
+export type MalformedPolicy = KindPolicy & {
 	readonly empty: (entry: DeclarationEntry) => MalformedReading;
-	/** `key: initial` in a block the resolver did not take the removals out of. */
-	readonly removal: (entry: RemovalEntry) => MalformedReading;
+};
+
+/**
+ * What `policy` makes of `entry`, looked up by its kind: a lookup, not a
+ * switch, since the policy is keyed by the kinds themselves. The cast is the
+ * one TypeScript needs: it does not reduce an `EntryOfKind<K>`'s kind to `K`
+ * while `K` is open, though it is exactly `K`.
+ */
+export function readingOf<K extends MalformedKind>(
+	policy: { readonly [P in K]: (entry: EntryOfKind<P>) => MalformedReading },
+	entry: EntryOfKind<K>,
+): MalformedReading {
+	const kind = (entry as ScannedEntry).kind as K;
+	return policy[kind](entry);
 }
 
 /** A declaration in place of an entry that states a key and a value, to read the value without what is wrong with it. */
@@ -86,6 +93,13 @@ export function asDeclaration(
 ): DeclarationEntry {
 	const { key, value, start, end, at } = entry;
 	return { kind: "declaration", key, value, start, end, at };
+}
+
+/** The reading that takes an entry's key and value as the declaration they state, in silence. */
+export function readAsDeclaration(
+	entry: EntrySpan & { readonly key: string; readonly value: string },
+): MalformedReading {
+	return { read: asDeclaration(entry) };
 }
 
 /**
@@ -98,34 +112,11 @@ export function* wellFormed(
 	report: Report,
 ): Generator<DeclarationEntry | BlockEntry, void, undefined> {
 	for (const entry of entries) {
-		let reading: MalformedReading;
-		switch (entry.kind) {
-			case "block":
-				yield entry;
-				continue;
-			case "declaration":
-				if (entry.value !== "") {
-					yield entry;
-					continue;
-				}
-				reading = policy.empty(entry);
-				break;
-			case "blocked":
-				reading = policy.blocked(entry);
-				break;
-			case "stray":
-				reading = policy.stray(entry);
-				break;
-			case "unclosed":
-				reading = policy.unclosed(entry);
-				break;
-			case "unclosed-text":
-				reading = policy.unclosedText(entry);
-				break;
-			case "removal":
-				reading = policy.removal(entry);
-				break;
+		if (entry.kind === "block" || (entry.kind === "declaration" && entry.value !== "")) {
+			yield entry;
+			continue;
 		}
+		const reading = entry.kind === "declaration" ? policy.empty(entry) : readingOf(policy, entry);
 		const read = applyReading(reading, report, entry.at);
 		if (read !== undefined) yield read;
 	}
@@ -149,19 +140,16 @@ function leftoverBlock(
 	directive: string,
 	entry: BlockEntry | UnclosedEntry | UnclosedTextEntry | BlockedEntry,
 ): Diagnostic {
-	switch (entry.kind) {
-		case "block":
-		case "unclosed-text":
-			return diagnostic(
-				"RI-1053",
-				`@${directive} holds a "${entry.kind === "block" ? entry.written : entry.text} { … }" block, which @${directive} doesn't take. The block was skipped.`,
-			);
-		default:
-			return diagnostic(
-				"RI-1053",
-				`@${directive} entry "${entry.key}" is followed by a { … } block, which @${directive} doesn't take. The entry was skipped.`,
-			);
+	if (isKeyed(entry)) {
+		return diagnostic(
+			"RI-1053",
+			`@${directive} entry "${entry.key}" is followed by a { … } block, which @${directive} doesn't take. The entry was skipped.`,
+		);
 	}
+	return diagnostic(
+		"RI-1053",
+		`@${directive} holds a "${entry.kind === "block" ? entry.written : entry.text} { … }" block, which @${directive} doesn't take. The block was skipped.`,
+	);
 }
 
 /**
@@ -191,7 +179,7 @@ export function flatPolicy(report: BodyReport): MalformedPolicy {
 		blocked: (entry) => ({ say: leftoverBlock(directive, entry) }),
 		stray: (entry) => ({ say: strayEntry(directive, entry.text) }),
 		unclosed: (entry) => ({ say: leftoverBlock(directive, entry) }),
-		unclosedText: (entry) => ({ say: leftoverBlock(directive, entry) }),
+		"unclosed-text": (entry) => ({ say: leftoverBlock(directive, entry) }),
 		empty: (entry) => ({ say: emptyEntry(directive, entry.key) }),
 		removal: (entry) => ({ say: removalRefused(directive, entry.key) }),
 	};
@@ -206,8 +194,8 @@ export function flatPolicy(report: BodyReport): MalformedPolicy {
 export function nestedBodyPolicy(report: BodyReport): MalformedPolicy {
 	return {
 		...flatPolicy(report),
-		unclosed: (entry) => ({ read: asDeclaration(entry) }),
-		unclosedText: (entry) => ({ say: strayEntry(report.directive, entry.text) }),
+		unclosed: readAsDeclaration,
+		"unclosed-text": (entry) => ({ say: strayEntry(report.directive, entry.text) }),
 	};
 }
 
@@ -288,6 +276,6 @@ export function splitDashed<E extends { readonly key: string }>(
 ): [dashed: E[], rest: E[]] {
 	const dashed: E[] = [];
 	const rest: E[] = [];
-	for (const entry of entries) (entry.key.startsWith("--") ? dashed : rest).push(entry);
+	for (const entry of entries) (isCustomPropertyName(entry.key) ? dashed : rest).push(entry);
 	return [dashed, rest];
 }

@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { nestedAtRule, nestedRules, ownDeclarations } from "../../helpers/compiled-css.js";
+import { nestedAtRule, nestedRules, ownDeclarations } from "../../helpers/engine/compiled-css.js";
 import { forcedOf, paintOf, part, state } from "./reader.js";
 
 /**

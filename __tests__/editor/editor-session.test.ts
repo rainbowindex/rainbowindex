@@ -8,10 +8,10 @@
 import { describe, expect, test } from "vitest";
 import { diagnostic } from "../../src/diagnostics.js";
 import { createEditorSession } from "../../src/editor/session.js";
-import { codesOf, ownCodes } from "../helpers/diagnostics.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { memoryTree } from "../helpers/memory-tree.js";
-import { spanText } from "../helpers/spans.js";
+import { codesOf, ownCodes } from "../helpers/kit/diagnostics.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { memoryTree } from "../helpers/fs/memory-tree.js";
+import { spanText } from "../helpers/kit/spans.js";
 
 /** A palette and a custom utility the inspector, the enumeration and the merge can name. */
 const BRAND_AND_CARD = `${BRAND_COLOR}@utility card { background: red; padding: 1rem; }

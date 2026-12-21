@@ -5,9 +5,9 @@
 
 import { describe, expect, it } from "vitest";
 import { TRANSITIONS } from "../../../src/utilities/effects/transitions.js";
-import { compileClasses } from "../../helpers/rules.js";
-import { emits, everyStatic } from "../../helpers/rows.js";
-import { themeOf } from "../../helpers/theme.js";
+import { compileClasses } from "../../helpers/engine/rules.js";
+import { emits, everyStatic } from "../../helpers/engine/emits.js";
+import { themeOf } from "../../helpers/engine/theme.js";
 
 /** What every transition-property static writes beside the property list. */
 const TIMING = {

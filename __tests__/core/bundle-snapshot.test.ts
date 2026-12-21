@@ -8,8 +8,8 @@ import { transform } from "esbuild";
 import { describe, expect, it } from "vitest";
 import { publishedSnapshots } from "../../examples/bundle-snapshot.mjs";
 import { serializeSnapshot } from "../../src/merge/snapshot.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { snapshotOf } from "../helpers/merge.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { snapshotOf } from "../helpers/engine/merge.js";
 
 /** A project's snapshot, as its build serializes it. */
 const SNAPSHOT = serializeSnapshot(

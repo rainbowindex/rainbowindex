@@ -3,7 +3,7 @@
  * it takes — `value:` or `ramp:`, a `dark:` override, `parabolic` — and
  * what a body does to the shipped palette.
  *
- * Most cases read one body on its own (helpers/directive-bodies.ts), as the
+ * Most cases read one body on its own (helpers/engine/directive-bodies.ts), as the
  * resolver reads it; the rest read the whole stylesheet.
  *
  * What a value reads as is color-value.test.ts's, and what the palette makes
@@ -11,10 +11,10 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { withCode } from "../helpers/diagnostics.js";
-import { colorOf, parseColorBody } from "../helpers/directive-bodies.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { readTheme, shippedDefaults, themeOf } from "../helpers/theme.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { colorOf, parseColorBody } from "../helpers/engine/directive-bodies.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { readTheme, shippedDefaults, themeOf } from "../helpers/engine/theme.js";
 import { ownEntries } from "./kit.js";
 
 describe("an @color entry's block", () => {

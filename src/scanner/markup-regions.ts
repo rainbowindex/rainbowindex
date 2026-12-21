@@ -4,8 +4,8 @@
 // Markup's text, comments and tags — each tag read by its dialect's grammar
 // (script-regions.ts' `lexTag`), each attribute value a literal by the markup
 // rule; the script a `<script>` block and an Astro frontmatter hold; and the
-// expressions each dialect writes in its text and its attributes, as its row
-// of {@link MARKUPS} says.
+// expressions each dialect writes in its text and its attributes, as the
+// {@link MarkupSpec} its row of dialect-registry.ts' `DIALECTS` holds says.
 
 import {
 	CC_BANG,
@@ -18,7 +18,7 @@ import {
 	isLetterCode,
 	isWhitespaceCode,
 } from "../chars.js";
-import { type Markup, scriptElementReadsJSX } from "./dialects.js";
+import { scriptElementReadsJSX } from "./dialects.js";
 import {
 	CODE,
 	indexOfBefore,
@@ -47,8 +47,8 @@ function indexOfEndTag(s: string, name: string, from: number): number {
 
 /** A name in a markup tag — the tag's or an attribute's — as the tag is read: anything but space, `=`, `>` and `/`. */
 const MARKUP_NAME_RE = /[^\t\n\v\f\r =>/]+/y;
-/** A name in a dialect whose `{…}` is an expression, which ends one too. */
-const BRACED_MARKUP_NAME_RE = /[^\t\n\v\f\r =>/{]+/y;
+/** A name in a dialect whose `{…}` is an expression, which ends one too: Svelte's and Astro's tags. */
+export const BRACED_MARKUP_NAME_RE = /[^\t\n\v\f\r =>/{]+/y;
 
 /** How HTML writes a tag: each value a literal, and no `{…}` an expression. */
 export const HTML_TAG: TagGrammar = {
@@ -71,27 +71,6 @@ export interface MarkupSpec {
 	/** Whether `{/` in its text ends a block — Svelte's `{/if}` — whose `/` opens no regular expression. */
 	readonly blockEnds: boolean;
 }
-
-/**
- * How each markup dialect is read. Vue writes HTML's tags: its bindings are
- * quoted values. Svelte's `{…}` is an expression as an attribute, as a value
- * and inside a quoted value; Astro's as an attribute and as a value, with JSX
- * elements in it.
- */
-export const MARKUPS: Readonly<Record<Markup, MarkupSpec>> = {
-	html: { tag: HTML_TAG, text: null, blockEnds: false },
-	vue: { tag: HTML_TAG, text: { opener: 2, jsx: false }, blockEnds: false },
-	svelte: {
-		tag: { ...HTML_TAG, name: BRACED_MARKUP_NAME_RE, braces: "quoted" },
-		text: { opener: 1, jsx: false },
-		blockEnds: true,
-	},
-	astro: {
-		tag: { ...HTML_TAG, name: BRACED_MARKUP_NAME_RE, braces: "values", jsx: true },
-		text: { opener: 1, jsx: true },
-		blockEnds: false,
-	},
-};
 
 /** A start tag's `lang` or `type` attribute, and its value past any `/`. */
 const SCRIPT_LANGUAGE_RE = /[\s"'](?:lang|type)\s*=\s*["']?(?:[^"'\s>]*\/)?([^"'\s>/]*)/i;
@@ -209,8 +188,8 @@ function astroFrontmatterEnd(content: string): number {
 	return 0;
 }
 
-/** Read an `.astro` file: the component's script its frontmatter holds, then its markup. */
-export function lexAstro(out: RegionReader): void {
+/** Read an `.astro` file: the component's script its frontmatter holds, then its markup, as `markup` writes it. */
+export function lexAstro(out: RegionReader, markup: MarkupSpec): void {
 	const s = out.source;
 	const end = astroFrontmatterEnd(s);
 	if (end > 0) {
@@ -219,5 +198,5 @@ export function lexAstro(out: RegionReader): void {
 		lexScript(out, 3, end - 3, false);
 		out.mark(end - 3, TEXT);
 	}
-	lexMarkup(out, end, s.length, MARKUPS.astro);
+	lexMarkup(out, end, s.length, markup);
 }

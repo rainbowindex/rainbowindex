@@ -8,12 +8,13 @@
 
 import { describe, expect, it, test } from "vitest";
 import { parseUtility } from "../../src/utilities/parser.js";
-import { sweepRoots } from "../helpers/roots.js";
-import { parseError } from "../helpers/css-parse.js";
-import { declsOf } from "../helpers/resolve.js";
-import { emits, rows } from "../helpers/rows.js";
-import { compileClasses, expectRefused, ruleShape, rulesOf } from "../helpers/rules.js";
-import { themeOf, withFixtures } from "../helpers/theme.js";
+import { sweepRoots } from "../helpers/engine/roots.js";
+import { parseError } from "../helpers/kit/css-parse.js";
+import { declsOf } from "../helpers/engine/resolve.js";
+import { rows } from "../helpers/kit/rows.js";
+import { emits } from "../helpers/engine/emits.js";
+import { compileClasses, expectRefused, ruleShape, rulesOf } from "../helpers/engine/rules.js";
+import { themeOf, withFixtures } from "../helpers/engine/theme.js";
 
 /** A value no family reads: every spelling of it, and what compiling one reports. */
 interface Refusal {

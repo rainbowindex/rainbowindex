@@ -15,9 +15,9 @@ import { parseRemValue } from "../../src/theme/fluid.js";
 import { arbitraryParts } from "../../src/vocabulary/arbitrary.js";
 import { arbitraryRole } from "../../src/vocabulary/own-value.js";
 import { readAlphaModifier } from "../../src/utilities/modifier.js";
-import { compileFunctions } from "../helpers/functions.js";
-import { compileClasses } from "../helpers/rules.js";
-import { readTheme, shippedDefaults } from "../helpers/theme.js";
+import { compileFunctions } from "../helpers/engine/functions.js";
+import { compileClasses } from "../helpers/engine/rules.js";
+import { readTheme, shippedDefaults } from "../helpers/engine/theme.js";
 
 /** The spellings every surface is asked about. */
 const SPELLINGS = ["1", "1.5", ".5", "1.", "+5", "-5", "1e2", "1E2", "1.e2"] as const;

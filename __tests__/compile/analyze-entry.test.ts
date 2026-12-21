@@ -22,14 +22,13 @@ import { createEditorSession } from "../../src/editor/session.js";
 import { analyzeEntry } from "../../src/compile/analyze.js";
 import { diagnosticUrl } from "../../src/diagnostics.js";
 import { inlineDirectiveImports } from "../../src/project/imports.js";
-import { forgetProjects } from "../../src/project/project.js";
-import { createNodeImportResolver } from "../../src/project/resolve-import.js";
+import { createNodeImportResolver } from "../../src/project/node/resolve-import.js";
 import { stylesheetOf } from "../../src/project/stylesheet.js";
-import { buildIn, optionsFor } from "../helpers/cli.js";
-import { captureTerminal } from "../helpers/console.js";
-import { codesOf, messagesOf, withCode } from "../helpers/diagnostics.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { entry, testProject, write } from "../helpers/test-project.js";
+import { buildIn, optionsFor } from "../helpers/engine/cli.js";
+import { captureTerminal } from "../helpers/kit/console.js";
+import { codesOf, messagesOf, withCode } from "../helpers/kit/diagnostics.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { entry, testProject, write } from "../helpers/fs/test-project.js";
 
 const ENTRY = entry(`@import "./missing.css";\n${BRAND_COLOR}`);
 const SILENCED = `/* ri-disable RI-1041 */\n${ENTRY}`;
@@ -40,7 +39,6 @@ const out = captureTerminal();
 
 beforeEach(() => {
 	dir = testProject({}, { perTest: true });
-	forgetProjects();
 });
 
 describe("a `ri-disable RI-1041` in the entry reaches every surface", () => {

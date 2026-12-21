@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { rows } from "../helpers/rows.js";
+import { rows } from "../helpers/kit/rows.js";
 import { CSS_NAME_RE } from "../../src/css/names.js";
 import { colorVariableName } from "../../src/theme/color/colors.js";
 import { stopsByRamp } from "../../src/vocabulary/colors.js";

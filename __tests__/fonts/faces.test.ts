@@ -9,10 +9,7 @@ import { describe, expect, it } from "vitest";
 import { slotFaces } from "../../src/fonts/faces.js";
 import { slotMetrics } from "../../src/fonts/metrics.js";
 import type { FileFace, FontMetrics, LoadedSlot } from "../../src/fonts/model.js";
-import { fileFace, googleFace, googleSlot, localSlot } from "../helpers/fonts.js";
-
-/** The CSS API v2 URL every Google face's stylesheet starts with. */
-const CSS2 = "https://fonts.googleapis.com/css2?family=";
+import { CSS2, fileFace, googleFace, googleSlot, localSlot } from "../helpers/engine/fonts.js";
 
 /** The fallback face a family stands on while it loads, sized by `metrics`, as its descriptors. */
 const fallbackFace = (family: string, metrics: FontMetrics) => [

@@ -11,11 +11,11 @@ import { colorNamed, colorProperty, colorToken } from "../../src/theme/color/col
 import { designTokenTree, type Token, type Tree } from "../../src/theme/tokens/design-tokens.js";
 import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
 import { resolveColorSwatch } from "../../src/theme/color/swatch.js";
-import { declared, readCSS } from "../helpers/compiled-css.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { compileClasses } from "../helpers/rules.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
-import { readTheme, themeOf } from "../helpers/theme.js";
+import { declared, readCSS } from "../helpers/engine/compiled-css.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { compileClasses } from "../helpers/engine/rules.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
+import { readTheme, themeOf } from "../helpers/engine/theme.js";
 
 /** What `cls` writes to `background-color`, or null for a class that writes none. */
 function backgroundOf(cls: string, theme: ResolvedTheme): string | null {

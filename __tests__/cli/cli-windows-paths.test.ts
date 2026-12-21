@@ -13,9 +13,9 @@
  */
 
 import { describe, expect, it, vi } from "vitest";
-import { captureCommands } from "../helpers/cli.js";
-import { BRAND_THEME } from "../helpers/fixture-css.js";
-import { read, testProject } from "../helpers/test-project.js";
+import { captureCommands } from "../helpers/engine/cli.js";
+import { BRAND_THEME } from "../helpers/fixtures/fixture-css.js";
+import { read, testProject } from "../helpers/fs/test-project.js";
 
 // Windows in the one respect that matters. Only `relative` changes: it is the
 // sole path call whose answer reaches a generated header, and the rest of the

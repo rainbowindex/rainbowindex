@@ -17,6 +17,7 @@ import {
 	CC_SEMICOLON,
 	isCSSWhitespace,
 } from "../chars.js";
+import { escapeEnd } from "../css/escape.js";
 import { cssWords } from "../css/whitespace.js";
 import { type LexOptions, walk } from "../css/lexer.js";
 import type { Report } from "../report.js";
@@ -143,7 +144,7 @@ function readPrelude(
 			} else if (code === CC_BRACKET_OPEN) owed.push(CC_BRACKET_CLOSE);
 			else if (code === CC_BRACE_OPEN) owed.push(CC_BRACE_CLOSE);
 			else if (code === owed[owed.length - 1]) owed.pop();
-			if (code === CC_BACKSLASH) add("text", i, Math.min(i + 2, src.length));
+			if (code === CC_BACKSLASH) add("text", i, escapeEnd(src, i));
 			else add(isCSSWhitespace(src.charCodeAt(i)) ? "space" : "text", i, i + 1);
 			return undefined;
 		},

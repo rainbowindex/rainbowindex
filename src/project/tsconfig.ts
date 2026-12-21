@@ -15,7 +15,7 @@
  * so it says which projects it references and the alias reader takes a file's
  * options from one of them.
  *
- * IO-free: every read goes through the `read` the caller hands over, which is
+ * Every read goes through the `read` the caller hands over, which is
  * what lets the reader stamp what an answer rests on.
  */
 

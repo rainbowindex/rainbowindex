@@ -16,7 +16,7 @@
  *
  * Adding one needs no code; the directory listing is the test list.
  *
- * Determinism: fonts resolve as written (`KEEP_FONTS`, helpers/stylesheet.ts),
+ * Determinism: fonts resolve as written (`KEEP_FONTS`, helpers/engine/stylesheet.ts),
  * so no fixture reaches the network and output never depends on what Google Fonts returns
  * today. `mode: "postcss"` runs the real plugin, which scans the fixture's own
  * `sources/` from the fixture directory as cwd.
@@ -27,9 +27,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { globSync } from "tinyglobby";
 import type { SourceEntry } from "../../src/compile/index.js";
-import { runPostcss } from "../helpers/postcss.js";
-import { type CompiledStylesheet, compileStylesheet } from "../helpers/stylesheet.js";
-import { entry } from "../helpers/test-project.js";
+import { runPostcss } from "../helpers/engine/postcss.js";
+import { type CompiledStylesheet, compileStylesheet } from "../helpers/engine/stylesheet.js";
+import { entry } from "../helpers/fs/test-project.js";
 
 export const FIXTURES_DIR = fileURLToPath(new URL("fixtures", import.meta.url));
 

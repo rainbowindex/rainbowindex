@@ -8,15 +8,15 @@ import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { RiCode } from "../../../src/diagnostics.js";
 import { getProjectTheme } from "../../../src/integrations/lint/theme.js";
-import { forgetProjects, nodeReading } from "../../../src/project/project.js";
-import { compiledAs, declared } from "../../helpers/compiled-css.js";
-import { consoleFromHere } from "../../helpers/console.js";
-import { throwsDiagnostic, withCode } from "../../helpers/diagnostics.js";
-import { entryOnDisk, entryPathOf, findCSSEntry } from "../../helpers/entry.js";
-import { ADMIN_COLOR } from "../../helpers/fixture-css.js";
-import { compileStylesheet } from "../../helpers/stylesheet.js";
-import { entry, write } from "../../helpers/test-project.js";
-import { namedEntry, TSCONFIG_SRC_PATHS } from "../../helpers/fixture-configs.js";
+import { createProjectShelf, nodeReading } from "../../../src/project/node/project.js";
+import { compiledAs, declared } from "../../helpers/engine/compiled-css.js";
+import { consoleFromHere } from "../../helpers/kit/console.js";
+import { throwsDiagnostic, withCode } from "../../helpers/kit/diagnostics.js";
+import { entryOnDisk, entryPathOf, findCSSEntry } from "../../helpers/engine/entry.js";
+import { ADMIN_COLOR } from "../../helpers/fixtures/fixture-css.js";
+import { compileStylesheet } from "../../helpers/engine/stylesheet.js";
+import { entry, write } from "../../helpers/fs/test-project.js";
+import { namedEntry, TSCONFIG_SRC_PATHS } from "../../helpers/fixtures/fixture-configs.js";
 import { ALIAS_BARREL, ALIAS_TOKENS } from "./shapes.js";
 import {
 	expectAliasFix,
@@ -91,8 +91,7 @@ describe("the entry an alias hides, and the ways a project says where it is", ()
 		const passedOver = await build();
 		expect(passedOver.value.cssFile).toBe(join(root(), "src/styles/tokens.css"));
 		says(withCode(passedOver, "RI-1620")[0]);
-		forgetProjects();
-		says(withCode(lintSession().diagnostics, "RI-1620")[0]);
+		says(withCode(lintSession(undefined, createProjectShelf()).diagnostics, "RI-1620")[0]);
 		says(withCode(await postcssPass("src/index.css"), "RI-1620")[0]);
 		// Named the entry, its compile says it of the import: RI-1041.
 		write(root(), "rainbowindex.json", NAMED_BARREL);
@@ -283,8 +282,7 @@ describe("an entry the project names, beside a token file it does not reach", ()
 		write(root(), "src/app.css", entry());
 		expect(entryOnDisk(root()).value).toBe(join(root(), "src/styles/tokens.css"));
 		expect(entryOnDisk(root(), { named: "src/app.css" }).value).toBe(join(root(), "src/app.css"));
-		forgetProjects();
-		expect(findCSSEntry(root())).toBe(join(root(), "src/styles/tokens.css"));
+		expect(findCSSEntry(root(), createProjectShelf())).toBe(join(root(), "src/styles/tokens.css"));
 	});
 
 	it.each<[string, string, RiCode, RegExp]>([
@@ -315,15 +313,15 @@ describe("an entry the project names, beside a token file it does not reach", ()
 			await expect(postcssPass("src/index.css")).rejects.toThrow(throwsDiagnostic(code, problem));
 
 			// A rule cannot stop anything: the lookup answers nothing, and the rules
-			// have no session to validate against.
-			forgetProjects();
-			expect(findCSSEntry(root())).toBeNull();
-			expect(getProjectTheme({ cwd: root() })).toBeNull();
+			// have no session to validate against. Asked as one new process asks.
+			const shelf = createProjectShelf();
+			expect(findCSSEntry(root(), shelf)).toBeNull();
+			expect(getProjectTheme({ cwd: root() }, shelf)).toBeNull();
 
 			// Fixed, the entry is found again.
 			rmSync(join(root(), "rainbowindex.json"));
-			expect(findCSSEntry(root())).toBe(join(root(), "src/styles/tokens.css"));
-			expectAnswers(lintSession(), "bg-brand-500");
+			expect(findCSSEntry(root(), shelf)).toBe(join(root(), "src/styles/tokens.css"));
+			expectAnswers(lintSession(undefined, shelf), "bg-brand-500");
 		},
 	);
 
@@ -332,8 +330,7 @@ describe("an entry the project names, beside a token file it does not reach", ()
 		await expect(build({ cssFile: "src/index.css" })).rejects.toThrow(
 			throwsDiagnostic("RI-1613", "absolute path"),
 		);
-		forgetProjects();
-		expect(getProjectTheme({ cwd: root(), css: "src/index.css" })).toBeNull();
+		expect(getProjectTheme({ cwd: root(), css: "src/index.css" }, createProjectShelf())).toBeNull();
 	});
 
 	it("the lint rules' `css` option that names no file leaves them no session", async () => {

@@ -2,7 +2,7 @@
  * A project's folders as every walk of its own files reads them: which folder
  * holds its dependencies, which folders no walk of its own files enters, what
  * a stylesheet is by name, and the walk of its stylesheets over whatever lists
- * a folder. IO-free: the caller lists the folders.
+ * a folder. The caller lists the folders.
  */
 
 import { compareCodeUnits } from "../text.js";

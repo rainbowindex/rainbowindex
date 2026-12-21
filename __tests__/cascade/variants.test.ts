@@ -8,18 +8,18 @@
  * custom-variants.test.ts's, and the dark strategies, which the preflight has
  * to agree with, dark-strategies.test.ts's.
  *
- * A class's selector is read off its compiled rule (`selectorOf`, helpers/rules.ts).
+ * A class's selector is read off its compiled rule (`selectorOf`, helpers/engine/rules.ts).
  */
 
 import { describe, expect, it } from "vitest";
 import { resolveVariant, resolveVariantStack } from "../../src/cascade/variants.js";
 import { FIXED_VARIANTS } from "../../src/cascade/variants/fixed.js";
 import { printDeclaration } from "../../src/css/print.js";
-import { relationalOf, wrapperSelector } from "../helpers/cascade.js";
-import { spacing } from "../helpers/emitted.js";
-import { rows } from "../helpers/rows.js";
-import { compileClasses, expectRefused, ruleShape, selectorOf } from "../helpers/rules.js";
-import { shippedDefaults, themeOf, withFixtures } from "../helpers/theme.js";
+import { relationalOf, wrapperSelector } from "../helpers/engine/cascade.js";
+import { spacing } from "../helpers/fixtures/emitted.js";
+import { rows } from "../helpers/kit/rows.js";
+import { compileClasses, expectRefused, ruleShape, selectorOf } from "../helpers/engine/rules.js";
+import { shippedDefaults, themeOf, withFixtures } from "../helpers/engine/theme.js";
 import { writes } from "./writes.js";
 
 const theme = shippedDefaults();
@@ -229,6 +229,8 @@ describe("an `&` that is text stays text", () => {
 		["data-[level=2]:flex", '.data-\\[level\\=2\\]\\:flex[data-level="2"]'],
 		["aria-[x=1.5]:flex", '.aria-\\[x\\=1\\.5\\]\\:flex[aria-x="1.5"]'],
 		["data-[x^=2]:flex", '.data-\\[x\\^\\=2\\]\\:flex[data-x^="2"]'],
+		// A hex escape at the value's end is part of the identifier.
+		[String.raw`data-[x=\31]:flex`, String.raw`.data-\[x\=\\31\]\:flex[data-x=\31]`],
 		["group-data-[level=2]:flex", '.group[data-level="2"] .group-data-\\[level\\=2\\]\\:flex'],
 		// An identifier and a quoted value stay as written.
 		["data-[size=large]:flex", ".data-\\[size\\=large\\]\\:flex[data-size=large]"],

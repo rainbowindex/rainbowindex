@@ -16,7 +16,7 @@ import { describe, expect, it } from "vitest";
 import { entryExports } from "../../scripts/lib/exports.mjs";
 import { recorded, removedNames, surface } from "../../scripts/public-api.mjs";
 import * as root from "../../src/entries/index.js";
-import { repoPath } from "../helpers/repo.js";
+import { repoPath } from "../helpers/checkout/repo.js";
 
 describe("the published surface", () => {
 	// In process, with the script's own reading and its own rule: a recorded

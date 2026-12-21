@@ -7,12 +7,12 @@
 import { describe, expect, it } from "vitest";
 import { MAX_CSS_FUNCTION_DEPTH } from "../../src/theme/tokens/functions.js";
 import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
-import { withCode } from "../helpers/diagnostics.js";
-import { colorMix, spacing } from "../helpers/emitted.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { compileFunctions, functionValue } from "../helpers/functions.js";
-import { rows } from "../helpers/rows.js";
-import { themeOf } from "../helpers/theme.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { colorMix, spacing } from "../helpers/fixtures/emitted.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { compileFunctions, functionValue } from "../helpers/engine/functions.js";
+import { rows } from "../helpers/kit/rows.js";
+import { themeOf } from "../helpers/engine/theme.js";
 
 /** Three palettes, so a `--theme(--color-red-500)` resolves, and nothing else. */
 const THEME = themeOf("@color { red: 0.2 20; blue: 0.2 250; green: 0.2 140; }");

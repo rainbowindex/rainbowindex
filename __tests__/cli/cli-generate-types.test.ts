@@ -11,9 +11,9 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { planTypes } from "../../src/cli/generate-types.js";
 import { MAX_DIRECTIVE_INPUT_SIZE } from "../../src/directives/extract.js";
-import { captureCommands } from "../helpers/cli.js";
-import { throwsDiagnostic } from "../helpers/diagnostics.js";
-import { entry, read, testProject } from "../helpers/test-project.js";
+import { captureCommands } from "../helpers/engine/cli.js";
+import { throwsDiagnostic } from "../helpers/kit/diagnostics.js";
+import { entry, read, testProject } from "../helpers/fs/test-project.js";
 
 const THEME = entry(
 	`@color { brand: oklch(0.7 0.2 250); }\n@text { lg: 1.25rem, 1.4; }\n@weight { bold: 700; }\n@utility card { padding: 1rem; }\n@utility tab-* { tab-size: var(--value); }\n`,

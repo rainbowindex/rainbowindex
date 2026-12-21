@@ -14,8 +14,8 @@
  */
 
 import { expect, test } from "vitest";
-import { claimsFor, type Family, type Merge, merges, riFor } from "../helpers/merge.js";
-import { presetTheme } from "../helpers/shipped-styles.js";
+import { claimsFor, type Family, type Merge, merges, riFor } from "../helpers/engine/merge.js";
+import { presetTheme } from "../helpers/engine/shipped-styles.js";
 import { readClass } from "./claim-reading.js";
 
 const TEXT_SIZES =

@@ -13,7 +13,7 @@ import {
 	localSlot,
 	stackSlot,
 	systemSlot,
-} from "../helpers/fonts.js";
+} from "../helpers/engine/fonts.js";
 
 /** A local slot of `family` whose one face, at `src`, asks to be preloaded. */
 const preloaded = (family: string, src: string) =>

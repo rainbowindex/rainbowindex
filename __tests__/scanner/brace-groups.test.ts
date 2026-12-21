@@ -14,9 +14,10 @@
 import { describe, expect, test } from "vitest";
 import { authoredCandidates } from "../../src/scanner/candidates.js";
 import { MAX_VARIANT_GROUP_DEPTH } from "../../src/vocabulary/groups.js";
-import { buildClasses, readFile } from "../helpers/candidates.js";
-import { expectLinear } from "../helpers/linear.js";
-import { spanText } from "../helpers/spans.js";
+import { buildClasses, readFile } from "../helpers/engine/candidates.js";
+import { expectLinear } from "../helpers/kit/linear.js";
+import { rows } from "../helpers/kit/rows.js";
+import { spanText } from "../helpers/kit/spans.js";
 
 /** `depth` groups, each the only member of the one around it, around `x`. */
 const nest = (depth: number): string => `${"a:{".repeat(depth)}x${"}".repeat(depth)}`;
@@ -38,19 +39,27 @@ describe("a brace group where a class list is read", () => {
 		return { classes: [...classes], authored, codes, warnings };
 	}
 
-	test.each([
-		["one level", "hover:{underline p-4}", "hover:underline hover:p-4"],
-		["chained", "sm:hover:{flex}", "sm:hover:flex"],
-		["nested", "sm:{hover:{a b} c}", "sm:hover:a sm:hover:b sm:c"],
-		["marked", "hover:{p-4 p-2}!", "hover:p-4! hover:p-2!"],
-	])("%s: reports it with the classes to write, and reads none of it", (_name, group, fix) => {
-		// The classes on either side keep their own spans (`readFile`).
-		const { authored, codes, warnings } = read("a.html", `<div class="m-1 ${group} flex"></div>`);
-		expect(authored).toEqual(["m-1", "flex"]);
-		expect(codes).toEqual(["RI-1413"]);
-		expect(warnings[0]).toContain(`\`${group}\``);
-		expect(warnings[0]).toContain(`Write \`${fix}\`.`);
-		expect(warnings[0]).toMatch(/^\[RI-1413\] a\.html:/);
+	describe("reports it with the classes to write, and reads none of it", () => {
+		rows(
+			{
+				"one level": ["hover:{underline p-4}", "hover:underline hover:p-4"],
+				chained: ["sm:hover:{flex}", "sm:hover:flex"],
+				nested: ["sm:{hover:{a b} c}", "sm:hover:a sm:hover:b sm:c"],
+				marked: ["hover:{p-4 p-2}!", "hover:p-4! hover:p-2!"],
+			},
+			(_name, [group, fix]) => {
+				// The classes on either side keep their own spans (`readFile`).
+				const { authored, codes, warnings } = read(
+					"a.html",
+					`<div class="m-1 ${group} flex"></div>`,
+				);
+				expect(authored).toEqual(["m-1", "flex"]);
+				expect(codes).toEqual(["RI-1413"]);
+				expect(warnings[0]).toContain(`\`${group}\``);
+				expect(warnings[0]).toContain(`Write \`${fix}\`.`);
+				expect(warnings[0]).toMatch(/^\[RI-1413\] a\.html:/);
+			},
+		);
 	});
 
 	// `hover:{p-4 bg-brand-100 underline}` puts `bg-brand-100` in the DOM word for
@@ -63,57 +72,70 @@ describe("a brace group where a class list is read", () => {
 
 	// A prefix the expander can't read still opens a brace the browser can't read.
 	// Before, the words came out as plain classes, with nothing said.
-	test.each([
-		"data-[state=open]:{p-2 m-2}",
-		"[&:hover]:{p-2 m-2}",
-		"group-hover/item:{p-2 m-2}",
-		"*:{p-2 m-2}",
-		"!hover:{p-2 m-2}",
-	])("%s: reports it, and says only how to write it", (group) => {
-		const { authored, codes, warnings } = read("a.html", `<div class="m-1 ${group} flex"></div>`);
-		expect(authored).toEqual(["m-1", "flex"]);
-		expect(codes).toEqual(["RI-1413"]);
-		expect(warnings[0]).toContain(`\`${group}\``);
-		expect(warnings[0]).toContain("Write each class with its own prefix.");
+	describe("reports it, and says only how to write it", () => {
+		rows(
+			[
+				"data-[state=open]:{p-2 m-2}",
+				"[&:hover]:{p-2 m-2}",
+				"group-hover/item:{p-2 m-2}",
+				"*:{p-2 m-2}",
+				"!hover:{p-2 m-2}",
+			].map((group) => [group, group] as const),
+			(_name, group) => {
+				const { authored, codes, warnings } = read(
+					"a.html",
+					`<div class="m-1 ${group} flex"></div>`,
+				);
+				expect(authored).toEqual(["m-1", "flex"]);
+				expect(codes).toEqual(["RI-1413"]);
+				expect(warnings[0]).toContain(`\`${group}\``);
+				expect(warnings[0]).toContain("Write each class with its own prefix.");
+			},
+		);
 	});
 
 	// A mark the group's grammar does not take is no class either, and what is
 	// not a group at all is read as the classes it writes.
-	test.each([
-		["a second `!`, which is no class", "hover:{p-4 p-2}!! m-1", ["m-1"], ["RI-1413"]],
-		[
-			"a `!` before the brace, which opens no group",
-			"hover:!{p-4 p-2}",
-			["hover", "p-4", "p-2"],
-			[],
-		],
-		[
-			"the parenthesised form, which is `@apply`'s",
-			"hover:(p-4 p-2)!",
-			["hover", "p-4", "p-2"],
-			[],
-		],
-		["a `:{` in a value, which is the value's", "content-[':{a_b}']", ["content-[':{a_b}']"], []],
-	])("%s: %s", (_name, list, authored, codes) => {
-		const reading = read("a.html", `<div class="${list}"></div>`);
-		expect(reading.authored).toEqual(authored);
-		expect(reading.codes).toEqual(codes);
-	});
+	rows<readonly [list: string, authored: string[], codes: string[]]>(
+		{
+			"a second `!`, which is no class": ["hover:{p-4 p-2}!! m-1", ["m-1"], ["RI-1413"]],
+			"a `!` before the brace, which opens no group": [
+				"hover:!{p-4 p-2}",
+				["hover", "p-4", "p-2"],
+				[],
+			],
+			"the parenthesised form, which is `@apply`'s": [
+				"hover:(p-4 p-2)!",
+				["hover", "p-4", "p-2"],
+				[],
+			],
+			"a `:{` in a value, which is the value's": ["content-[':{a_b}']", ["content-[':{a_b}']"], []],
+		},
+		(_name, [list, authored, codes]) => {
+			const reading = read("a.html", `<div class="${list}"></div>`);
+			expect(reading.authored).toEqual(authored);
+			expect(reading.codes).toEqual(codes);
+		},
+	);
 
-	test.each([
-		["a JSX attribute", "a.tsx", `<div className="hover:{p-1 p-2} flex" />`],
-		[
-			"a Vue binding's string",
-			"a.vue",
-			`<template><div :class="'hover:{p-1 p-2} flex'" /></template>`,
-		],
-		["a helper's argument", "a.ts", `const c = ri("hover:{p-1 p-2} flex");`],
-		["a template literal's text", "a.ts", "const c = cn(`hover:{p-1 p-2} flex`);"],
-		["a safelist() argument", "a.ts", `const c = safelist("hover:{p-1 p-2} flex");`],
-	])("is reported in %s", (_name, path, content) => {
-		const { authored, codes } = read(path, content);
-		expect(authored).toEqual(["flex"]);
-		expect(codes).toEqual(["RI-1413"]);
+	describe("is reported in", () => {
+		rows(
+			{
+				"a JSX attribute": ["a.tsx", `<div className="hover:{p-1 p-2} flex" />`],
+				"a Vue binding's string": [
+					"a.vue",
+					`<template><div :class="'hover:{p-1 p-2} flex'" /></template>`,
+				],
+				"a helper's argument": ["a.ts", `const c = ri("hover:{p-1 p-2} flex");`],
+				"a template literal's text": ["a.ts", "const c = cn(`hover:{p-1 p-2} flex`);"],
+				"a safelist() argument": ["a.ts", `const c = safelist("hover:{p-1 p-2} flex");`],
+			},
+			(_name, [path, content]) => {
+				const { authored, codes } = read(path, content);
+				expect(authored).toEqual(["flex"]);
+				expect(codes).toEqual(["RI-1413"]);
+			},
+		);
 	});
 
 	test("quotes back a long group in part, and offers no rewrite of it", () => {
@@ -142,29 +164,39 @@ describe("a brace group where a class list is read", () => {
 	// A file's text is read for whatever it holds, so a group there goes unsaid.
 	// `no-unknown-class` and the build say nothing of any other class in a string
 	// no class list holds either.
-	test.each([
-		["a string no class list holds", "a.ts", `const c = "hover:{p-1 p-2}";`],
-		["a comment", "a.html", `<!-- class="hover:{p-1 p-2}" -->`],
-		["a Svelte expression a prefix runs into", "a.svelte", `<div class="hover:{extra}"></div>`],
-		["prose", "a.md", "Write `hover:{p-1 p-2}` as two classes."],
-	])("reads past it in %s, and says nothing", (_name, path, content) => {
-		const { classes, codes } = read(path, content);
-		expect(classes.filter((cls) => /p-\d|extra/.test(cls))).toEqual([]);
-		expect(codes).toEqual([]);
+	describe("reads past it, and says nothing, in", () => {
+		rows(
+			{
+				"a string no class list holds": ["a.ts", `const c = "hover:{p-1 p-2}";`],
+				"a comment": ["a.html", `<!-- class="hover:{p-1 p-2}" -->`],
+				"a Svelte expression a prefix runs into": ["a.svelte", `<div class="hover:{extra}"></div>`],
+				prose: ["a.md", "Write `hover:{p-1 p-2}` as two classes."],
+			},
+			(_name, [path, content]) => {
+				const { classes, codes } = read(path, content);
+				expect(classes.filter((cls) => /p-\d|extra/.test(cls))).toEqual([]);
+				expect(codes).toEqual([]);
+			},
+		);
 	});
 
 	// Expanded, these were `b:c:"flex a:gap-4"`: the first class of each string
 	// survived, by its quote, and the rest were cut off under a prefix.
-	test.each([
-		[`const x = {a:{b:"flex gap-4"}};`, ["flex", "gap-4"]],
-		["const x = {a:{b:`flex gap-4`}};", ["flex", "gap-4"]],
-		[`const x = {a:{b:"flex",c:"gap-4"}};`, ["flex", "gap-4"]],
-		[`const x = cond?a:{b:"flex gap-4"};`, ["flex", "gap-4"]],
-	])("reads the strings of the object in %s", (content, expected) => {
-		const { classes, codes } = read("a.ts", content);
-		expect(classes).toEqual(expect.arrayContaining(expected));
-		expect(classes.filter((cls) => /:.*(flex|gap)/.test(cls))).toEqual([]);
-		expect(codes).toEqual([]);
+	describe("reads the strings of the object in", () => {
+		rows(
+			[
+				[`const x = {a:{b:"flex gap-4"}};`, ["flex", "gap-4"]],
+				["const x = {a:{b:`flex gap-4`}};", ["flex", "gap-4"]],
+				[`const x = {a:{b:"flex",c:"gap-4"}};`, ["flex", "gap-4"]],
+				[`const x = cond?a:{b:"flex gap-4"};`, ["flex", "gap-4"]],
+			],
+			(content, expected) => {
+				const { classes, codes } = read("a.ts", content);
+				expect(classes).toEqual(expect.arrayContaining(expected));
+				expect(classes.filter((cls) => /:.*(flex|gap)/.test(cls))).toEqual([]);
+				expect(codes).toEqual([]);
+			},
+		);
 	});
 
 	test("goes through unclosed and deep braces in one pass", () => {

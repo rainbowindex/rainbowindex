@@ -14,9 +14,15 @@
  * the engine's readings of the same root give, asked of the same own value.
  */
 
-import { CC_HYPHEN, CC_SLASH } from "../chars.js";
+import { CC_SLASH } from "../chars.js";
+import { weakMemo } from "../memo.js";
 import { cutUtility } from "../vocabulary/class-parts.js";
 import { beforeModifier } from "../vocabulary/grammar.js";
+import {
+	type CustomNameMatch,
+	type CustomNames,
+	matchCustomName,
+} from "../vocabulary/custom-match.js";
 import {
 	acceptsBareModifier,
 	acceptsNegative,
@@ -46,15 +52,9 @@ import {
 	isMaskRadialSizeValue,
 	isMaskStopPositionValue,
 } from "../vocabulary/family-values.js";
-import type { CompilationSnapshot, UtilityClaim } from "./snapshot.js";
+import type { SnapshotReading, UtilityClaim } from "./snapshot.js";
 import { BUILTIN_STATIC_PROPS, NAMES_WITH_NO_NEGATIVE, PREFIX_CLAIMS } from "./claim-tables.js";
 import type { PREFIX_READINGS } from "./prefix-props.generated.js";
-
-/**
- * What a table says about a name: the project's claim, or none at all — the
- * name is not the project's, and the built-ins answer for it.
- */
-type Claim = UtilityClaim | { readonly kind: "none" };
 
 /** The claim of a class that claims nothing: it compiles to no rule, or nothing answers it. */
 const NO_PROPS: readonly string[] = Object.freeze([]);
@@ -87,7 +87,7 @@ export type Reading = (typeof PREFIX_READINGS)[number];
  */
 type ValueReading = (
 	value: string,
-	snapshot: CompilationSnapshot,
+	snapshot: SnapshotReading,
 	parts: ArbitraryParts | null,
 ) => Reading | null;
 
@@ -105,7 +105,7 @@ function own(reading: Reading, parts: ArbitraryParts | null): Reading | null {
 }
 
 /** A test of a named value. */
-type ValueTest = (value: string, snapshot: CompilationSnapshot) => boolean;
+type ValueTest = (value: string, snapshot: SnapshotReading) => boolean;
 
 const isNamedColor: ValueTest = (value, snapshot) => isColorValue(value, null, snapshot.colorNames);
 
@@ -244,11 +244,7 @@ const READINGS: Readonly<Record<string, ValueReading>> = {
  * where a `/modifier` is the interpolation method rather than an alpha, its value
  * reading whatever it carries.
  */
-export function readingOf(
-	name: string,
-	root: string,
-	snapshot: CompilationSnapshot,
-): Reading | null {
+export function readingOf(name: string, root: string, snapshot: SnapshotReading): Reading | null {
 	if (name.length === root.length) return "bare";
 	if (name.charCodeAt(root.length) === CC_SLASH) return "slash";
 	const value = name.slice(root.length + 1);
@@ -263,38 +259,30 @@ export function readingOf(
 // Claims
 // ---------------------------------------------------------------------------
 
-/** The answer for a name no table holds: the tables store the other two. */
-const NONE: Claim = Object.freeze({ kind: "none" });
-
 /**
- * The project's claim for the static `@utility` named exactly `name`, or for the
- * name a `/modifier` was written past: `inset-shadow-sm/50`, the preset's shadow
- * size at 50% alpha, resolves the utility and changes what it emits, not which
- * properties, so the two conflict.
- *
- * `Object.hasOwn` rather than a bare lookup: the table is built from user keys on
- * a normal prototype, so `constructor` and `__proto__` would otherwise match.
+ * The snapshot's `@utility` names, as the matcher the engine reads too takes
+ * them (vocabulary/custom-match.ts). `Object.hasOwn` rather than a bare lookup:
+ * the table is built from user keys on a normal prototype, so `constructor` and
+ * `__proto__` would otherwise match.
  */
-function customStaticClaim(name: string, snapshot: CompilationSnapshot): Claim {
-	const table = snapshot.customStaticProps;
-	if (Object.hasOwn(table, name)) return table[name];
-	const base = beforeModifier(name);
-	return Object.hasOwn(table, base) ? table[base] : NONE;
-}
+const customNamesOf = weakMemo(
+	(snapshot: SnapshotReading): CustomNames<UtilityClaim, UtilityClaim> => {
+		const table = snapshot.customStaticProps;
+		return {
+			staticNamed: (name) => (Object.hasOwn(table, name) ? table[name] : undefined),
+			roots: snapshot.customFunctionalProps,
+		};
+	},
+);
 
-/**
- * The project's claim for `name` under its functional roots (`@utility
- * name-*`), longest root first — the longest root owns the name in the engine
- * too, so a shorter custom root never gets to answer for it: a deferring root
- * is the answer, not a reason to try the next one.
- */
-function customFunctionalClaim(name: string, snapshot: CompilationSnapshot): Claim {
-	for (const [root, claim] of snapshot.customFunctionalProps) {
-		if (name.length <= root.length) continue;
-		if (!name.startsWith(root) || name.charCodeAt(root.length) !== CC_HYPHEN) continue;
-		return claim;
-	}
-	return NONE;
+/** The project utility that answers `name` in the engine, with the claim it registered. */
+function customMatch(
+	name: string,
+	negative: boolean,
+	bare: boolean,
+	snapshot: SnapshotReading,
+): CustomNameMatch<UtilityClaim, UtilityClaim> | null {
+	return matchCustomName(name, { negative, bare }, customNamesOf(snapshot));
 }
 
 /**
@@ -309,7 +297,7 @@ function customFunctionalClaim(name: string, snapshot: CompilationSnapshot): Cla
 function builtinRootClaim(
 	name: string,
 	hint: string | null,
-	snapshot: CompilationSnapshot,
+	snapshot: SnapshotReading,
 ): readonly string[] {
 	const root = longestRoot(name);
 	if (root === null) return NO_PROPS;
@@ -338,10 +326,7 @@ function builtinRootClaim(
  * class (`-mt-4`) claims the same properties as its positive form, so the two
  * conflict, but it walks a ladder of its own ({@link negativeClaim}).
  */
-export function resolvePropsWith(
-	written: string,
-	snapshot: CompilationSnapshot,
-): readonly string[] {
+export function resolvePropsWith(written: string, snapshot: SnapshotReading): readonly string[] {
 	// Cut as the parser cuts it (vocabulary/class-parts.ts). An arbitrary property
 	// claims the property it names, and a physical class what its logical spelling
 	// claims: the engine reads the name with the infix taken out, and only expands
@@ -367,26 +352,19 @@ export function resolvePropsWith(
 function positiveClaim(
 	name: string,
 	hint: string | null,
-	snapshot: CompilationSnapshot,
+	snapshot: SnapshotReading,
 ): readonly string[] {
-	// The project's own static names.
-	const custom = customStaticClaim(name, snapshot);
-	if (custom.kind === "props") return custom.props;
-
-	// Built-in static match (null-prototype table — bare lookup is safe).
+	// The project's own names, by the engine's matcher. A built-in static is a
+	// name the parser keeps whole, so no project root may swallow it, and a
+	// project static of the same name still replaces it.
 	const builtin = BUILTIN_STATIC_PROPS[name];
+	const custom = customMatch(name, false, builtin !== undefined, snapshot);
+	if (custom?.entry.kind === "props") return custom.entry.props;
+
+	// A project utility that defers (its body declares nothing at the root)
+	// leaves the built-in rule standing under it, so the class keeps the
+	// built-in's claim.
 	if (builtin !== undefined) return builtin;
-
-	// The project's functional roots, unless the class has an `@utility` static
-	// of its own that deferred: an exact static beats every root in the engine's
-	// matcher (utilities/custom.ts), so what stands under it is the built-in, not
-	// another project root. A deferring root declares nothing at the root either,
-	// so the class keeps the built-in family's claim.
-	if (custom.kind === "none") {
-		const functional = customFunctionalClaim(name, snapshot);
-		if (functional.kind === "props") return functional.props;
-	}
-
 	return builtinRootClaim(name, hint, snapshot);
 }
 
@@ -399,29 +377,25 @@ function positiveClaim(
 function negativeClaim(
 	name: string,
 	hint: string | null,
-	snapshot: CompilationSnapshot,
+	snapshot: SnapshotReading,
 ): readonly string[] {
-	// The project's own static names in the signed spelling first. A project can
-	// write the sign into the name it declares — `@utility -mt-4` names the class
-	// `-mt-4`, which the engine's custom index matches whatever the sign table
-	// says (utilities/custom-index.ts) — so that spelling is read before the sign
-	// is read at all, and nothing below speaks for a name it answers: it is not a
-	// negation of anything.
-	const signed = customStaticClaim(`-${name}`, snapshot);
-	if (signed.kind === "props") return signed.props;
-	if (signed.kind === "none") {
-		// The sign is decided by the same table the engine reads before any
-		// resolver is consulted (vocabulary/roots.ts): a root with no negative
-		// meaning rejects the class, so nothing is emitted and the merge claims
-		// nothing, and `ri("w-4 -w-4")` keeps the class that styles the element. It
-		// decides the unsigned name a project's own `@utility` could answer under
-		// too, so `@utility absolute { outline: 0 }` claims nothing for `-absolute`.
-		if (!acceptsNegative(name)) return NO_PROPS;
-		// The same names without the sign, which is how `@utility inset-auto`
-		// answers `-inset-auto` in the engine too.
-		const unsigned = customStaticClaim(name, snapshot);
-		if (unsigned.kind === "props") return unsigned.props;
-	}
+	// The project's own names, by the engine's matcher: the signed spelling
+	// first, since a project can write the sign into the name it declares —
+	// `@utility -mt-4` names the class `-mt-4`, which is not a negation of
+	// anything — then, where the sign table lets the root negate, the unsigned
+	// one, which is how `@utility inset-auto` answers `-inset-auto`. A negated
+	// class never reaches a functional root.
+	const custom = customMatch(name, true, false, snapshot);
+	if (custom?.entry.kind === "props") return custom.entry.props;
+	// The sign is decided by the same table the engine reads before any
+	// resolver is consulted (vocabulary/roots.ts), unless the project declared
+	// the signed name itself: a root with no negative meaning rejects the class,
+	// so nothing is emitted and the merge claims nothing, and `ri("w-4 -w-4")`
+	// keeps the class that styles the element. It decides the unsigned name a
+	// project's own `@utility` could answer under too, so `@utility absolute {
+	// outline: 0 }` claims nothing for `-absolute`.
+	const signed = custom?.spelling.startsWith("-") === true;
+	if (!signed && !acceptsNegative(name)) return NO_PROPS;
 
 	// A negative spelling the built-in resolvers refuse: the root negates, so the
 	// sign table admitted the class, but this value form has no negative and

@@ -118,8 +118,8 @@ export const BACKDROP_FILTER_SLOTS: readonly string[] = Object.freeze(
 	chainFunctions("backdrop").map(([fn]) => slotOf("backdrop", fn)),
 );
 
-export const FILTER: SlotChain = optionalSlots("filter", FILTER_SLOTS);
-export const BACKDROP: SlotChain = optionalSlots("backdrop-filter", BACKDROP_FILTER_SLOTS);
+const FILTER: SlotChain = optionalSlots("filter", FILTER_SLOTS);
+const BACKDROP: SlotChain = optionalSlots("backdrop-filter", BACKDROP_FILTER_SLOTS);
 
 const CHAINS: Readonly<Record<ChainSide, SlotChain>> = { filter: FILTER, backdrop: BACKDROP };
 
@@ -271,7 +271,21 @@ export const FILTERS: Family = {
 		{ roots: ["backdrop-blur"], resolvers: [blur("backdrop")], ...BLUR_VALUES },
 	],
 	statics: FILTER_STATICS,
+	// The slots the composable `filter` and `backdrop-filter` chains meet on,
+	// `drop-shadow`'s geometry layer among them. Every filter utility writes one
+	// slot and re-emits the whole chain — `filter: var(--ri-blur,) …
+	// var(--ri-drop-shadow,)` — which lets `blur-sm grayscale` compose, and makes
+	// each member a slot read on an element another class may have written it
+	// on: left unregistered, a parent's `drop-shadow-md` would paint on a child
+	// whose only filter class is `blur-sm`. `syntax: "*"` with no initial value,
+	// as Tailwind registers every `--tw-*` member of both chains, so each
+	// `var(--ri-…,)` contributes nothing until a class writes it and a reset
+	// spelled `--ri-blur: initial` keeps meaning "contribute nothing".
+	//
 	// Two rows rather than one, because they are two features: an element with
 	// `backdrop-blur` reads nothing of the `filter` chain.
-	support: [{ registrations: FILTER.slots }, { registrations: BACKDROP.slots }],
+	support: [
+		{ id: "filter", registrations: FILTER.slots },
+		{ id: "backdrop", registrations: BACKDROP.slots },
+	],
 };

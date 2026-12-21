@@ -9,18 +9,19 @@
  * dragging Node-only code along.
  */
 
-import { resolveDirectives } from "../directives/resolver.js";
+import type { Diagnostic } from "../diagnostics.js";
 import { extractDirectives } from "../directives/extract.js";
 import type { ParsedDirective } from "../directives/foundation.js";
-import type { ResolvedTheme } from "../theme/resolved-theme.js";
-import type { Diagnostic } from "../diagnostics.js";
-import { BoundedMap } from "../memo.js";
-import { DiagnosticSink } from "../sink.js";
+import { resolveDirectives } from "../directives/resolver.js";
 import { readSuppression } from "../directives/suppress.js";
-import { inertReferences } from "./inert-reference.js";
+import { BoundedMap } from "../memo.js";
 import type { InlineImportsResult } from "../project/imports.js";
 import { type Stylesheet, stylesheetOf } from "../project/stylesheet.js";
-import { ANALYSIS_ORDER, staged } from "./stages.js";
+import { replay } from "../report.js";
+import { DiagnosticSink } from "../sink.js";
+import type { ResolvedTheme } from "../theme/resolved-theme.js";
+import { reportInertReferences } from "./inert-reference.js";
+import { staged } from "./stages.js";
 
 /** A stylesheet's directives, the theme they resolve to, and the sink every later stage reports through. */
 export interface ThemeAnalysis {
@@ -143,7 +144,7 @@ export interface AnalyzeOptions {
 export function analyzeEntry(sheet: Stylesheet, { kept }: AnalyzeOptions = {}): EntryAnalysis {
 	const { inlined } = sheet;
 	const analysis = (kept ? keptThemeAnalysis : analyzeTheme)(inlined.css);
-	for (const found of inlined.diagnostics) analysis.sink.report(found);
+	replay(inlined.diagnostics, analysis.sink);
 	return { ...analysis, sheet, inlined };
 }
 
@@ -157,25 +158,24 @@ export function analyzeProjectCSS(css: string): ProjectAnalysis {
 }
 
 function analyzeTheme(css: string): ThemeAnalysis {
-	// Said in ANALYSIS_ORDER (stages.ts) once the sink exists, which needs the
-	// `ri-disable` comments, which need the directives' spans.
-	const stages = staged(ANALYSIS_ORDER);
+	// Said in the analysis's order (COMPILE_ORDER, stages.ts) once the sink
+	// exists, which needs the `ri-disable` comments, which need the directives'
+	// spans.
+	const stages = staged("analysis");
 	const directives = extractDirectives(css, stages.at("parser"));
 	// The resolver's warnings, each with its entry's span, which a
 	// `ri-disable-next-line` inside the body is matched against, or else its
 	// directive's (resolver.ts).
 	const theme = resolveDirectives(directives, stages.at("resolver"));
+	// The parser's and RI-1617 carry the span of what each is about; the comment
+	// readers' (RI-1040) carry none, because a comment is not an at-rule. Each is
+	// deduplicated against everything before it and held to the budget.
+	reportInertReferences(css, stages.at("references"));
 	const { suppression, problems } = readSuppression(
 		css,
 		directives.map((directive) => directive.span),
 	);
-	// The parser's and RI-1617 carry the span of what each is about; the comment
-	// readers' (RI-1040) carry none, because a comment is not an at-rule. Each is
-	// deduplicated against everything before it and held to the budget.
-	const references = stages.at("references");
-	for (const found of inertReferences(css)) references.report(found);
-	const comments = stages.at("comments");
-	for (const problem of problems) comments.report(problem);
+	replay(problems, stages.at("comments"));
 
 	// One sink, which every warning goes through: it applies the `ri-disable`
 	// comments, and its diagnostics are the analysis's.

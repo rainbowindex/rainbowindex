@@ -6,11 +6,11 @@
 
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { captureConsole } from "../../helpers/console.js";
-import { findCSSEntry } from "../../helpers/entry.js";
-import { BRAND_COLOR } from "../../helpers/fixture-css.js";
-import { rewrite, write } from "../../helpers/test-project.js";
-import { json, tsconfigPaths } from "../../helpers/fixture-configs.js";
+import { captureConsole } from "../../helpers/kit/console.js";
+import { findCSSEntry } from "../../helpers/engine/entry.js";
+import { BRAND_COLOR } from "../../helpers/fixtures/fixture-css.js";
+import { rewrite, write } from "../../helpers/fs/test-project.js";
+import { json, tsconfigPaths } from "../../helpers/fixtures/fixture-configs.js";
 import { expectAnswers, projectSuite } from "./surfaces.js";
 
 // What the lint rules print for themselves stays out of the run.

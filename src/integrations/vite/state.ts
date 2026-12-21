@@ -13,8 +13,8 @@
  */
 
 import type { ResolvedConfig } from "vite";
-import { PREFIX } from "../../cli/say.js";
-import { type HeldReading, heldReading } from "../../project/project.js";
+import { PREFIX } from "../../runtime.js";
+import { type HeldReading, heldReading } from "../../project/node/project.js";
 import type { ImportResolver } from "../../project/resolver.js";
 import type { Report } from "../../report.js";
 import type { PreloadContext } from "./preload.js";
@@ -40,12 +40,12 @@ export interface PluginState extends PreloadContext {
 	/** Vite's `root`, absolute. */
 	readonly root: string;
 	/**
-	 * The project as Vite reads it (project/project.ts): every `@import`
+	 * The project as Vite reads it (project/node/project.ts): every `@import`
 	 * followed with Vite's own resolver (`viteImportResolver`), and the entry,
 	 * and the entry's theme, read through it. The injected PostCSS plugin and
 	 * the snapshot module both read through this one reading, so the two never
 	 * disagree about the theme. A project read through a lookup of its own is
-	 * its reader's to keep (project/project.ts), so the plugin holds this one —
+	 * its reader's to keep (project/node/project.ts), so the plugin holds this one —
 	 * read the first time a hook asks, and again after `reading.forget()`: on a
 	 * CSS hot update, and when a stylesheet starts or stops activating Rainbow
 	 * Index, each a change to what the lookup would answer, or to what the

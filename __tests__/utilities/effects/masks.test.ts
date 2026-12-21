@@ -5,8 +5,8 @@
 
 import { describe, expect, it, test } from "vitest";
 import { MASKS } from "../../../src/utilities/effects/masks.js";
-import { compileClasses, compiledRuleText } from "../../helpers/rules.js";
-import { emits, everyStatic } from "../../helpers/rows.js";
+import { compileClasses, compiledRuleText } from "../../helpers/engine/rules.js";
+import { emits, everyStatic } from "../../helpers/engine/emits.js";
 
 type Layer = "linear" | "radial" | "conic" | "top" | "right" | "bottom" | "left";
 

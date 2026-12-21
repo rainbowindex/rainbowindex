@@ -1,7 +1,7 @@
 /**
  * What the entry lookup found besides the entry, as the diagnostics a surface
  * says, and which of them are about which file: RI-1620, RI-1404, RI-1619.
- * {@link findingsOf} is the one place their order is stated. IO-free.
+ * {@link findingsOf} is the one place their order is stated.
  */
 
 import { type Diagnostic, diagnostic } from "../diagnostics.js";

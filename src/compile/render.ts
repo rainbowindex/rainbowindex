@@ -32,17 +32,16 @@ import type { ResolvedTheme } from "../theme/resolved-theme.js";
 import type { Report } from "../report.js";
 import { DiagnosticSink } from "../sink.js";
 import { assembleStylesheet } from "./assembly.js";
-import { RENDER_ORDER, staged } from "./stages.js";
+import { type Section, sectionTexts } from "./layers.js";
+import { staged } from "./stages.js";
 import { appliedClassNames } from "./stylesheet-apply.js";
 
-export interface RenderStylesheetOptions {
-	/**
-	 * Classes the user wrote by hand, when that is a subset of `classNames`.
-	 * Diagnostics that would be noise for a generated class — an unknown
-	 * utility inside a scanned template literal, say — are raised only for
-	 * these. Omit to treat every class as authored.
-	 */
-	authoredClassNames?: ReadonlySet<string>;
+/**
+ * What a caller decides about a render, each left out for its default
+ * ({@link settleRender}): the editor's render takes these, and an entry's
+ * compile hands its own on the same way.
+ */
+export interface RenderInput extends CompileInput {
 	/**
 	 * The project's own CSS, with RI directives already removed (the entry's
 	 * `stripRIDirectives` does that). Its CSS functions are compiled, it is
@@ -50,22 +49,48 @@ export interface RenderStylesheetOptions {
 	 * the user's CSS names survives pruning, and it is appended to the output
 	 * after the generated sections — the same order a real build emits.
 	 */
-	userCSS?: string;
+	readonly userCSS: string;
 	/**
 	 * Whether to compile the Rainbow Index CSS functions (`--theme()`,
 	 * `--spacing()`, `--alpha()`) in `userCSS`. On by default; `compileProject`'s
 	 * option of the same name turns it off.
 	 */
-	processCssFunctions?: boolean;
+	readonly processCssFunctions: boolean;
+	/** What the entry's diagnostics call it, where that is not its path. */
+	readonly label?: string;
 }
 
-export interface RenderedStylesheet {
+/**
+ * The editor's choices for a render: {@link RenderInput}'s, each optional (and
+ * writable, as a caller's options object is), with the authored classes named
+ * as a set.
+ */
+export type RenderStylesheetOptions = {
+	-readonly [Choice in keyof Pick<
+		RenderInput,
+		"userCSS" | "processCssFunctions"
+	>]?: RenderInput[Choice];
+} & {
+	/**
+	 * Classes the user wrote by hand, when that is a subset of `classNames`.
+	 * Diagnostics that would be noise for a generated class — an unknown
+	 * utility inside a scanned template literal, say — are raised only for
+	 * these. Omit to treat every class as authored.
+	 */
+	authoredClassNames?: ReadonlySet<string>;
+};
+
+/** A rendered stylesheet as a build emits it: what every public result of a render carries. */
+export interface PrintedStylesheet {
 	/** The generated sections and `userCSS`, joined as a build would emit them. */
 	css: string;
 	/** Generated output only, in canonical section order. */
 	sections: string[];
 	/** `userCSS` after `--ri-*` CSS functions were compiled, or "". */
 	userCSS: string;
+}
+
+export interface RenderedStylesheet extends PrintedStylesheet {
 	/** What the render found, each once, in the order {@link renderInto} says it. */
 	diagnostics: readonly Diagnostic[];
 }
@@ -83,25 +108,12 @@ export interface RenderedStylesheet {
 export function renderStylesheet(
 	theme: ResolvedTheme,
 	classNames: Iterable<string>,
-	{ authoredClassNames, userCSS, processCssFunctions }: RenderStylesheetOptions = {},
+	{ authoredClassNames, ...choices }: RenderStylesheetOptions = {},
 	sink: DiagnosticSink = new DiagnosticSink(),
 ): RenderedStylesheet {
-	const input = settleRender({ authored: authoredClassNames, userCSS, processCssFunctions });
+	const input = settleRender({ ...choices, authored: authoredClassNames });
 	const rendered = renderInto(theme, classNames, input, sink);
-	return {
-		css: rendered.css,
-		sections: rendered.sections,
-		userCSS: rendered.userCSS,
-		diagnostics: sink.diagnostics,
-	};
-}
-
-/** What {@link renderInto} reads: each choice made, and the label a report names the entry by. */
-export interface RenderInput extends CompileInput {
-	/** Whether to compile the CSS functions in `userCSS` before it is read. */
-	readonly processCssFunctions: boolean;
-	/** What the entry's diagnostics call it, where that is not its path. */
-	readonly label?: string;
+	return { ...printed(rendered), diagnostics: sink.diagnostics };
 }
 
 /**
@@ -118,17 +130,31 @@ export function settleRender({
 	return { authored, userCSS, processCssFunctions, label };
 }
 
-/** {@link renderInto}'s stylesheet, and every class it compiled: those handed in and those `@apply` names. */
-export interface RenderedClasses extends Omit<RenderedStylesheet, "diagnostics"> {
+/** What {@link renderInto} made: the generated sections, each with its kind, the user CSS, and every class it compiled. */
+export interface Rendered {
+	readonly sections: readonly Section[];
+	/** `userCSS` after its CSS functions were compiled, or "". */
+	readonly userCSS: string;
+	/** The classes handed in, and those the user CSS's `@apply` names. */
 	readonly classNames: ReadonlySet<string>;
+}
+
+/** `rendered` as a build emits it: the sections' texts, then the user CSS, a blank line apart. */
+export function printed({ sections, userCSS }: Rendered): PrintedStylesheet {
+	const texts = sectionTexts(sections);
+	return {
+		css: userCSS ? [...texts, userCSS].join("\n\n") : texts.join("\n\n"),
+		sections: texts,
+		userCSS,
+	};
 }
 
 /**
  * {@link renderStylesheet}, reporting to `report` — the pipeline's, so what
  * the render finds is deduplicated against, and silenced like, the analysis's
- * own — in RENDER_ORDER (compile/stages.ts): the user CSS's own `@apply`, its
- * functions, then assembly's problems, then the compile's, though the compile
- * runs first.
+ * own — in the render's order (COMPILE_ORDER, compile/stages.ts): the user
+ * CSS's own `@apply`, its functions, then assembly's problems, then the
+ * compile's, though the compile runs first.
  *
  * The classes compiled are `classNames` and what the user CSS's `@apply`
  * names: a class written in `@apply` is authored by definition, so it joins
@@ -139,8 +165,8 @@ export function renderInto(
 	classNames: Iterable<string>,
 	input: RenderInput,
 	report: Report,
-): RenderedClasses {
-	const stages = staged(RENDER_ORDER);
+): Rendered {
+	const stages = staged("render");
 	const given = input.userCSS;
 	const compiled = new Set(classNames);
 	const authored = input.authored === "all" ? "all" : new Set(input.authored);
@@ -157,11 +183,5 @@ export function renderInto(
 	const compilation = compileClasses(compiled, theme, { authored, userCSS }, stages.at("compile"));
 	const sections = assembleStylesheet(compilation, theme, stages.at("assembly"));
 	stages.sayTo(report);
-
-	return {
-		css: userCSS ? [...sections, userCSS].join("\n\n") : sections.join("\n\n"),
-		sections,
-		userCSS,
-		classNames: compiled,
-	};
+	return { sections, userCSS, classNames: compiled };
 }

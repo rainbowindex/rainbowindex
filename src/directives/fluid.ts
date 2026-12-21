@@ -40,7 +40,7 @@ import {
 	unknownOption,
 } from "./options.js";
 import { checkName } from "./report.js";
-import { configures, OPTIONS_BODY, type ThemeSlot } from "./rows.js";
+import { configures, fieldSlot, OPTIONS_BODY, readsNamed, type ThemeSlot } from "./rows.js";
 
 /** A spacing multiplier: a number above 1. */
 const aMultiplier = (value: string): number | undefined => {
@@ -168,16 +168,7 @@ const fluidBody = <T extends FluidConfig, O extends Partial<T>>(
  * `@fluid text` and `@fluid spacing` name ({@link FLUID_PRELUDES}), and any
  * other prelude names a range of its own ({@link NAMED_FLUID_RANGE}).
  */
-export const resolveFluid = fluidBody(
-	{
-		get: (theme) => theme.fluid,
-		set: (theme, range) => {
-			theme.fluid = range;
-		},
-	},
-	FLUID_FAMILY,
-	"",
-);
+export const resolveFluid = fluidBody(fieldSlot("fluid"), FLUID_FAMILY, "");
 
 /**
  * `@fluid compact { … }`: a range of its own, the scope class `fluid-<name>`
@@ -190,8 +181,8 @@ export const NAMED_FLUID_RANGE: DirectiveVariant = {
 	about: "fluid",
 	body: OPTIONS_BODY,
 	keys: "options",
-	resolve: (context) => {
-		const { prelude: name = "", report } = context;
+	resolve: readsNamed((context) => {
+		const { prelude: name, report } = context;
 		const named = checkName(report, name, {
 			subject: "@fluid range name",
 			classBase: true,
@@ -207,7 +198,7 @@ export const NAMED_FLUID_RANGE: DirectiveVariant = {
 			},
 		};
 		return fluidBody(range, FLUID_RANGE, name)(context);
-	},
+	}),
 };
 
 /** A family's own range, as the theme holds it. */

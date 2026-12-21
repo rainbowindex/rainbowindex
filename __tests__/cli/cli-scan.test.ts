@@ -7,10 +7,10 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { scanFiles } from "../../src/cli/scan.js";
-import { pastLineLimit } from "../helpers/candidates.js";
-import { captureCommands, optionsFor } from "../helpers/cli.js";
-import { hearing, throwsDiagnostic } from "../helpers/diagnostics.js";
-import { testProject } from "../helpers/test-project.js";
+import { pastLineLimit } from "../helpers/engine/candidates.js";
+import { captureCommands, optionsFor } from "../helpers/engine/cli.js";
+import { hearing, throwsDiagnostic } from "../helpers/kit/diagnostics.js";
+import { testProject } from "../helpers/fs/test-project.js";
 
 const cli = captureCommands();
 

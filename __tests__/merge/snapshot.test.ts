@@ -21,12 +21,12 @@ import {
 	serializeSnapshot,
 	type UtilityClaim,
 } from "../../src/merge/snapshot.js";
-import { captureConsole } from "../helpers/console.js";
-import { codesOf } from "../helpers/diagnostics.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { overTheWire, snapshotOf } from "../helpers/merge.js";
-import { rows } from "../helpers/rows.js";
-import { themeOf } from "../helpers/theme.js";
+import { captureConsole } from "../helpers/kit/console.js";
+import { codesOf } from "../helpers/kit/diagnostics.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { overTheWire, snapshotOf } from "../helpers/engine/merge.js";
+import { rows } from "../helpers/kit/rows.js";
+import { themeOf } from "../helpers/engine/theme.js";
 
 const NO_PARTS = {
 	customStaticProps: {},

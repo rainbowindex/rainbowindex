@@ -10,11 +10,11 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { applyTo } from "../helpers/apply.js";
-import { collapse, readRules, ruleBody, ruleShapes } from "../helpers/compiled-css.js";
-import { messagesOf } from "../helpers/diagnostics.js";
-import { compileClasses } from "../helpers/rules.js";
-import { themeOf } from "../helpers/theme.js";
+import { applyTo } from "../helpers/engine/apply.js";
+import { collapse, readRules, ruleBody, ruleShapes } from "../helpers/engine/compiled-css.js";
+import { messagesOf } from "../helpers/kit/diagnostics.js";
+import { compileClasses } from "../helpers/engine/rules.js";
+import { themeOf } from "../helpers/engine/theme.js";
 import {
 	applyChain,
 	applyDepthLimit,

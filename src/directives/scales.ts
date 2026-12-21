@@ -20,7 +20,9 @@ import {
 	type CornerShape,
 	defaultCornerScale,
 } from "../theme/corner-shape.js";
+import { defaultTheme } from "../theme/defaults.js";
 import type { WritableTheme } from "../theme/resolved-theme.js";
+import { FLAT_SCALES } from "../theme/scales.js";
 import { proseList } from "../text.js";
 import { keyedEntries, keyValueEntries, splitDashed } from "./entries/policy.js";
 import type { DeclarationEntry } from "./entries/scan.js";
@@ -179,3 +181,28 @@ export const SCALES = {
 	readonly weight: ScaleRow<"weights">;
 	readonly text: ScaleRow<"text">;
 };
+
+/**
+ * Each scale Rainbow Index ships a token in before any directive runs, by the
+ * directive that fills it, with the names it ships: what the default theme
+ * holds. The one reading of it, which the preset generator's header sentence,
+ * the migrator's clears (migrate/preset-scales.ts) and the docs' scale count
+ * all take.
+ */
+export function shippedScaleTokens(): ReadonlyMap<string, readonly string[]> {
+	const theme = defaultTheme();
+	const scales: (readonly [directive: string, names: readonly string[]])[] = [
+		["color", Object.keys(theme.colors)],
+		["spacing", Object.keys(theme.spacing)],
+		...Object.entries(FLAT_SCALES).map(
+			([directive, { field }]) => [directive, Object.keys(theme[field])] as const,
+		),
+		...Object.entries(SCALES).map(
+			([directive, { field }]) => [directive, Object.keys(theme[field])] as const,
+		),
+		["animate", Object.keys(theme.animations)],
+		["font", theme.fonts.map(({ slot }) => slot)],
+		["fluid", Object.keys(theme.fluidRanges)],
+	];
+	return new Map(scales.filter(([, names]) => names.length > 0));
+}

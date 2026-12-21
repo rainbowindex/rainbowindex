@@ -7,8 +7,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { diagnostic } from "../../src/diagnostics.js";
 import { collect, DEV_CONSOLE, DISCARD, throttled } from "../../src/report.js";
-import { consoleFromHere } from "../helpers/console.js";
-import { codesOf } from "../helpers/diagnostics.js";
+import { consoleFromHere } from "../helpers/kit/console.js";
+import { codesOf } from "../helpers/kit/diagnostics.js";
 
 describe("collect", () => {
 	it("keeps every diagnostic it hears, in order, repeats and all", () => {

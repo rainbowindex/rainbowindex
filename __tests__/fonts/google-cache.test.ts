@@ -16,7 +16,7 @@ import {
 	saveFontCache,
 } from "../../src/fonts/google/cache.js";
 import { DISCARD } from "../../src/report.js";
-import { hearing } from "../helpers/diagnostics.js";
+import { hearing } from "../helpers/kit/diagnostics.js";
 import {
 	ALL_WEIGHTS,
 	ageFontCache,
@@ -28,7 +28,7 @@ import {
 	isolatedFontLoad,
 	metadataOf,
 	writeFontCache,
-} from "../helpers/google-fonts.js";
+} from "../helpers/fixtures/google-fonts.js";
 
 let fonts: FontLoad;
 beforeEach(() => {

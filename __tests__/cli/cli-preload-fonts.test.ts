@@ -5,8 +5,8 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { captureCommands } from "../helpers/cli.js";
-import { entry, testProject } from "../helpers/test-project.js";
+import { captureCommands } from "../helpers/engine/cli.js";
+import { entry, testProject } from "../helpers/fs/test-project.js";
 
 const cli = captureCommands();
 

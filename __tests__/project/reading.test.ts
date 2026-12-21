@@ -1,52 +1,50 @@
 /**
- * A project reading (src/project/project.ts): the folder, how an `@import` is
+ * A project reading (src/project/node/project.ts): the folder, how an `@import` is
  * followed, and the project held through that — the one contract every
  * integration reads a project by. These are the two ways one is made; that
  * each integration gives the same answer through it is the integrations' to hold.
  */
 
 import { join } from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
-import { heldReading, KEPT_FOR_LINTING, nodeReading } from "../../src/project/project.js";
-import { createNodeImportResolver } from "../../src/project/resolve-import.js";
+import { describe, expect, it } from "vitest";
+import { heldReading, KEPT_FOR_LINTING, nodeReading } from "../../src/project/node/project.js";
+import { createNodeImportResolver } from "../../src/project/node/resolve-import.js";
 import { entrySheetOf } from "../../src/project/entry-lookup.js";
-import { entryPathOf } from "../helpers/entry.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { entry, testProject, write } from "../helpers/test-project.js";
+import { entryPathOf } from "../helpers/engine/entry.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { entry, perTestProject, write } from "../helpers/fs/test-project.js";
 
-let root: string;
-
-beforeEach(() => {
-	root = testProject({ "src/index.css": entry() }, { perTest: true });
-});
+const root = perTestProject({ "src/index.css": entry() });
 
 describe("the Node reading", () => {
 	it("opens the project the model keeps for the same options, so two surfaces share one lookup", () => {
-		const reading = nodeReading(root, KEPT_FOR_LINTING);
-		expect(reading.project()).toBe(nodeReading(root, KEPT_FOR_LINTING).project());
-		expect(entryPathOf(reading.project().lookup)).toBe(join(root, "src/index.css"));
-		expect(nodeReading(root).project()).not.toBe(reading.project());
+		const reading = nodeReading(root(), KEPT_FOR_LINTING);
+		expect(reading.project()).toBe(nodeReading(root(), KEPT_FOR_LINTING).project());
+		expect(entryPathOf(reading.project().lookup)).toBe(join(root(), "src/index.css"));
+		expect(nodeReading(root()).project()).not.toBe(reading.project());
 	});
 
 	it("follows the aliases given in code, and its project reads through them too", () => {
-		const tokens = write(root, "theme/tokens.css", BRAND_COLOR);
-		write(root, "src/index.css", entry('@import "#tokens";\n'));
-		const reading = nodeReading(root, { aliases: { "#tokens": tokens } });
-		expect(reading.imports("#tokens", join(root, "src/index.css"))).toMatchObject({ path: tokens });
+		const tokens = write(root(), "theme/tokens.css", BRAND_COLOR);
+		write(root(), "src/index.css", entry('@import "#tokens";\n'));
+		const reading = nodeReading(root(), { aliases: { "#tokens": tokens } });
+		expect(reading.imports("#tokens", join(root(), "src/index.css"))).toMatchObject({
+			path: tokens,
+		});
 		expect(entrySheetOf(reading.project().lookup)?.inlined.files).toEqual([tokens]);
-		expect(entrySheetOf(nodeReading(root).project().lookup)?.inlined.files).toEqual([]);
+		expect(entrySheetOf(nodeReading(root()).project().lookup)?.inlined.files).toEqual([]);
 	});
 });
 
 describe("a held reading", () => {
 	it("reads its project once, through the resolver it is given, until it is forgotten", () => {
-		const imports = createNodeImportResolver({ cwd: root });
-		const reading = heldReading(root, imports);
+		const imports = createNodeImportResolver({ cwd: root() });
+		const reading = heldReading(root(), imports);
 		const first = reading.project();
 		expect(reading.imports).toBe(imports);
 		expect(reading.project()).toBe(first);
 		reading.forget();
 		expect(reading.project()).not.toBe(first);
-		expect(entryPathOf(reading.project().lookup)).toBe(join(root, "src/index.css"));
+		expect(entryPathOf(reading.project().lookup)).toBe(join(root(), "src/index.css"));
 	});
 });

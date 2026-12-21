@@ -12,6 +12,7 @@ import { ENTER_EXIT_SAMPLES, SPIN_SAMPLES, sampled } from "./samples.js";
 import { type KeywordFamily, staticTable } from "./static-table.js";
 import { type Family, ladderRows, resolverRows } from "./roots/types.js";
 import { NEGATIVE_STEP, negated, spacingMultiple } from "./values.js";
+import { animationVariable } from "../theme/tokens/names.js";
 
 /**
  * What each enter/exit slot holds, and its identity — what the keyframes do
@@ -139,7 +140,7 @@ const ANIMATION_LADDERS = {
 /** `animate-{name}` from `@animate`, or an arbitrary shorthand. */
 function resolveAnimate(ctx: UtilityContext): UtilityResult | null {
 	const { value, theme } = ctx;
-	if (Object.hasOwn(theme.animations, value)) return single("animation", `var(--animate-${value})`);
+	if (Object.hasOwn(theme.animations, value)) return single("animation", animationVariable(value));
 	const arb = wholeCSS(ctx);
 	return arb === null ? null : single("animation", arb);
 }

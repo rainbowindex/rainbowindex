@@ -25,4 +25,4 @@ export type { ImportMiss, ImportResolution, ImportResolver } from "../project/re
 export type { Diagnostic } from "../diagnostics.js";
 export type { Report } from "../report.js";
 export type { AliasMatch } from "../project/path-aliases.js";
-export { createNodeImportResolver } from "../project/resolve-import.js";
+export { createNodeImportResolver } from "../project/node/resolve-import.js";

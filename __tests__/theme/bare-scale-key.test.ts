@@ -15,9 +15,9 @@
 import * as prettier from "prettier";
 import { describe, expect, it } from "vitest";
 import { scaleRecord } from "../../src/theme/scales.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
-import { entry } from "../helpers/test-project.js";
-import { themeOf } from "../helpers/theme.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
+import { entry } from "../helpers/fs/test-project.js";
+import { themeOf } from "../helpers/engine/theme.js";
 
 /** Each scale with a bare class, and a value its utility takes. */
 const BARE = [

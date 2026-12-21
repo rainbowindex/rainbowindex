@@ -148,9 +148,13 @@ export interface ParsedUtility {
 
 /**
  * What one resolution reads of a class: its name, value and sign as the parser
- * cuts them, and the value's split. A {@link ParsedUtility} is one.
+ * cuts them, the value's split, the arbitrary property it states, and the
+ * `-physical-` infix. A {@link ParsedUtility} is one.
  */
-export type UtilityRequest = Pick<ParsedUtility, "value" | "name" | "negative" | "parts">;
+export type UtilityRequest = Pick<
+	ParsedUtility,
+	"value" | "name" | "negative" | "parts" | "arbitraryProperty" | "physical"
+>;
 
 /**
  * One statement at a body level, in source order: a declaration, or the class

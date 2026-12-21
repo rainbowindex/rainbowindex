@@ -6,9 +6,9 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { forgetProjects } from "../../../src/project/project.js";
-import { codesOf, withCode } from "../../helpers/diagnostics.js";
-import { write } from "../../helpers/test-project.js";
+import { createProjectShelf } from "../../../src/project/node/project.js";
+import { codesOf, withCode } from "../../helpers/kit/diagnostics.js";
+import { write } from "../../helpers/fs/test-project.js";
 import { ALIAS_BARREL, ALIAS_TOKENS } from "./shapes.js";
 import { expectPassedOver, projectSuite } from "./surfaces.js";
 
@@ -49,8 +49,8 @@ describe("a candidate the walk passes over is reported", () => {
 
 		// The lint rules' session, read as a new process reads it: the same
 		// entry, and the same finding in its diagnostics.
-		forgetProjects();
-		const diagnostics = withCode(lintSession().diagnostics, "RI-1620");
+		const shelf = createProjectShelf();
+		const diagnostics = withCode(lintSession(undefined, shelf).diagnostics, "RI-1620");
 		expect(diagnostics).toHaveLength(1);
 		expectPassedOver(diagnostics[0], passed);
 
@@ -64,7 +64,7 @@ describe("a candidate the walk passes over is reported", () => {
 		// The barrel goes and the entry stays where it is. The lint session is built
 		// again, not handed back with a finding that is no longer true.
 		rmSync(barrel);
-		expect(codesOf(lintSession().diagnostics)).not.toContain("RI-1620");
+		expect(codesOf(lintSession(undefined, shelf).diagnostics)).not.toContain("RI-1620");
 	});
 
 	it("is not reported where nothing of the guess is lost", async () => {

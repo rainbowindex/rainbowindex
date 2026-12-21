@@ -10,16 +10,17 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { GoogleFontResolver } from "../../src/fonts/google/index.js";
-import { consoleFromHere } from "../helpers/console.js";
+import { consoleFromHere } from "../helpers/kit/console.js";
 import {
 	ALL_WEIGHT_FILES,
 	type FontLoad,
 	isolatedFontLoad,
 	metadataFamily,
 	serveMetadata,
-} from "../helpers/google-fonts.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
-import { entry } from "../helpers/test-project.js";
+} from "../helpers/fixtures/google-fonts.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
+import { entry } from "../helpers/fs/test-project.js";
+import { css2Families } from "../helpers/engine/fonts.js";
 
 const FAMILIES = [
 	metadataFamily(
@@ -54,11 +55,6 @@ async function compile(css: string, resolveFonts?: GoogleFontResolver) {
 	});
 }
 
-/** The Google Fonts families the output imports, as `Family:axes`. */
-function importedFamilies(css: string): string[] {
-	return [...css.matchAll(/css2\?family=([^&"]+)/g)].map((m) => decodeURIComponent(m[1]));
-}
-
 const SLOTS = `@font {
 	sans { family: "Inter"; from: google; }
 	serif { family: "Lato"; from: google; }
@@ -71,7 +67,7 @@ describe("the URLs a build emits", () => {
 		const { calls } = serveMetadata(FAMILIES);
 		const online = await compile(SLOTS);
 		expect(online.codes).toEqual([]);
-		expect(importedFamilies(online.css)).toEqual([
+		expect(css2Families(online.css)).toEqual([
 			"Inter:ital,wght@0,100..900;1,100..900",
 			"Lato:ital,wght@0,100;1,100;0,300;1,300;0,400;1,400;0,700;1,700;0,900;1,900",
 			"Lobster:wght@400",
@@ -83,7 +79,7 @@ describe("the URLs a build emits", () => {
 		vi.stubEnv("RI_OFFLINE", "1");
 		const offline = await compile(SLOTS);
 		expect(offline.codes).toEqual([]);
-		expect(importedFamilies(offline.css)).toEqual(importedFamilies(online.css));
+		expect(css2Families(offline.css)).toEqual(css2Families(online.css));
 		expect(calls()).toBe(1);
 	});
 });

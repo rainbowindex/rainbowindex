@@ -8,14 +8,16 @@
  *   resolves to;
  * - a `@font` entry is what the resolver says of it (theme-place.ts);
  * - a `@custom-variant` is what the compiler reads a `@custom` as, and one a
- *   built-in answers is compared with that built-in (variants.ts).
+ *   built-in answers is compared with that built-in (variants.ts). Whether a
+ *   built-in answers a name is the cascade's own `isBuiltInVariant`, asked of
+ *   {@link variantTheme}: one question with one answer, asked directly.
  *
  * A directive question is asked by printing the text the migrated file will
  * hold (print.ts) and resolving it, rather than by assembling a theme by hand
  * that has to track every field the resolver fills.
  */
 
-import { isBuiltInVariant, resolveVariant } from "../cascade/variants.js";
+import { resolveVariant } from "../cascade/variants.js";
 import { compileCustomVariant } from "../cascade/variants/custom.js";
 import {
 	type AppliedVariants,
@@ -120,11 +122,6 @@ export function variantTheme(
 		...customs,
 	].join("\n");
 	return resolveDirectiveText(text).theme;
-}
-
-/** Whether a built-in variant answers `name` in the migrated entry's `theme` ({@link variantTheme}), where it is asked before any `@custom`. */
-export function builtInAnswers(name: string, theme: ResolvedTheme): boolean {
-	return isBuiltInVariant(name, theme);
 }
 
 /** Whether two applications of a variant put a rule under the same selector and the same at-rules. */

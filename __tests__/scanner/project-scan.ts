@@ -12,7 +12,7 @@ import type { ScanCache } from "../../src/scanner/scan-cache.js";
 import { collectProjectClasses, type ScannedClasses } from "../../src/scanner/sources.js";
 import { DiagnosticSink } from "../../src/sink.js";
 import type { SourceDirective } from "../../src/theme/resolved-theme.js";
-import { heard, type Said } from "../helpers/diagnostics.js";
+import { heard, type Said } from "../helpers/kit/diagnostics.js";
 
 /** What a project scan takes besides its root and sources. */
 export interface ProjectScanOptions {

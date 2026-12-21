@@ -77,12 +77,12 @@ import { BUILTIN_STATIC_PROPS } from "../../src/merge/claim-tables.js";
 import { enumerateClassNames } from "../../src/utilities/enumerate.js";
 import { ARBITRARY_TYPE_HINTS } from "../../src/vocabulary/arbitrary.js";
 import { longestRoot, ROOTS } from "../../src/vocabulary/roots.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { claimsFor, snapshotOf } from "../helpers/merge.js";
-import { type Allowed, type Hit, holdRule } from "../helpers/policy.js";
-import { rootClasses } from "../helpers/roots.js";
-import { rows } from "../helpers/rows.js";
-import { shippedDefaults, themeOf } from "../helpers/theme.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { claimsFor, snapshotOf } from "../helpers/engine/merge.js";
+import { type Allowed, type Hit, holdRule } from "../helpers/checkout/policy.js";
+import { rootClasses } from "../helpers/engine/roots.js";
+import { rows } from "../helpers/kit/rows.js";
+import { shippedDefaults, themeOf } from "../helpers/engine/theme.js";
 import { claimedProperty, phantomClaim, readClass } from "./claim-reading.js";
 import { TAILWIND_READS, TAILWIND_WIDTH } from "../vocabulary/tailwind-values.js";
 

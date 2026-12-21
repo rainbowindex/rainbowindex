@@ -32,9 +32,9 @@ import {
 	isWhitespaceCode,
 	skipWhile,
 } from "../chars.js";
-import { dialectOfLanguage, isMarkup } from "./dialects.js";
+import { type Dialect, dialectOfLanguage } from "./dialects.js";
 import { isFailed, lexHTMLComment, type RegionReader, TEXT } from "./region-reader.js";
-import { HTML_TAG, lexMarkup, MARKUPS } from "./markup-regions.js";
+import { HTML_TAG } from "./markup-regions.js";
 import { lexExpression, lexJSXTag, lexScript, lexTag } from "./script-regions.js";
 
 /** How a Markdown dialect writes what is not prose. */
@@ -50,10 +50,16 @@ export interface MarkdownSpec {
 	readonly expressions: boolean;
 }
 
-/** Markdown, its tags HTML's. */
-export const MARKDOWN: MarkdownSpec = { jsxTags: false, esm: false, expressions: false };
-/** MDX: Markdown with JSX tags, ESM blocks and `{…}` expressions. */
-export const MDX: MarkdownSpec = { jsxTags: true, esm: true, expressions: true };
+/** A reading of `source[from, to)` of a file written in another dialect: a fenced block's lines. */
+export type RangeReader = (out: RegionReader, from: number, to: number) => void;
+
+/**
+ * How a dialect's code is read inside a Markdown file — its row's, in
+ * dialect-registry.ts — or null where it is text. Handed to {@link lexMarkdown}
+ * by the registry rather than imported from it, since the registry imports
+ * this module.
+ */
+export type EmbeddedReading = (dialect: Dialect) => RangeReader | null;
 
 /** A space: what indents a fence. */
 function isSpaceCode(code: number): boolean {
@@ -150,11 +156,11 @@ export function closesFence(source: string, lineStart: number, open: Fence): boo
 /**
  * Read the fenced code block whose opening line starts at `lineStart`, when a
  * fence opens there: its lines in the dialect its info string names
- * (dialects.ts) where that is script or markup, and text for any other
- * language; its fences text.
+ * (dialects.ts), as that dialect's row reads its code inside another file
+ * (`embedded`), and text where the row reads none; its fences text.
  * Returns the index past its closing fence's line, or -1 when no fence opens.
  */
-function lexFence(out: RegionReader, lineStart: number): number {
+function lexFence(out: RegionReader, lineStart: number, embedded: EmbeddedReading): number {
 	const s = out.source;
 	const open = fenceAt(s, lineStart);
 	if (open === null) return -1;
@@ -173,15 +179,7 @@ function lexFence(out: RegionReader, lineStart: number): number {
 		line = (next === -1 ? s.length : next) + 1;
 	}
 	// A fence that names no language is JavaScript.
-	const dialect = language === "" ? "jsx" : dialectOfLanguage(language);
-	if (dialect === "script" || dialect === "jsx") {
-		lexScript(out, contentStart, contentEnd, dialect === "jsx");
-	} else if (dialect !== null && isMarkup(dialect)) {
-		out.nested(
-			() => lexMarkup(out, contentStart, contentEnd, MARKUPS[dialect]),
-			() => out.mark(contentStart, TEXT),
-		);
-	}
+	embedded(language === "" ? "jsx" : dialectOfLanguage(language))?.(out, contentStart, contentEnd);
 	out.mark(contentEnd, TEXT);
 	return blockEnd;
 }
@@ -254,9 +252,14 @@ function opensESM(s: string, at: number): boolean {
 
 /**
  * Read a Markdown file in the dialect `markdown`: prose, with its fenced code
- * blocks, inline code spans and raw HTML, and what else the dialect writes.
+ * blocks, each read as `embedded` says of its language, inline code spans and
+ * raw HTML, and what else the dialect writes.
  */
-export function lexMarkdown(out: RegionReader, markdown: MarkdownSpec): void {
+export function lexMarkdown(
+	out: RegionReader,
+	markdown: MarkdownSpec,
+	embedded: EmbeddedReading,
+): void {
 	const s = out.source;
 	const prose: Prose = { out, from: 0, end: 0, unclosed: new Set(), gtFrom: s.length + 1, gt: -1 };
 	out.mark(0, TEXT);
@@ -265,7 +268,7 @@ export function lexMarkdown(out: RegionReader, markdown: MarkdownSpec): void {
 	while (i < s.length) {
 		if (lineStart) {
 			lineStart = false;
-			const fenceEnd = lexFence(out, i);
+			const fenceEnd = lexFence(out, i, embedded);
 			if (fenceEnd !== -1) {
 				i = fenceEnd;
 				lineStart = true;

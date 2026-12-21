@@ -9,10 +9,10 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { withCode } from "../helpers/diagnostics.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
-import { entry } from "../helpers/test-project.js";
-import { readTheme } from "../helpers/theme.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
+import { entry } from "../helpers/fs/test-project.js";
+import { readTheme } from "../helpers/engine/theme.js";
 
 describe("an @font diagnostic", () => {
 	it("teaches no spelling the RFC removed", async () => {

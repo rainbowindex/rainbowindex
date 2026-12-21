@@ -98,3 +98,31 @@ export function floorTo(x: number, places: number): number {
 export function clamp(x: number, lo: number, hi: number): number {
 	return Math.min(hi, Math.max(lo, x));
 }
+
+/** A range of a text, `start` to `end`, and what takes its place. */
+export interface TextSpan {
+	readonly start: number;
+	readonly end: number;
+	readonly text: string;
+}
+
+/**
+ * `text` from `from` to `to`, with each span replaced by its own text and the
+ * rest copied as it is. The spans come in ascending order and do not overlap,
+ * and each lies inside `from`..`to`: a caller that cannot promise that orders
+ * and filters them first, as the migrator's `splice` does.
+ */
+export function spliceSpans(
+	text: string,
+	spans: Iterable<TextSpan>,
+	from = 0,
+	to = text.length,
+): string {
+	let out = "";
+	let copied = from;
+	for (const span of spans) {
+		out += text.slice(copied, span.start) + span.text;
+		copied = span.end;
+	}
+	return out + text.slice(copied, to);
+}

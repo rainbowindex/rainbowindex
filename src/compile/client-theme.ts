@@ -13,7 +13,7 @@ import { MAX_DIRECTIVE_INPUT_SIZE } from "../directives/extract.js";
 import { findingsAbout } from "../project/entry-findings.js";
 import { answered } from "../project/entry-lookup.js";
 import { type FileMiss, missClause } from "../project/file-miss.js";
-import { type Project, type ProjectReading, restsOn } from "../project/project.js";
+import { type Project, type ProjectReading, restsOn } from "../project/node/project.js";
 import { type Stylesheet, stylesheetOf } from "../project/stylesheet.js";
 import { analyzeEntry, type EntryAnalysis } from "./analyze.js";
 

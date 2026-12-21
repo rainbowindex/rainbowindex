@@ -23,8 +23,8 @@ import {
 	negates,
 	takesHint,
 } from "../../src/vocabulary/roots.js";
-import { resolveClass } from "../helpers/resolve.js";
-import { shippedDefaults } from "../helpers/theme.js";
+import { resolveClass } from "../helpers/engine/resolve.js";
+import { shippedDefaults } from "../helpers/engine/theme.js";
 
 describe("the vocabulary answers what each row says", () => {
 	/** Every registered root, beside the row that registers it. */

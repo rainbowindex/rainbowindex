@@ -16,7 +16,7 @@
  * prints each diagnostic's `message`. Reports without a policy are report.ts's.
  */
 
-import { type Diagnostic, diagnostic } from "./diagnostics.js";
+import { type Diagnostic, diagnostic, Problems } from "./diagnostics.js";
 import type { Report } from "./report.js";
 
 /**
@@ -56,20 +56,12 @@ export const ADVICE_BUDGET_SPENT = Object.freeze(
  * gave is never given twice and a code the author hid stays hidden wherever it
  * is raised.
  *
- * What "given twice" means is the identity `placeKey` (diagnostics.ts) gives
- * every consumer: one sentence at one place is one problem, and at two places
- * is two — two directives raising the same text, each spanned. A sentence said
- * with no place is the same problem as that sentence said anywhere, so a stage
- * that repeats one with no position to give adds nothing, and one said first
- * with no place is not said again where a later stage places it.
+ * What "given twice" means is {@link Problems}'s rule (diagnostics.ts), the
+ * one every Report that dedupes keeps.
  */
 export class DiagnosticSink implements Report {
-	/**
-	 * Every message already said or silenced, and where: `"anywhere"` once it
-	 * was said with no place, else the {@link spanKey}s it was said at — an
-	 * empty set for one known to have been said, but not where.
-	 */
-	readonly #said = new Map<string, Set<string> | "anywhere">();
+	/** Every problem already said or silenced. */
+	#said = new Problems();
 	/** The message of every diagnostic a comment silenced. */
 	readonly #silenced = new Set<string>();
 	readonly #diagnostics: Diagnostic[] = [];
@@ -110,23 +102,25 @@ export class DiagnosticSink implements Report {
 		// Already reported. Checked first: a duplicate changes nothing about the
 		// budget, so neither the suppression lookup nor the cap bookkeeping below
 		// has to run for one. Compile replays report the same warning many times.
-		if (this.#holds(diagnostic)) return;
-		this.#admit(diagnostic);
-	}
-
-	/** Whether `diagnostic` is one the sink has said or silenced already. */
-	#holds({ message, span }: Diagnostic): boolean {
-		const at = this.#said.get(message);
-		if (span === null) return at !== undefined;
-		return at === "anywhere" || (at?.has(spanKey(span)) ?? false);
-	}
-
-	/** Remember `diagnostic` as said or silenced. */
-	#remember({ message, span }: Diagnostic): void {
-		const at = this.#said.get(message);
-		if (span === null) this.#said.set(message, "anywhere");
-		else if (at === undefined) this.#said.set(message, new Set([spanKey(span)]));
-		else if (at !== "anywhere") at.add(spanKey(span));
+		if (this.#said.has(diagnostic)) return;
+		// Silenced before the budget is asked, so a flood the author chose to hide
+		// cannot crowd out diagnostics they still want.
+		if (this.silences(diagnostic)) {
+			this.#said.add(diagnostic);
+			this.#silenced.add(diagnostic.message);
+			return;
+		}
+		const held = this.#diagnostics.length;
+		let kept = diagnostic;
+		if (held >= MAX_DIAGNOSTICS - 1) {
+			kept = LIMIT_REACHED;
+		} else if (
+			diagnostic.severity !== "error" &&
+			held >= MAX_DIAGNOSTICS - RESERVED_ERROR_SLOTS - 1
+		) {
+			kept = ADVICE_BUDGET_SPENT;
+		}
+		if (this.#said.firstTime(kept)) this.#diagnostics.push(kept);
 	}
 
 	/**
@@ -135,11 +129,8 @@ export class DiagnosticSink implements Report {
 	 * so a memoized analysis can hand each caller a sink of its own.
 	 */
 	clone(): DiagnosticSink {
-		const copy = new DiagnosticSink(this.#covers);
-		for (const [message, at] of this.#said) {
-			copy.#said.set(message, at === "anywhere" ? at : new Set(at));
-		}
-		for (const message of this.#silenced) copy.#silenced.add(message);
+		const copy = this.fresh();
+		copy.#said = this.#said.clone();
 		copy.#diagnostics.push(...this.#diagnostics);
 		return copy;
 	}
@@ -152,45 +143,9 @@ export class DiagnosticSink implements Report {
 	fresh(): DiagnosticSink {
 		const copy = new DiagnosticSink(this.#covers);
 		for (const message of this.#silenced) {
-			copy.#said.set(message, new Set());
+			copy.#said.addMessage(message);
 			copy.#silenced.add(message);
 		}
 		return copy;
 	}
-
-	/**
-	 * Keep `diagnostic`, or the notice that the budget is spent, unless a
-	 * `ri-disable` silences it. Silenced first, so a flood the author chose to
-	 * hide cannot crowd out diagnostics they still want.
-	 */
-	#admit(diagnostic: Diagnostic): void {
-		if (this.silences(diagnostic)) {
-			this.#remember(diagnostic);
-			this.#silenced.add(diagnostic.message);
-			return;
-		}
-		const held = this.#diagnostics.length;
-		if (held >= MAX_DIAGNOSTICS - 1) {
-			this.#keepOnce(LIMIT_REACHED);
-			return;
-		}
-		if (diagnostic.severity !== "error" && held >= MAX_DIAGNOSTICS - RESERVED_ERROR_SLOTS - 1) {
-			this.#keepOnce(ADVICE_BUDGET_SPENT);
-			return;
-		}
-		this.#remember(diagnostic);
-		this.#diagnostics.push(diagnostic);
-	}
-
-	/** Keep a budget notice, the first time it is needed. */
-	#keepOnce(notice: Diagnostic): void {
-		if (this.#holds(notice)) return;
-		this.#remember(notice);
-		this.#diagnostics.push(notice);
-	}
-}
-
-/** Where a diagnostic was said, as the sink tells two places of one message apart. */
-function spanKey(span: readonly [start: number, end: number]): string {
-	return `${span[0]}:${span[1]}`;
 }

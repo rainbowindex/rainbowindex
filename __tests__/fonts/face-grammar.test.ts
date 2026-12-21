@@ -16,8 +16,8 @@ import {
 	unicodeRangeKey,
 } from "../../src/fonts/face-grammar.js";
 import { asksForItalics, faceStyle, faceStyleText, keywordStyle } from "../../src/fonts/model.js";
-import { parseFontBody } from "../helpers/directive-bodies.js";
-import { slotOf } from "../helpers/fonts.js";
+import { parseFontBody } from "../helpers/engine/directive-bodies.js";
+import { slotOf } from "../helpers/engine/fonts.js";
 
 describe("a face's style, read once", () => {
 	it("names the keywords it holds, in the order written, and nothing by a substring", () => {

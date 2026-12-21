@@ -34,17 +34,17 @@ import {
 	readRules,
 	rootVariables,
 	underReducedMotion,
-} from "../helpers/compiled-css.js";
-import { withCode } from "../helpers/diagnostics.js";
+} from "../helpers/engine/compiled-css.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
 import {
 	compileAfterTheme,
 	controlsTheme,
 	readShippedTheme,
 	shippedThemes,
 	themeText,
-} from "../helpers/shipped-styles.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
-import { readTheme, shippedDefaults } from "../helpers/theme.js";
+} from "../helpers/engine/shipped-styles.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
+import { readTheme, shippedDefaults } from "../helpers/engine/theme.js";
 import { ALL_COLOR_ROLES, COLOR_ROLES, contractClass } from "./theme-roles.js";
 
 const themeFiles = shippedThemes();

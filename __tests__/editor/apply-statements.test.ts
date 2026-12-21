@@ -10,8 +10,8 @@ import { describe, expect, test } from "vitest";
 import { applyClassLists } from "../../src/directives/apply-statement.js";
 import { type AppliedClass, extractApplyStatements } from "../../src/editor/apply-statements.js";
 import { DISCARD } from "../../src/report.js";
-import { hearing } from "../helpers/diagnostics.js";
-import { spanned } from "../helpers/spans.js";
+import { hearing } from "../helpers/kit/diagnostics.js";
+import { spanned } from "../helpers/kit/spans.js";
 
 /**
  * One class of a statement in `css` as `value@written`, with its group prefix

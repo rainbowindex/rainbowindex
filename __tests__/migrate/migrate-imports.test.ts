@@ -8,9 +8,9 @@
 import { describe, expect, test } from "vitest";
 import { detectTailwind } from "../../src/migrate/detect.js";
 import { hasUnreadImport } from "../../src/migrate/imports.js";
-import { expectInOrder } from "../helpers/order.js";
-import { ACTIVATE } from "../helpers/test-project.js";
-import { occurrences } from "../helpers/text.js";
+import { expectInOrder } from "../helpers/kit/order.js";
+import { ACTIVATE } from "../helpers/fs/test-project.js";
+import { occurrences } from "../helpers/kit/text.js";
 import { expectActionable, expectMigrated, expectSteps, migrate } from "./helpers.js";
 
 describe("the activation import", () => {

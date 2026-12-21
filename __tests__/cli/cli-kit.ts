@@ -4,12 +4,12 @@
  * once in {@link APPS}.
  *
  * A command runs in process through the kit's `captureCommands`, and the whole
- * binary through `main` (helpers/cli.ts); the artifact suites, which run the
+ * binary through `main` (helpers/engine/cli.ts); the artifact suites, which run the
  * built CLI, take only the apps.
  */
 
 import type { CliContext } from "../../src/cli/context.js";
-import { entry, type ProjectFiles } from "../helpers/test-project.js";
+import { entry, type ProjectFiles } from "../helpers/fs/test-project.js";
 
 // --- what a crash says ------------------------------------------------------
 

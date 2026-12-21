@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { ResolveRequest } from "../../src/utilities/index.js";
+import type { UtilityRequest } from "../../src/utilities/result.js";
 import { arbitraryParts } from "../../src/vocabulary/arbitrary.js";
-import { declsOf, resolveClass, resolveRequest } from "../helpers/resolve.js";
-import { emits } from "../helpers/rows.js";
-import { themeOf } from "../helpers/theme.js";
+import { declsOf, resolveClass, resolveRequest } from "../helpers/engine/resolve.js";
+import { emits } from "../helpers/engine/emits.js";
+import { themeOf } from "../helpers/engine/theme.js";
 import { sheetTheme } from "./custom-utility/sheets.js";
 
 /**
@@ -25,14 +25,14 @@ const theme = themeOf(`
 `);
 
 /** `utility` and `value` as one request, the value taken apart as written. */
-function split(utility: string, value: string | null): ResolveRequest {
+function split(utility: string, value: string | null): UtilityRequest {
 	const parts = value === null ? null : arbitraryParts(value);
 	const name = value === null ? utility : `${utility}-${value}`;
 	return { value, name, negative: false, parts, arbitraryProperty: null, physical: false };
 }
 
 /** Every request that spells `name`, each with the value it was split at: whole, and at each dash. */
-function requestsFor(name: string): ResolveRequest[] {
+function requestsFor(name: string): UtilityRequest[] {
 	const requests = [split(name, null)];
 	for (let dash = name.indexOf("-"); dash !== -1; dash = name.indexOf("-", dash + 1)) {
 		requests.push(split(name.slice(0, dash), name.slice(dash + 1)));

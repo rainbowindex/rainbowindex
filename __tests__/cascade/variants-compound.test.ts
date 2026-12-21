@@ -9,8 +9,13 @@ import { describe, expect, it } from "vitest";
 import { resolveVariant } from "../../src/cascade/variants.js";
 import { parseUtility } from "../../src/utilities/parser.js";
 import { PSEUDO_ELEMENT_VARIANT_NAMES } from "../../src/vocabulary/pseudo-elements.js";
-import { compileClasses, compiledRuleText, expectRefused, selectorOf } from "../helpers/rules.js";
-import { readTheme, shippedDefaults, themeOf } from "../helpers/theme.js";
+import {
+	compileClasses,
+	compiledRuleText,
+	expectRefused,
+	selectorOf,
+} from "../helpers/engine/rules.js";
+import { readTheme, shippedDefaults, themeOf } from "../helpers/engine/theme.js";
 import { type Writes, writes } from "./writes.js";
 
 const theme = shippedDefaults();

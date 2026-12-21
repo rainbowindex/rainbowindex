@@ -31,10 +31,10 @@ import {
 	DRY_RUN,
 	type FlagSpec,
 } from "../../src/cli/flags.js";
-import { captureCommands, recordingRunner, SUBCOMMANDS } from "../helpers/cli.js";
-import { throwsDiagnostic, withCode } from "../helpers/diagnostics.js";
-import { BRAND_THEME } from "../helpers/fixture-css.js";
-import { files, type ProjectFiles, read, testProject, write } from "../helpers/test-project.js";
+import { captureCommands, recordingRunner, SUBCOMMANDS } from "../helpers/engine/cli.js";
+import { throwsDiagnostic, withCode } from "../helpers/kit/diagnostics.js";
+import { BRAND_THEME } from "../helpers/fixtures/fixture-css.js";
+import { files, type ProjectFiles, read, testProject, write } from "../helpers/fs/test-project.js";
 import { APPS } from "./cli-kit.js";
 
 const cli = captureCommands();

@@ -18,8 +18,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type GoogleFontResolver, resolveGoogleFonts } from "../../src/fonts/google/index.js";
 import { faceStyle, faceStyleText, faceWeight, type FontSlot } from "../../src/fonts/model.js";
 import { DISCARD, type Report } from "../../src/report.js";
-import { captureConsole } from "../helpers/console.js";
-import { hearing } from "../helpers/diagnostics.js";
+import { captureConsole } from "../helpers/kit/console.js";
+import { hearing } from "../helpers/kit/diagnostics.js";
 import {
 	fileFace,
 	googleFace,
@@ -28,7 +28,7 @@ import {
 	slotOf,
 	styleText,
 	systemSlot,
-} from "../helpers/fonts.js";
+} from "../helpers/engine/fonts.js";
 import {
 	ALL_WEIGHT_FILES,
 	ageFontCache,
@@ -42,8 +42,8 @@ import {
 	SERVED_INTER,
 	serveMetadata,
 	writeFontCache,
-} from "../helpers/google-fonts.js";
-import { occurrences } from "../helpers/text.js";
+} from "../helpers/fixtures/google-fonts.js";
+import { occurrences } from "../helpers/kit/text.js";
 
 /** Inter as the cache holds it here, so a test tells the two apart: variable from 300 to 700. */
 const CACHED_INTER = {

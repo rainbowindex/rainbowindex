@@ -22,7 +22,37 @@ concurrency:
 permissions:
   contents: read
 
+# No network in CI: font weights come from the bundled fallbacks instead of
+# Google Fonts, so a Google outage can never turn the suite red. Every job
+# wants it, so it is said once.
+env:
+  RI_OFFLINE: "1"
+
 jobs:
+  static:
+    # Format and lint read the sources and run no engine, so they do not
+    # depend on the Node version and run once, beside the matrix.
+    name: format and lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # As in `check`: third-party code, no git.
+          persist-credentials: false
+
+      - name: Set up the workspace
+        uses: ./.github/actions/setup
+
+      - name: Format
+        run: pnpm format:check
+
+      - name: Lint
+        # Its own step, run even when the format step fails, so one red check
+        # does not hide the other.
+        if: success() || failure()
+        run: pnpm lint
+
   check:
     name: check (node ${{ matrix.node }})
     runs-on: ubuntu-latest
@@ -30,10 +60,6 @@ jobs:
       fail-fast: false
       matrix:
         node: ["20.19", "24"]
-    env:
-      # No network in CI: font weights come from the bundled fallbacks instead
-      # of Google Fonts, so a Google outage can never turn the suite red.
-      RI_OFFLINE: "1"
     steps:
       - name: Check out repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -47,12 +73,28 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
-      - name: Check
-        # Format, types, lint, the unit suite and the built artifacts. The unit
-        # suite includes the published-surface check
-        # (`__tests__/entries/public-api.test.ts`): it reads sources, so it
-        # needs no build and no step of its own.
-        run: pnpm check
+      # What `pnpm check` runs locally, less format and lint (the `static`
+      # job), as one step each: every step after the first runs even when an
+      # earlier one failed, so a type error does not hide a test result. The
+      # unit suite includes the published-surface check
+      # (`__tests__/entries/public-api.test.ts`): it reads sources, so it needs
+      # no build and no step of its own.
+      - name: Types
+        run: pnpm typecheck
+
+      - name: Unit tests
+        if: success() || failure()
+        run: pnpm test
+
+      - name: Compatibility tests
+        if: success() || failure()
+        run: pnpm test:compat
+
+      - name: Built artifacts
+        # The install's `prepare` already built `dist/` (.github/actions/setup),
+        # so this reads that build rather than making a second one.
+        if: success() || failure()
+        run: pnpm test:artifacts:run
 
   examples:
     name: examples build
@@ -63,8 +105,6 @@ jobs:
     # Each example is a real build of a real app, and each app's stylesheet is
     # then checked for the classes only its framework's path puts there.
     timeout-minutes: 20
-    env:
-      RI_OFFLINE: "1"
     steps:
       - name: Check out repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0

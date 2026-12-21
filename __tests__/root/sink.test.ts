@@ -7,14 +7,15 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { diagnostic } from "../../src/diagnostics.js";
+import { type Diagnostic, diagnostic, placedAt } from "../../src/diagnostics.js";
+import { FileReport } from "../../src/scanner/sinks.js";
 import {
 	ADVICE_BUDGET_SPENT,
 	DiagnosticSink,
 	LIMIT_REACHED,
 	MAX_DIAGNOSTICS,
 } from "../../src/sink.js";
-import { messagesOf } from "../helpers/diagnostics.js";
+import { messagesOf } from "../helpers/kit/diagnostics.js";
 
 /** The two budget notices' text, as the sink says them. */
 const LIMIT_SAID = LIMIT_REACHED.message;
@@ -113,7 +114,7 @@ describe("DiagnosticSink as a Report", () => {
 	});
 
 	it("keeps the same text at two places as two diagnostics, and dedupes a placeless report of it", () => {
-		// One identity, `placeKey`: a sentence at one place is one problem, at two
+		// One identity, `Problems`: a sentence at one place is one problem, at two
 		// places two, and a sentence with no place is that sentence anywhere.
 		const sink = new DiagnosticSink();
 		sink.report(at("RI-1035", 0));
@@ -178,5 +179,29 @@ describe("DiagnosticSink as a Report", () => {
 		copy.report(diagnostic("RI-1004", "two"));
 		expect(messagesOf(sink)).toEqual(["[RI-1004] one"]);
 		expect(messagesOf(copy)).toEqual(["[RI-1004] one", "[RI-1004] two"]);
+	});
+});
+
+/**
+ * One sentence said with no place and the same sentence said at a place, in
+ * either order, read by the two Reports that dedupe. Both keep `Problems`'s
+ * rule (diagnostics.ts): a sentence with no place is that sentence anywhere,
+ * so the pair is one problem, and a scan keeps what the build keeps.
+ */
+describe("a sentence with no place, and the same sentence placed", () => {
+	const bare = diagnostic("RI-1004", "Unknown variant: foo");
+	const placed = placedAt(bare, [3, 6]);
+	const spansKept = (report: DiagnosticSink | FileReport, order: readonly Diagnostic[]) => {
+		for (const found of order) report.report(found);
+		return report.diagnostics.map(({ span }) => span);
+	};
+
+	it.each([
+		["the sink, no place first", () => new DiagnosticSink(), [bare, placed], [null]],
+		["the sink, placed first", () => new DiagnosticSink(), [placed, bare], [[3, 6]]],
+		["FileReport, no place first", () => new FileReport(), [bare, placed], [null]],
+		["FileReport, placed first", () => new FileReport(), [placed, bare], [[3, 6]]],
+	] as const)("%s", (_name, make, order, kept) => {
+		expect(spansKept(make(), order)).toEqual(kept);
 	});
 });

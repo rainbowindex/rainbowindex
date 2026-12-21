@@ -4,13 +4,13 @@
  * `from`, `system` and `google`, and the trust boundary that every family,
  * every fallback and every option emitted as written passes.
  *
- * Each case reads one slot on its own (helpers/directive-bodies.ts), as the
+ * Each case reads one slot on its own (helpers/engine/directive-bodies.ts), as the
  * resolver reads it.
  */
 
 import { describe, expect, it } from "vitest";
-import { withCode } from "../helpers/diagnostics.js";
-import { nestedSlot, parseFontBody } from "../helpers/directive-bodies.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { nestedSlot, parseFontBody } from "../helpers/engine/directive-bodies.js";
 
 describe("an @font slot", () => {
 	it("holds the system stack", () => {

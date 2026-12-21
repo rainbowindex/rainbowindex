@@ -10,8 +10,8 @@
 import { describe, expect, test } from "vitest";
 import { installedTailwindTheme } from "../../scripts/lib/tailwind-install.mjs";
 import type { MigrationResult } from "../../src/migrate/tailwind.js";
-import { expectInOrder } from "../helpers/order.js";
-import { PRESET } from "../helpers/shipped-styles.js";
+import { expectInOrder } from "../helpers/kit/order.js";
+import { PRESET } from "../helpers/engine/shipped-styles.js";
 import { expectActionable, expectMigrated, expectSteps, migrate } from "./helpers.js";
 
 describe("at-rules with no counterpart", () => {

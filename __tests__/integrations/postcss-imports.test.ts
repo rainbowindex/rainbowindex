@@ -9,11 +9,11 @@
 import { join } from "node:path";
 import postcss, { type ChildNode } from "postcss";
 import { describe, expect, it } from "vitest";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { declarationsOf } from "../helpers/compiled-css.js";
-import { expectInOrder } from "../helpers/order.js";
-import { runPostcss } from "../helpers/postcss.js";
-import { entry, testProject } from "../helpers/test-project.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { declarationsOf } from "../helpers/engine/compiled-css.js";
+import { expectInOrder } from "../helpers/kit/order.js";
+import { runPostcss } from "../helpers/engine/postcss.js";
+import { entry, testProject } from "../helpers/fs/test-project.js";
 
 /** A skin that applies a role, so it is inlined into the entry that imports it. */
 const SKIN = `[data-ui="card"] {\n\t@a bg-brand-500;\n}\n`;

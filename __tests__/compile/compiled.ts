@@ -1,46 +1,42 @@
 /**
  * What the compile suites read a whole compile by, beside the kit's readers of
- * compiled CSS (helpers/compiled-css.ts), and parsed as those are: the
- * sections an entry's compile writes, the token layer among them, and the
- * entry's analysis as a repeat build reads it.
- *
- * An entry's token layer is the bare `:root` section ahead of the rules, which
- * declares custom properties alone. The corner-shape section opens with a
- * `:root` of its own that sets `corner-shape`, and preflight's `:root` sits
- * inside its own section; neither is the token layer. The kit's `tokenLayer`
- * is the other kind's: the `:where(:root)` block a referencing stylesheet
- * writes.
+ * compiled CSS (helpers/engine/compiled-css.ts): the token layer an entry's compile
+ * writes, found by its section's kind (`Section`, compile/layers.ts), what it
+ * writes outside it, and the entry's analysis as a repeat build reads it. The
+ * kit's `tokenLayer` is the other kind's: the `:where(:root)` block a
+ * referencing stylesheet writes.
  */
 
 import { analyzeEntry, type EntryAnalysis } from "../../src/compile/analyze.js";
-import type { CompileProjectResult } from "../../src/compile/pipeline.js";
+import type { Section, SectionKind } from "../../src/compile/layers.js";
 import { printDeclaration } from "../../src/css/print.js";
 import { stylesheetOf } from "../../src/project/stylesheet.js";
-import { normal, readCSS, readRules } from "../helpers/compiled-css.js";
+import { readCSS, readRules } from "../helpers/engine/compiled-css.js";
 
-/** What a reader of an entry's compile takes of it. */
-type Sections = Pick<CompileProjectResult, "sections" | "userCSS">;
+/** What a reader of an entry's compile takes of it: its sections, each with its kind, and its own CSS. */
+interface Sections {
+	readonly kinded: readonly Section[];
+	readonly userCSS: string;
+}
 
-/** Whether `section` is a token layer: it opens with a bare `:root` that declares custom properties alone. */
-function isTokenSection(section: string): boolean {
-	const first = readCSS(section).first;
-	return (
-		first?.type === "rule" &&
-		normal(first.selector) === ":root" &&
-		first.nodes.every((node) => node.type !== "decl" || node.prop.startsWith("--"))
-	);
+/** The text of the section of `kind` an entry's compile wrote, or undefined for none. */
+export function sectionOf(
+	{ kinded }: Pick<Sections, "kinded">,
+	kind: SectionKind,
+): string | undefined {
+	return kinded.find((section) => section.kind === kind)?.css;
 }
 
 /** The token layer an entry's compile wrote, as its section's text, or undefined for none. */
-export function tokenSection({ sections }: Pick<Sections, "sections">): string | undefined {
-	return sections.find(isTokenSection);
+export function tokenSection(compiled: Pick<Sections, "kinded">): string | undefined {
+	return sectionOf(compiled, "tokens");
 }
 
 /**
  * The declarations of an entry's token layer, in order, each as the printer
  * writes it (`--name: value;`), or none when it wrote no layer.
  */
-export function entryTokenLayer(compiled: Pick<Sections, "sections">): string[] {
+export function entryTokenLayer(compiled: Pick<Sections, "kinded">): string[] {
 	const section = tokenSection(compiled);
 	return section === undefined ? [] : [...readRules(section)[0].declarations];
 }
@@ -54,9 +50,8 @@ export interface OutsideTokenLayer {
 }
 
 /** Every rule and declaration of `compiled` outside its token layer: its other sections, and the project's own CSS. */
-export function outsideTokenLayer(compiled: Sections): OutsideTokenLayer {
-	const layer = tokenSection(compiled);
-	const rest = [...compiled.sections.filter((section) => section !== layer), compiled.userCSS];
+export function outsideTokenLayer({ kinded, userCSS }: Sections): OutsideTokenLayer {
+	const rest = [...kinded.filter(({ kind }) => kind !== "tokens").map(({ css }) => css), userCSS];
 	const declarations: string[] = [];
 	for (const css of rest) {
 		readCSS(css).walkDecls(({ prop, value, important }) => {

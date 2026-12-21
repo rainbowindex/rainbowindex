@@ -9,8 +9,8 @@
 
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { entry, testProject, write } from "../helpers/test-project.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
+import { entry, testProject, write } from "../helpers/fs/test-project.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
 import {
 	configuredPlugin,
 	fakeServer,
@@ -18,7 +18,7 @@ import {
 	moduleNode,
 	servedEntry,
 	startedPlugin,
-} from "../helpers/vite.js";
+} from "../helpers/engine/vite.js";
 import { SNAPSHOT_IDS } from "../../src/integrations/snapshot-module.js";
 
 const THEMED_CSS = entry(`@text { lg: 1.125rem, 1.5; }\n${BRAND_COLOR}`);
@@ -325,7 +325,7 @@ describe("vite plugin — the snapshot on a hot update", () => {
 
 	it("reads its project again on a hot update of an imported token file, so the next load serves the new theme", async () => {
 		// The project is read through Vite's own resolver, which the model does
-		// not keep (project/project.ts): the plugin holds it, and opens it again
+		// not keep (project/node/project.ts): the plugin holds it, and opens it again
 		// when a stylesheet changes — the token file the entry imports included.
 		const { dir, entry, server, vite } = await themedPlugin(IMPORTING_CSS, {
 			"tokens.css": `@text { imported: 2rem, 1.5; }\n`,

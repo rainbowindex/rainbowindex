@@ -25,7 +25,7 @@ export interface BuildResult {
 	/** Every file the entry pulled in through `@import`. */
 	imports: string[];
 	/**
-	 * Every file the output rests on (project/project.ts `restsOn`): the entry,
+	 * Every file the output rests on (project/node/project.ts `restsOn`): the entry,
 	 * what it imports, and every config file an alias the build read went
 	 * through — tsconfig and what it extends, `rainbowindex.json` — or a nearer
 	 * place a tsconfig was looked for: remapping an alias moves the output as
@@ -78,18 +78,14 @@ export async function buildCSS(
 
 	// Help when a build produces nothing — usually a missing @source / glob arg.
 	if (compiled.classNames.length === 0) {
-		const hadAnyGlob = opts.globs.length > 0;
-		const hadAnySource = compiled.theme.sources.length > 0;
+		const nothingToScan = opts.globs.length === 0 && compiled.theme.sources.length === 0;
 		report.report(
-			!hadAnyGlob && !hadAnySource
-				? diagnostic(
-						"RI-1603",
-						'No source files were scanned and no utility classes were compiled. Either pass a glob (`rainbowindex "src/**/*.{ts,tsx}" -o out.css`) or add `@source "src/**/*.{ts,tsx}";` to your CSS input.',
-					)
-				: diagnostic(
-						"RI-1603",
-						`No utility classes were found in the scanned sources. Verify your glob/@source patterns match files that contain class names${cssFile ? ` (CSS input: ${cssFile})` : ""}.`,
-					),
+			diagnostic(
+				"RI-1603",
+				nothingToScan
+					? 'No source files were scanned and no utility classes were compiled. Either pass a glob (`rainbowindex "src/**/*.{ts,tsx}" -o out.css`) or add `@source "src/**/*.{ts,tsx}";` to your CSS input.'
+					: `No utility classes were found in the scanned sources. Verify your glob/@source patterns match files that contain class names${cssFile ? ` (CSS input: ${cssFile})` : ""}.`,
+			),
 		);
 	}
 

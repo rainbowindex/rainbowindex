@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from "vitest";
 import { patchViteConfig } from "../../src/cli/vite-config.js";
-import { occurrences } from "../helpers/text.js";
+import { occurrences } from "../helpers/kit/text.js";
 
 const IMPORT = 'import rainbowindex from "rainbowindex/vite";';
 

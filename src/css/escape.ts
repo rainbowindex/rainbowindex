@@ -11,12 +11,24 @@
  * only the character classes, so every layer can hold it.
  */
 
-import { isCSSWhitespace, isHexDigitCode } from "../chars.js";
+import {
+	CC_ASCII_MAX,
+	CC_HYPHEN,
+	CC_NUL,
+	CC_SPACE,
+	CC_TAB,
+	CC_UNDERSCORE,
+	isCSSLineBreak,
+	isCSSWhitespace,
+	isDigitCode,
+	isHexDigitCode,
+	isLetterCode,
+} from "../chars.js";
 
 /** Whether a selector writes a character as a hex escape: a digit that would open a name, or a control character other than a tab or a line break. */
 function isHexEscaped(code: number): boolean {
-	if (code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d) return false;
-	return (code >= 0x30 && code <= 0x39) || code < 0x20 || code === 0x7f;
+	if (code === CC_TAB || isCSSLineBreak(code)) return false;
+	return isDigitCode(code) || code < CC_SPACE || code === CC_ASCII_MAX;
 }
 
 /**
@@ -40,24 +52,18 @@ export function escapeSelector(raw: string): string {
 	for (let i = 0; i < raw.length; i++) {
 		const code = raw.charCodeAt(i);
 		if (
-			(code >= 0x61 && code <= 0x7a) || // a-z
-			(code >= 0x41 && code <= 0x5a) || // A-Z
-			code === 0x2d || // -
-			code === 0x5f || // _
-			code >= 0x80 // non-ASCII (incl. surrogate halves) is ident-safe raw
+			isLetterCode(code) ||
+			code === CC_HYPHEN ||
+			code === CC_UNDERSCORE ||
+			code > CC_ASCII_MAX // non-ASCII (incl. surrogate halves) is ident-safe raw
 		) {
 			continue;
 		}
-		if (
-			code >= 0x30 &&
-			code <= 0x39 && // 0-9
-			i !== 0 &&
-			!(i === 1 && raw.charCodeAt(0) === 0x2d)
-		) {
+		if (isDigitCode(code) && i !== 0 && !(i === 1 && raw.charCodeAt(0) === CC_HYPHEN)) {
 			continue;
 		}
 		let escaped: string;
-		if (code === 0x00) {
+		if (code === CC_NUL) {
 			escaped = "\uFFFD";
 		} else if (isHexEscaped(code)) {
 			escaped = `\\${code.toString(16)} `;
@@ -82,13 +88,18 @@ export function escapeSelector(raw: string): string {
  * ends it, so a hex digit after one stays its own character. The font emitter
  * writes every family name and every face URL through it.
  */
-export function escapeCSSString(text: string): string {
+function escapeCSSString(text: string): string {
 	return text
 		.replace(/\\/g, "\\\\")
 		.replace(/"/g, '\\"')
 		.replace(/\0/g, "\\0 ")
 		.replace(/\n/g, "\\a ")
 		.replace(/\r/g, "\\d ");
+}
+
+/** `text` as a CSS string: double-quoted, written through {@link escapeCSSString}. */
+export function quoteCSSString(text: string): string {
+	return `"${escapeCSSString(text)}"`;
 }
 
 /**
@@ -173,7 +184,7 @@ export function unescapeIdent(text: string): string {
 export function escapeIdent(name: string): string {
 	const at = name.startsWith("-") ? 1 : 0;
 	const code = name.charCodeAt(at);
-	if (!(code >= 0x30 && code <= 0x39)) return name; // 0-9
+	if (!isDigitCode(code)) return name;
 	return `${name.slice(0, at)}\\${code.toString(16)} ${name.slice(at + 1)}`;
 }
 

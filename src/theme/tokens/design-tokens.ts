@@ -37,6 +37,11 @@ type TokenBranch = { [name: string]: Token | TokenBranch };
  * Where a token goes when its name is a branch too: `--color-paper` beside
  * `--color-paper-500`, since `paper` is a semantic colour and a ramp can be named
  * for it. `:root` writes both, so both are tokens.
+ *
+ * The export format's own key, and no relation of the theme's bare-scale key
+ * (theme/scales.ts' `BARE_SCALE_KEY`), which is spelled the same: that one names
+ * the value a bare class reads (`rounded`), this one a branch's own value in
+ * the exported tree. Either may change without the other.
  */
 const OWN_VALUE_KEY = "DEFAULT";
 

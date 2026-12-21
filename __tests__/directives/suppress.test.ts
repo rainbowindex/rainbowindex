@@ -13,12 +13,12 @@ import {
 	readSuppression,
 	suppressionScopes,
 } from "../../src/directives/suppress.js";
-import { codesOf, messagesOf, withCode } from "../helpers/diagnostics.js";
-import { expectInOrder } from "../helpers/order.js";
-import { type Span, spanned, spanOf } from "../helpers/spans.js";
-import { readRepoFile } from "../helpers/repo.js";
-import { compileStylesheet, scannedBuild } from "../helpers/stylesheet.js";
-import { readTheme } from "../helpers/theme.js";
+import { codesOf, messagesOf, withCode } from "../helpers/kit/diagnostics.js";
+import { expectInOrder } from "../helpers/kit/order.js";
+import { type Span, spanned, spanOf } from "../helpers/kit/spans.js";
+import { readRepoFile } from "../helpers/checkout/repo.js";
+import { compileStylesheet, scannedBuild } from "../helpers/engine/stylesheet.js";
+import { readTheme } from "../helpers/engine/theme.js";
 
 /** The code of each warning a build of `css`, with no classes, reports. */
 const codes = async (css: string): Promise<readonly string[]> =>

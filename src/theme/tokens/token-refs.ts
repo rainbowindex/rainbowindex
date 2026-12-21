@@ -65,13 +65,13 @@ export const COLOR_VAR_REF_RE = varReference(`${COLOR_PREFIX}-`);
 const TEXT_PROPERTIES: ReadonlySet<string> = new Set(["color", "-webkit-text-fill-color"]);
 
 /** A family of {@link THEME_VARIABLES} whose tokens `:root` writes only when something reads them. */
-type DemandFamily = ThemeVariableFamily & { readonly write: { readonly demand: UsageSet } };
+export type DemandFamily = ThemeVariableFamily & { readonly write: { readonly demand: UsageSet } };
 
 const isDemandFamily = (row: ThemeVariableFamily): row is DemandFamily =>
 	typeof row.write !== "string";
 
-/** Every {@link DemandFamily}, in the table's order. */
-const DEMAND_FAMILIES: readonly DemandFamily[] = THEME_VARIABLES.filter(isDemandFamily);
+/** Every {@link DemandFamily}, in the table's order: the token families a compile records a usage set for. */
+export const DEMAND_FAMILIES: readonly DemandFamily[] = THEME_VARIABLES.filter(isDemandFamily);
 
 /** {@link DEMAND_FAMILIES} by prefix. A prefix is one word, so a variable's first dash ends it. */
 const FAMILY_BY_PREFIX: ReadonlyMap<string, DemandFamily> = new Map(

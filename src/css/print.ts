@@ -112,3 +112,8 @@ export function propertyBlock({
 		...(initial === undefined ? [] : [printDeclaration("initial-value", initial)]),
 	]);
 }
+
+/** A value that is `light` in light mode and `dark` in dark mode, following `color-scheme`. */
+export function lightDark(light: string, dark: string): string {
+	return `light-dark(${light}, ${dark})`;
+}

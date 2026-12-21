@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { importedFiles, insideProject, toImportPath } from "../../src/cli/paths.js";
 import { insertFirst, insertImportStatement } from "../../src/cli/source-edit.js";
 import { readProjectConfig } from "../../src/project/config.js";
-import { throwsDiagnostic } from "../helpers/diagnostics.js";
+import { throwsDiagnostic } from "../helpers/kit/diagnostics.js";
 
 describe("inserting first", () => {
 	it("keeps a byte-order mark and @charset ahead of a statement that goes first", () => {

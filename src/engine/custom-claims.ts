@@ -21,6 +21,7 @@ import { parseUtility } from "../utilities/parser.js";
 import type { ParsedUtility } from "../utilities/result.js";
 import { customUtilitySpellings } from "../utilities/custom-probes.js";
 import { DISCARD } from "../report.js";
+import { isCustomPropertyName } from "../css/names.js";
 
 /** One custom `@utility` as the theme holds it. */
 type CustomUtility = ResolvedTheme["customUtilities"][number];
@@ -48,7 +49,7 @@ const rootInfoOf = weakMemo((utility: CustomUtility): RootInfo => {
 		const { property } = statement.declaration;
 		if (seen.has(property)) continue;
 		seen.add(property);
-		(property.startsWith("--") ? customProperties : properties).push(property);
+		(isCustomPropertyName(property) ? customProperties : properties).push(property);
 	}
 	return { properties, customProperties, applied };
 });

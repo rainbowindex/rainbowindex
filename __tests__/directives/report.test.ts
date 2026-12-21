@@ -18,13 +18,13 @@
 import { describe, expect, it } from "vitest";
 import { escapeSelector } from "../../src/css/escape.js";
 import { DIRECTIVES } from "../../src/directives/registry.js";
-import { readFile } from "../helpers/candidates.js";
-import { expectRules } from "../helpers/compiled-css.js";
-import { withCode } from "../helpers/diagnostics.js";
-import { SCALE_VALUES } from "../helpers/directive-samples.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
-import { entry } from "../helpers/test-project.js";
-import { readTheme } from "../helpers/theme.js";
+import { readFile } from "../helpers/engine/candidates.js";
+import { expectRules } from "../helpers/engine/compiled-css.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { SCALE_VALUES } from "../helpers/fixtures/directive-samples.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
+import { entry } from "../helpers/fs/test-project.js";
+import { readTheme } from "../helpers/engine/theme.js";
 import { type NamedDirective, OPENERS, SAMPLE_ENTRY, sampleSheet } from "./kit.js";
 
 /**

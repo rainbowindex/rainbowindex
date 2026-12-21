@@ -22,10 +22,10 @@ import {
 	type RecordedRun,
 	type RecordingRunner,
 	recordingRunner,
-} from "../helpers/cli.js";
-import { throwsDiagnostic } from "../helpers/diagnostics.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { entry, read, testProject } from "../helpers/test-project.js";
+} from "../helpers/engine/cli.js";
+import { throwsDiagnostic } from "../helpers/kit/diagnostics.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { entry, read, testProject } from "../helpers/fs/test-project.js";
 import { APPS, viteApp } from "./cli-kit.js";
 
 /** Records commands instead of running them. */

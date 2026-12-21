@@ -6,7 +6,7 @@
 // diagnostics model (diagnostics.ts, report.ts) and where a token stands
 // (source-span.ts), never a collector.
 
-import { type Diagnostic, placeKey } from "../diagnostics.js";
+import { type Diagnostic, Problems } from "../diagnostics.js";
 import { DISCARD, type Report } from "../report.js";
 import { type CandidateSpan, sourceSpan, type TokenPlace } from "./source-span.js";
 
@@ -234,19 +234,15 @@ export class CandidateCollector implements CandidateSink {
  * A file's diagnostics, each once, in the order found. The collectors can read
  * the same text more than once, an attribute's helper call as the attribute and
  * as the call, so one problem is found as often as its text is read, and is
- * still one diagnostic of the file; the same sentence found at two places is
- * two. Keyed by {@link placeKey}, the place a diagnostic was found at, which a
- * build's diagnostic has as surely as the editor's span-carrying one, so the
- * two paths keep the same ones. What a kept scan replays into each build's
+ * still one diagnostic of the file. Which are the same problem is
+ * {@link Problems}'s rule, the one the build's sink keeps, so a scan and a
+ * build keep the same ones. What a kept scan replays into each build's
  * sink (scan-cache.ts) and what an extractor hands its caller.
  */
 export class FileReport implements Report {
 	readonly diagnostics: Diagnostic[] = [];
-	readonly #found = new Set<string>();
+	readonly #found = new Problems();
 	report(found: Diagnostic): void {
-		const key = placeKey(found);
-		if (this.#found.has(key)) return;
-		this.#found.add(key);
-		this.diagnostics.push(found);
+		if (this.#found.firstTime(found)) this.diagnostics.push(found);
 	}
 }

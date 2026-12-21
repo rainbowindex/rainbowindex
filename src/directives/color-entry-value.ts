@@ -40,6 +40,7 @@ import {
 	colorNamed,
 	colorVariable,
 	colorVariableName,
+	type Palette,
 	resolveAliasTarget,
 } from "../theme/color/colors.js";
 import { COLOR_VAR_REF_RE } from "../theme/tokens/token-refs.js";
@@ -353,7 +354,7 @@ export function parseColorValue(
  * they all give up on. A name missing further down the chain is reported on the
  * entry that holds it, not on every alias in front of it.
  */
-function validateColorAliases(palette: Record<string, ColorDefinition>, about: ReportAbout): void {
+function validateColorAliases(palette: Palette, about: ReportAbout): void {
 	checkAliases(
 		Object.entries(palette).flatMap(([name, def]) =>
 			def.type === "alias" ? [[name, def.source] as const] : [],

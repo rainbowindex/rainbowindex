@@ -11,7 +11,7 @@ import { mulberry32 } from "../../scripts/lib/prng.mjs";
 import { authoredCandidates } from "../../src/scanner/candidates.js";
 import { outermostCandidates } from "../../src/scanner/outermost.js";
 import type { ClassCandidate } from "../../src/scanner/sinks.js";
-import { candidatesOf, classesOf } from "../helpers/candidates.js";
+import { candidatesOf, classesOf } from "../helpers/engine/candidates.js";
 
 // ---------------------------------------------------------------------------
 // outermostCandidates

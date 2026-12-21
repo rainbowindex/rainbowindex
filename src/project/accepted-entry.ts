@@ -4,17 +4,21 @@
  * order ({@link stagedLookup}), with the caller's own test of a text in place
  * of the compiler's judgement. Nothing but the text is read, so the order alone
  * decides: the file named, else `css`, else `fallback`, else the first
- * stylesheet accepted on the candidate paths, else on the walk. IO-free.
+ * stylesheet accepted on the candidate paths, else on the walk. An editor
+ * host's files enter loose ({@link lookUpAccepted}); the disk's are read as
+ * they are ({@link lookUpAcceptedOn}).
  */
 
 import {
 	type EntryLookupOptions,
+	type HostLookupOptions,
 	type LookupAnswer,
 	type LookupPolicy,
 	type StoppedLookup,
 	stagedLookup,
 } from "./entry-lookup.js";
 import { type TextReader, textReader } from "./entry-sheets.js";
+import { fromLooseHost } from "./host-files.js";
 
 export interface AcceptedLookupOptions extends Omit<EntryLookupOptions, "resolve"> {
 	/** Whether a stylesheet's text is one the caller is looking for. */
@@ -35,6 +39,13 @@ export type AcceptedAnswer = LookupAnswer<string>;
  * lookup.
  */
 export function lookUpAccepted(options: AcceptedLookupOptions): StoppedLookup | AcceptedAnswer {
+	return lookUpAcceptedOn({ ...options, files: fromLooseHost(options.root, options.files) });
+}
+
+/** {@link lookUpAccepted} over files the lookup reads as they are: the disk's. */
+export function lookUpAcceptedOn(
+	options: HostLookupOptions & Pick<AcceptedLookupOptions, "accepts">,
+): StoppedLookup | AcceptedAnswer {
 	return stagedLookup(options, (files, unreadable) =>
 		acceptingPolicy(textReader(files, unreadable), options.accepts),
 	);

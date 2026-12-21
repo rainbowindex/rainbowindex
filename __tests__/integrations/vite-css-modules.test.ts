@@ -15,8 +15,8 @@
 import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { BRAND_SPACING } from "../helpers/fixture-css.js";
-import { entry } from "../helpers/test-project.js";
+import { BRAND_SPACING } from "../helpers/fixtures/fixture-css.js";
+import { entry } from "../helpers/fs/test-project.js";
 import rainbowindexPostCSS from "../../src/integrations/postcss/index.js";
 import {
 	compiledAs,
@@ -28,9 +28,9 @@ import {
 	rulesOn,
 	tokenLayer,
 	tokenLayersIn,
-} from "../helpers/compiled-css.js";
-import { describeOnBuild } from "../helpers/dist.js";
-import { expectInOrder } from "../helpers/order.js";
+} from "../helpers/engine/compiled-css.js";
+import { describeOnBuild } from "../helpers/checkout/dist.js";
+import { expectInOrder } from "../helpers/kit/order.js";
 import { linkedViteApp, viteBuild } from "./vite-app.js";
 
 const describeBuilt = describeOnBuild({ reads: ["dist/index.css"] });

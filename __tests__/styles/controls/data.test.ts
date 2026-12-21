@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { ownDeclarations, readRules } from "../../helpers/compiled-css.js";
+import { ownDeclarations, readRules } from "../../helpers/engine/compiled-css.js";
 import { compiled, forcedOf, paintOf, part, statesOf, topRule } from "./reader.js";
 
 describe("the data surface", () => {

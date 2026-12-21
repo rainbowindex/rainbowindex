@@ -25,8 +25,8 @@ import { SHIPPED_SCALES, tokensAClearRemoves } from "../../src/migrate/preset-sc
 import { PRESET_BREAKPOINTS, PRESET_TOKENS } from "../../src/migrate/preset-scales.generated.js";
 import { SHADOW_FAMILIES } from "../../src/migrate/model.js";
 import { FLAT_SCALES } from "../../src/theme/scales.js";
-import { presetTheme } from "../helpers/shipped-styles.js";
-import { shippedDefaults } from "../helpers/theme.js";
+import { presetTheme } from "../helpers/engine/shipped-styles.js";
+import { shippedDefaults } from "../helpers/engine/theme.js";
 
 const preset = presetTheme();
 const empty = shippedDefaults();

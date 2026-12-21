@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { inlineDirectiveImports } from "../../src/project/imports.js";
 import { MISSING } from "../../src/project/file-miss.js";
 import { lookUpImport } from "../../src/project/resolver.js";
-import { messagesOf } from "../helpers/diagnostics.js";
+import { messagesOf } from "../helpers/kit/diagnostics.js";
 import { DECLARED_ALIAS, MISS_REASONS } from "./miss-reasons.js";
 
 describe("one resolver shape", () => {

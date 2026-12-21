@@ -9,9 +9,9 @@ import { describe, expect, it, vi } from "vitest";
 import { inlineDirectiveImports } from "../../src/project/imports.js";
 import { readSession } from "../../src/project/read-session.js";
 import { stylesheetOf, wholeStylesheet } from "../../src/project/stylesheet.js";
-import { messagesOf } from "../helpers/diagnostics.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { memoryTree } from "../helpers/memory-tree.js";
+import { messagesOf } from "../helpers/kit/diagnostics.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { memoryTree } from "../helpers/fs/memory-tree.js";
 import { MISS_REASONS } from "./miss-reasons.js";
 
 /** A project whose `parts.css` imports its `tokens.css`, every `@import` its resolver is asked logged. */

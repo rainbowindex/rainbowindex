@@ -11,14 +11,15 @@ import { compareCodeUnits } from "../../src/text.js";
 import { UTILITY_VALUE_SPACES } from "../../src/utilities/enumerate.js";
 import { BETWEEN_REVERSE } from "../../src/utilities/between.js";
 import { wholeNamesOf } from "../../src/utilities/roots/index.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { readFile } from "../helpers/candidates.js";
-import { offered } from "../helpers/offered.js";
-import { everyLadder, rowOf } from "../helpers/roots.js";
-import { resolveClass } from "../helpers/resolve.js";
-import { faults, rows } from "../helpers/rows.js";
-import { presetTheme } from "../helpers/shipped-styles.js";
-import { readTheme, shippedDefaults, themeOf } from "../helpers/theme.js";
+import { placedAs } from "../../src/utilities/roots/types.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { readFile } from "../helpers/engine/candidates.js";
+import { offered } from "../helpers/engine/offered.js";
+import { everyLadder, rowOf } from "../helpers/engine/roots.js";
+import { resolveClass } from "../helpers/engine/resolve.js";
+import { faults, rows } from "../helpers/kit/rows.js";
+import { presetTheme } from "../helpers/engine/shipped-styles.js";
+import { readTheme, shippedDefaults, themeOf } from "../helpers/engine/theme.js";
 
 const shipped = offered();
 
@@ -197,7 +198,7 @@ const DYNAMIC_FAMILY_VALUES: ReadonlyArray<readonly [family: string, names: read
 	[
 		"shadow resets",
 		["shadow", "inset-shadow", "text-shadow", "drop-shadow"].flatMap((root) =>
-			rowOf("shadow").whole.map((value) => `${root}-${value}`),
+			placedAs(rowOf("shadow"), "whole").map((value) => `${root}-${value}`),
 		),
 	],
 	// effects/shadows.ts: a bare ring is the family's own value, a 1px ring.
@@ -221,7 +222,10 @@ const DYNAMIC_FAMILY_VALUES: ReadonlyArray<readonly [family: string, names: read
 	[
 		"filter chain resets",
 		[
-			...rowOf("blur").whole.flatMap((value) => [`blur-${value}`, `backdrop-blur-${value}`]),
+			...placedAs(rowOf("blur"), "whole").flatMap((value) => [
+				`blur-${value}`,
+				`backdrop-blur-${value}`,
+			]),
 			"backdrop-filter-none",
 		],
 	],

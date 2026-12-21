@@ -11,8 +11,8 @@
 import { type Diagnostic, diagnostic } from "../../diagnostics.js";
 import { weakMemo } from "../../memo.js";
 import { climbsOut, isAbsolutePath } from "../../paths.js";
+import { collect, type Report, replay } from "../../report.js";
 import { consoleLine, envFlag, isOffline, isRIDebug } from "../../runtime.js";
-import { collect, type Report } from "../../report.js";
 import {
 	type FontSlot,
 	faceStyleText,
@@ -253,7 +253,7 @@ function createGoogleFontResolver(): GoogleFontResolver {
 
 	return async (fonts, report) => {
 		if (!fonts.some((slot) => slot.kind === "google")) return fonts;
-		for (const found of await loadOnce()) report.report(found);
+		replay(await loadOnce(), report);
 		return load.state === "loaded" ? load.narrow(fonts) : fonts;
 	};
 }

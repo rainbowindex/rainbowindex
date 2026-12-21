@@ -1,8 +1,8 @@
 /**
  * `@import` inlining for the directive analyzer, which reads one CSS string:
  * until an import is inlined, a `@color` block in `./tokens.css` or a package
- * preset is invisible to it. IO-free — the caller supplies the resolver — so
- * every surface shares it without `node:fs` in a browser bundle. What is
+ * preset is invisible to it. The caller supplies the resolver, so every
+ * surface shares it without `node:fs` in a browser bundle. What is
  * inlined and what is left alone is docs/cli.md#import, decided per statement
  * by {@link decide} in that order and written by {@link apply} alone; a
  * statement's bounds, its prelude and its condition are read as CSS.
@@ -18,7 +18,7 @@
  * alias the resolver opened is the project's ({@link isPackageImport}).
  */
 
-import { atRules, isCSSAtRuleNamed } from "../css/at-rules.js";
+import { atRules, isCSSAtRuleNamed, statementAtRule } from "../css/at-rules.js";
 import {
 	type ConditionWrapper,
 	conditionWrappers,
@@ -26,13 +26,13 @@ import {
 	wrapIn,
 } from "../css/import-conditions.js";
 import { mayHoldImport, readImportPrelude } from "../css/imports.js";
-import { preludeEnd, STYLESHEET } from "../css/lexer.js";
+import { STYLESHEET } from "../css/lexer.js";
 import { stripCSSComments } from "./strip-comments.js";
 import { type Diagnostic, diagnostic } from "../diagnostics.js";
 import { classifySpecifier } from "../directives/package-imports.js";
 import { REFERENCE_DIRECTIVE } from "../directives/names.js";
 import { MAX_DIRECTIVE_INPUT_SIZE } from "../directives/extract.js";
-import { megabytes } from "../text.js";
+import { megabytes, spliceSpans, type TextSpan } from "../text.js";
 import type { AliasMatch } from "./path-aliases.js";
 import {
 	type ImportResolution,
@@ -106,18 +106,6 @@ export interface InlineImportsResult {
 /** Nesting cap. Eight is far past any real design-system layering. */
 const DEFAULT_MAX_DEPTH = 8;
 
-/**
- * Where the statement at-rule whose name ends at `from` ends, and its prelude:
- * past its `;`, at a closing `}`, or at the end; `null` for a block at-rule.
- * Read by the lexer, so `url(a;b.css)` does not end the statement early.
- */
-function statementAt(css: string, from: number): { preludeEnd: number; end: number } | null {
-	const stop = preludeEnd(css, from, STYLESHEET);
-	if (stop === -1) return { preludeEnd: css.length, end: css.length };
-	if (css[stop] === "{") return null;
-	return { preludeEnd: stop, end: css[stop] === ";" ? stop + 1 : stop };
-}
-
 /** What one inlining is asked with. */
 interface Limits {
 	readonly resolve: ImportResolver;
@@ -126,13 +114,7 @@ interface Limits {
 }
 
 /** What one inlining has found so far: the result's own lists, each in the order met. */
-interface Found {
-	readonly diagnostics: Diagnostic[];
-	/** Each file read, in first-visit order, with what it held. */
-	readonly resolved: InlinedImport[];
-	/** Each `@import` left in place unread, with the aliases that matched it: none for most. */
-	readonly unread: UnreadImport[];
-}
+type Found = Pick<InlineImportsResult, "diagnostics" | "resolved" | "unreadImports">;
 
 /** Where the walk of the import graph is. */
 interface Walk {
@@ -143,14 +125,6 @@ interface Walk {
 	bytes: number;
 	/** Set once the byte budget is spent; stops further resolution attempts. */
 	exhausted: boolean;
-}
-
-/** The walk as {@link decide} reads it: nothing of it written. */
-interface WalkView {
-	readonly stack: ReadonlySet<string>;
-	readonly visited: ReadonlyMap<string, ReadonlySet<string>>;
-	readonly bytes: number;
-	readonly exhausted: boolean;
 }
 
 /** One inlining: what it is asked with, what it found, and where its walk is. */
@@ -233,7 +207,7 @@ function unread(
 function decide(
 	{ target, condition }: { readonly target: string; readonly condition: string },
 	{ from, depth, inPackage, scope }: Frame,
-	walk: WalkView,
+	walk: Walk,
 	limits: Limits,
 ): Outcome {
 	// The entry's own marker stays; a nested one would activate twice. An
@@ -302,7 +276,7 @@ function apply(outcome: Outcome, target: string, frame: Frame, inlining: Inlinin
 			if (outcome.problem !== null) found.diagnostics.push(outcome.problem);
 			return "";
 		case "unread":
-			found.unread.push({ specifier: target, aliases: outcome.aliases });
+			found.unreadImports.push({ specifier: target, aliases: outcome.aliases });
 			if (outcome.warning !== null) found.diagnostics.push(outcome.warning);
 			if (outcome.exhausts) walk.exhausted = true;
 			return null;
@@ -347,15 +321,8 @@ function importReplacement(prelude: string, frame: Frame, inlining: Inlining): s
 	return apply(decide(read, frame, inlining.walk, inlining.limits), read.target, frame, inlining);
 }
 
-/** One replacement to splice into the text: [start, end) becomes `text`. */
-interface Edit {
-	start: number;
-	end: number;
-	text: string;
-}
-
 function inlineInto(css: string, frame: Frame, inlining: Inlining): string {
-	const edits: Edit[] = [];
+	const edits: TextSpan[] = [];
 	atRules(
 		css,
 		(name, start, nameEnd) => {
@@ -365,7 +332,7 @@ function inlineInto(css: string, frame: Frame, inlining: Inlining): string {
 			// name as written, an `@import`'s in any case (css/at-rules.ts' policy).
 			const nestedReference = name === REFERENCE_DIRECTIVE && frame.depth > 0;
 			if (!isCSSAtRuleNamed(name, "import") && !nestedReference) return undefined;
-			const statement = statementAt(css, nameEnd);
+			const statement = statementAtRule(css, nameEnd);
 			if (statement === null) return undefined;
 			const text = nestedReference
 				? ""
@@ -376,31 +343,18 @@ function inlineInto(css: string, frame: Frame, inlining: Inlining): string {
 		STYLESHEET,
 	);
 
-	if (edits.length === 0) return css;
 	// The lexer walks forward, so edits are already in ascending order.
-	let out = "";
-	let cursor = 0;
-	for (const edit of edits) {
-		out += css.slice(cursor, edit.start) + edit.text;
-		cursor = edit.end;
-	}
-	return out + css.slice(cursor);
+	return edits.length === 0 ? css : spliceSpans(css, edits);
 }
 
 /** What was found, as the result says it: `files` is `resolved`'s paths. */
-function resultOf(css: string, { diagnostics, resolved, unread }: Found): InlineImportsResult {
-	return {
-		css,
-		diagnostics,
-		files: resolved.map((file) => file.path),
-		resolved,
-		unreadImports: unread,
-	};
+function resultOf(css: string, found: Found): InlineImportsResult {
+	return { css, files: found.resolved.map((file) => file.path), ...found };
 }
 
 /** The result for a text with nothing to inline, or a caller with no resolver: itself, nothing read. */
 export function nothingInlined(css: string): InlineImportsResult {
-	return resultOf(css, { diagnostics: [], resolved: [], unread: [] });
+	return resultOf(css, { diagnostics: [], resolved: [], unreadImports: [] });
 }
 
 /**
@@ -421,7 +375,7 @@ export function inlineDirectiveImports(
 			maxDepth: maxDepth ?? DEFAULT_MAX_DEPTH,
 			maxBytes: maxBytes ?? MAX_DIRECTIVE_INPUT_SIZE,
 		},
-		found: { diagnostics: [], resolved: [], unread: [] },
+		found: { diagnostics: [], resolved: [], unreadImports: [] },
 		walk: {
 			stack: new Set(from === undefined ? [] : [from]),
 			visited: new Map(from === undefined ? [] : [[from, new Set([TOP_SCOPE])]]),

@@ -7,9 +7,9 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { applyTo } from "../helpers/apply.js";
-import { collapse, ruleBody } from "../helpers/compiled-css.js";
-import { expectInOrder } from "../helpers/order.js";
+import { applyTo } from "../helpers/engine/apply.js";
+import { collapse, ruleBody } from "../helpers/engine/compiled-css.js";
+import { expectInOrder } from "../helpers/kit/order.js";
 import {
 	applyEntry,
 	BODY_SURFACES,

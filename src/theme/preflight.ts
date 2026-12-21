@@ -7,6 +7,8 @@
  *   @preflight off;               → disable entirely
  */
 
+import { recordFromKeys } from "../records.js";
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -28,11 +30,7 @@ export type PreflightConfig = Record<PreflightCategory, boolean>;
 
 /** `value` under every one of the {@link PREFLIGHT_CATEGORIES}. */
 export function perPreflightCategory<T>(value: T): Record<PreflightCategory, T> {
-	// Built from the list, which is exactly the record's keys.
-	return Object.fromEntries(PREFLIGHT_CATEGORIES.map((name) => [name, value])) as Record<
-		PreflightCategory,
-		T
-	>;
+	return recordFromKeys(PREFLIGHT_CATEGORIES, () => value);
 }
 
 /** Every preflight category on, as a theme starts. Frozen: every theme copies it. */

@@ -8,20 +8,15 @@
 import {
 	type ColorDefinition,
 	colorProperty,
-	colorToken,
 	colorVariable,
-	colorVariables,
-	POLES,
+	isPoleName,
+	type Palette,
+	paletteIndex,
 } from "./colors.js";
 import { stopsByRamp } from "../../vocabulary/colors.js";
 import type { DarkModeConfig } from "../dark-mode.js";
-import { appearances, type ColorSides } from "./appearances.js";
-import { printBlock, printDeclaration, type TokenDeclaration } from "../../css/print.js";
-
-/** A value that is `light` in light mode and `dark` in dark mode, following `color-scheme`. */
-export function lightDark(light: string, dark: string): string {
-	return `light-dark(${light}, ${dark})`;
-}
+import { appearances } from "./appearances.js";
+import { lightDark, printBlock, printDeclaration, type TokenDeclaration } from "../../css/print.js";
 
 /**
  * The value a color's variable holds: `light-dark()` over its two appearances,
@@ -29,53 +24,49 @@ export function lightDark(light: string, dark: string): string {
  * a color writes is {@link appearances}' to say, and every measurement of a
  * color reads the same answer, so what it shows is what this prints.
  */
-function printSides({ light, dark }: ColorSides): string {
-	return dark === null ? light : lightDark(light, dark);
-}
-
-/** {@link printSides} of a color that has sides of its own to write. */
 function printColor(def: ColorDefinition, stop: number | null, darkConfig: DarkModeConfig): string {
 	const sides = appearances(def, stop, darkConfig);
 	if (sides === null) throw new Error(`a ${def.type} color has no value of its own to print`);
-	return printSides(sides);
+	return sides.dark === null ? sides.light : lightDark(sides.light, sides.dark);
 }
 
 /**
  * The `--color-*` declarations a build writes: the poles, then each entry the
  * stylesheet reads.
  *
- * What an entry writes is its {@link colorVariables} shape: one variable per
- * stop read and one variable of its own when its name is read, both from the
- * colour names read (`usedColorNames`, a stop split off by {@link stopsByRamp}),
- * or nothing. Every reader of a colour variable checks the same shape, so a
+ * What an entry writes is its `colorVariables` shape (theme/color/colors.ts):
+ * one variable per stop read and one variable of its own when its name is
+ * read, both from the colour names read (`usedColorNames`, a stop split off by
+ * {@link stopsByRamp}), or nothing. Every reader of a colour variable checks the same shape, so a
  * variable a class or a function refers to is a variable this writes.
  * `usedColorNames` is the demand closed over the whole stylesheet, so an entry
  * kept alive only by another entry's value survives.
  *
- * Each variable is written once, by what {@link colorToken} says holds it. A
+ * Each variable is written once, by what `colorToken` says holds it, which
+ * the palette's index lists for every whole name ({@link paletteIndex}). A
  * pole's entry takes the pole's place, and is written read or not, as the pole
  * is. A stop gives way to an entry of its whole name (`red-500` beside `red`),
  * which is what `--color-red-500` then holds whichever came first.
  */
 export function colorDeclarations(
-	colors: Readonly<Record<string, ColorDefinition>>,
+	colors: Palette,
 	darkConfig: DarkModeConfig,
 	usedColorNames: ReadonlySet<string>,
 ): TokenDeclaration[] {
 	const declarations: TokenDeclaration[] = [];
 	const stopsRead = stopsByRamp(usedColorNames);
-	for (const [name, pole] of Object.entries(POLES)) {
-		if (colorToken(colors, name)?.kind !== "pole") continue;
-		declarations.push([colorProperty(name), printColor(pole, null, darkConfig)]);
+	const { entries, tokens } = paletteIndex(colors);
+	for (const token of tokens.values()) {
+		if (token.kind !== "pole") continue;
+		declarations.push([colorProperty(token.name), printColor(token.def, null, darkConfig)]);
 	}
 
-	for (const [name, def] of Object.entries(colors)) {
-		const written = colorVariables(colors, name);
-		if (written === null || written.shape === "inline") continue;
-		const source = def.type === "alias" ? def.source : null;
+	for (const { name, variables: written, source } of entries.values()) {
+		if (written.shape === "inline") continue;
 		if (written.shape === "stops") {
 			for (const stop of stopsRead.get(name) ?? []) {
-				if (colorToken(colors, `${name}-${stop}`)?.kind !== "stop") continue;
+				// A whole name is never a stop's: an entry of that spelling holds it.
+				if (tokens.has(`${name}-${stop}`)) continue;
 				declarations.push([
 					colorProperty(`${name}-${stop}`),
 					// The var() names the alias's immediate source, so the emitted CSS
@@ -87,7 +78,7 @@ export function colorDeclarations(
 			}
 			continue;
 		}
-		if (!usedColorNames.has(name) && !Object.hasOwn(POLES, name)) continue;
+		if (!usedColorNames.has(name) && !isPoleName(name)) continue;
 		const { target } = written;
 		let value: string;
 		if (target.type === "keyword") {
@@ -119,7 +110,7 @@ export function colorDeclarations(
  * selector (RI-1035).
  */
 export function generateThemeOverrides(
-	colors: Record<string, ColorDefinition>,
+	colors: Palette,
 	usedColorNames: ReadonlySet<string>,
 ): string[] {
 	// Only generate if "theme" is defined as a color

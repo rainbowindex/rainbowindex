@@ -20,6 +20,7 @@ import {
 	colorReading,
 	ladderReading,
 	ladderRows,
+	placedAs,
 	STATIC,
 	settleRow,
 } from "../../src/utilities/roots/types.js";
@@ -29,13 +30,14 @@ import { lookupStatic, STATIC_CLASS_NAMES } from "../../src/utilities/statics.js
 import { onceEach, staticTable } from "../../src/utilities/static-table.js";
 import { single } from "../../src/utilities/result.js";
 import { WHOLE_NAMES } from "../../src/vocabulary/whole-names.js";
-import { riFor } from "../helpers/merge.js";
-import { expectInOrder } from "../helpers/order.js";
-import { resolveClass } from "../helpers/resolve.js";
-import { everyLadder, ladderOf, rowOf } from "../helpers/roots.js";
-import { offered } from "../helpers/offered.js";
-import { emitted, faults, rows } from "../helpers/rows.js";
-import { readTheme, withFixtures } from "../helpers/theme.js";
+import { riFor } from "../helpers/engine/merge.js";
+import { expectInOrder } from "../helpers/kit/order.js";
+import { resolveClass } from "../helpers/engine/resolve.js";
+import { everyLadder, ladderOf, rowOf } from "../helpers/engine/roots.js";
+import { offered } from "../helpers/engine/offered.js";
+import { faults, rows } from "../helpers/kit/rows.js";
+import { emitted } from "../helpers/engine/emits.js";
+import { readTheme, withFixtures } from "../helpers/engine/theme.js";
 
 describe("the registration rows", () => {
 	test("register every root once", () => {
@@ -163,10 +165,8 @@ describe("a row, settled", () => {
 			// The static lookup asked first, and the ladder made a resolver.
 			readings: [STATIC, expect.any(Function)],
 			color: null,
+			placements: [{ keyword: "none", as: "byRoot" }],
 			spec: { kinds: ["int"], keywords: ["none"] },
-			whole: [],
-			wholeByRoot: ["none"],
-			samples: [],
 			negates: false,
 			bareModifier: false,
 			valueModifier: false,
@@ -174,11 +174,18 @@ describe("a row, settled", () => {
 		});
 		expect(
 			settleRow({ roots: ["a"], resolvers: [read], kinds: [], samples: ["1", "2"] }),
-		).toMatchObject({ spec: { kinds: [], keywords: ["1", "2", "none"] }, samples: ["1", "2"] });
+		).toMatchObject({
+			spec: { kinds: [], keywords: ["1", "2", "none"] },
+			placements: [
+				{ keyword: "1", as: "sample" },
+				{ keyword: "2", as: "sample" },
+				{ keyword: "none", as: "byRoot" },
+			],
+		});
 		expect(settleRow({ roots: ["a"], resolvers: [], kinds: [] }).spec).toEqual({ kinds: [] });
 	});
 
-	test("offers its whole names, samples, ladder keywords and claimed names, in that order, once each", () => {
+	test("places its whole names, samples, ladder keywords and claimed names, in that order", () => {
 		const row = settleRow({
 			roots: ["a"],
 			resolvers: [],
@@ -188,10 +195,15 @@ describe("a row, settled", () => {
 			samples: ["1"],
 			claims: ["inset"],
 		});
-		expect(row.spec.keywords).toEqual(["", "none", "1", "auto", "inset"]);
 		// A ladder keyword the row lists as whole is no longer its root's claim.
-		expect(row.wholeByRoot).toEqual(["auto", "inset"]);
-		expect(row.whole).toEqual(["", "none"]);
+		expect(row.placements).toEqual([
+			{ keyword: "", as: "whole" },
+			{ keyword: "none", as: "whole" },
+			{ keyword: "1", as: "sample" },
+			{ keyword: "auto", as: "byRoot" },
+			{ keyword: "inset", as: "claim" },
+		]);
+		expect(row.spec.keywords).toEqual(["", "none", "1", "auto", "inset"]);
 	});
 
 	test("carries what its roots take: a sign, a modifier with no value, a modifier of its own", () => {
@@ -250,7 +262,8 @@ describe("a row, settled", () => {
 			whole: ["y"],
 			samples: ["2"],
 		});
-		expect(row).toMatchObject({ whole: ["x", "y"], samples: ["1", "2"] });
+		expect(placedAs(row, "whole")).toEqual(["x", "y"]);
+		expect(placedAs(row, "sample")).toEqual(["1", "2"]);
 	});
 
 	test("refuses a name placed twice", () => {
@@ -272,8 +285,8 @@ describe("a row, settled", () => {
 		expect(settleRow(row)).toMatchObject({
 			roots: ["a"],
 			spec: { kinds: [], keywords: ["1", "2"] },
-			samples: ["1", "2"],
 		});
+		expect(placedAs(settleRow(row), "sample")).toEqual(["1", "2"]);
 		// A resolver's own steps are its value space, read by no ladder reading.
 		expect(settleRow({ roots: ["b"], resolvers: [], space: steps })).toMatchObject({
 			spec: { kinds: ["int"], keywords: ["none"] },
@@ -298,7 +311,7 @@ describe("the whole names", () => {
 	test("every row's whole names are whole names", () => {
 		const named = ROOT_GROUPS.flatMap((row) =>
 			row.roots.flatMap((root) =>
-				[...row.whole, ...row.wholeByRoot].map((value) => joinRoot(root, value)),
+				placedAs(row, "whole", "byRoot", "claim").map((value) => joinRoot(root, value)),
 			),
 		);
 		expect(named.filter((name) => !WHOLE_NAMES.has(name))).toEqual([]);
@@ -330,31 +343,7 @@ describe("the whole names", () => {
 		expect(byRoot).toContain("translate-x-full");
 	});
 
-	test("every keyword a row offers is a whole name or a sample, and not both", () => {
-		// A row places each keyword once, and offers what it placed: an offered
-		// keyword that split (`ring-inset`, `blur-none`) would be one `@utility
-		// ring-*` could take, and an offered reset `@utility backdrop-blur-*`
-		// could not.
-		const placed = ROOT_GROUPS.flatMap(({ roots: [root], whole, wholeByRoot, samples, spec }) => {
-			const kept = new Set([...whole, ...wholeByRoot]);
-			const offers = spec.keywords ?? [];
-			return [...new Set([...offers, ...kept, ...samples])].map((keyword) => ({
-				root,
-				keyword,
-				offered: offers.includes(keyword),
-				whole: kept.has(keyword),
-				sample: samples.includes(keyword),
-			}));
-		});
-		const found = faults(
-			placed,
-			({ offered, whole, sample }) => {
-				if (!offered) return "placed and not offered";
-				return whole === sample ? "whole and a sample, or neither" : null;
-			},
-			({ root, keyword }) => `${root} "${keyword}"`,
-		);
-		expect(found).toEqual([]);
+	test("a row places a reset, a bare filter and a direction whole, and a ring's inset by root", () => {
 		expect(wholeNamesOf("whole")).toEqual(
 			expect.arrayContaining(["blur-none", "shadow-initial", "bg-linear-to-r", "divide-x"]),
 		);
@@ -389,8 +378,8 @@ describe("the whole names", () => {
 		// What may be split is a number, a percentage or a fraction — one of every
 		// value its root reads — never a name: a name listed here would be a
 		// keyword a custom functional root could take.
-		const sampled = ROOT_GROUPS.flatMap(({ roots, samples }) =>
-			samples.flatMap((keyword) => roots.map((root) => ({ root, keyword }))),
+		const sampled = ROOT_GROUPS.flatMap((row) =>
+			placedAs(row, "sample").flatMap((keyword) => row.roots.map((root) => ({ root, keyword }))),
 		);
 		const found = faults(
 			sampled,

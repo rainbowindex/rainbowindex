@@ -5,9 +5,9 @@
  */
 
 import { describe, expect, test } from "vitest";
-import { spacing } from "../helpers/emitted.js";
-import { declsOf } from "../helpers/resolve.js";
-import { emits } from "../helpers/rows.js";
+import { spacing } from "../helpers/fixtures/emitted.js";
+import { declsOf } from "../helpers/engine/resolve.js";
+import { emits } from "../helpers/engine/emits.js";
 
 describe("width and height", () => {
 	emits([

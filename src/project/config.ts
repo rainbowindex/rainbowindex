@@ -1,8 +1,7 @@
 /**
  * `rainbowindex.json`, as the project model reads it: what `css` and `aliases`
- * mean and which values are usable (docs/cli.md#rainbowindexjson). IO-free, so
- * the entry lookup, the alias reader and an editor host hold it to one
- * validation. Read strictly: an unusable file is RI-1613, never a file holding
+ * mean and which values are usable (docs/cli.md#rainbowindexjson), so the
+ * entry lookup, the alias reader and an editor host hold it to one validation. Read strictly: an unusable file is RI-1613, never a file holding
  * no setting, since a `css` naming the wrong file in silence would build the
  * wrong stylesheet. Any other field is read past.
  */

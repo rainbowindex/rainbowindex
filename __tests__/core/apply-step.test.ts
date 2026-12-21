@@ -10,7 +10,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { importersOf } from "../helpers/module-graph.js";
+import { importersOf } from "../helpers/checkout/module-graph.js";
 
 describe("every surface that expands an @apply", () => {
 	/** The surfaces that emit the rules an `@apply` makes. */

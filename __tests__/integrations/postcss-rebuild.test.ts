@@ -8,9 +8,9 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { declared } from "../helpers/compiled-css.js";
-import { postcssSession, runPostcss } from "../helpers/postcss.js";
-import { entry, testProject } from "../helpers/test-project.js";
+import { declared } from "../helpers/engine/compiled-css.js";
+import { postcssSession, runPostcss } from "../helpers/engine/postcss.js";
+import { entry, testProject } from "../helpers/fs/test-project.js";
 
 const CSS = entry(`\n.card {\n\t@apply text-white;\n}\n\n.other {\n\tcolor: red;\n}\n`);
 

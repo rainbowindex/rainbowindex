@@ -19,6 +19,7 @@ import {
 	splitTopLevelArgs,
 	walkCode,
 } from "../../src/js/scan.js";
+import { rows } from "../helpers/kit/rows.js";
 
 /** The walk as text: each code run as written, each quoted literal in «», each template run in ‹›. */
 function split(source: string): string[] {
@@ -45,14 +46,19 @@ describe("walkCode", () => {
 
 	test("a comment is neither code nor a literal", () => {
 		expect(split("a /* hover: x */ b // focus: y\nc")).toEqual(["a ", " b ", "c"]);
-		// A line comment ends at any line terminator, as a literal does: a file
-		// whose lines end in a carriage return keeps its next line.
-		for (const terminator of ["\r", "\r\n", "\u2028", "\u2029"]) {
-			expect(split(`a // focus: y${terminator}"p-2"`), JSON.stringify(terminator)).toEqual([
-				"a ",
-				`«"p-2"»`,
-			]);
-		}
+	});
+
+	describe("a line comment ends at any line terminator", () => {
+		// It ends there as a literal does: a file whose lines end in a carriage
+		// return keeps its next line.
+		rows(
+			["\r", "\r\n", "\u2028", "\u2029"].map(
+				(terminator) => [JSON.stringify(terminator), terminator] as const,
+			),
+			(name, terminator) => {
+				expect(split(`a // focus: y${terminator}"p-2"`), name).toEqual(["a ", `«"p-2"»`]);
+			},
+		);
 	});
 
 	test("a template's text runs, and its interpolations as code between them", () => {
@@ -79,14 +85,22 @@ describe("walkCode", () => {
 		// An apostrophe in text the walk was handed took the rest of the file
 		// into one string; JavaScript ends the literal at the line terminator.
 		expect(split(`a('it\nb("p-2")`)).toEqual(["a(", "«'it»", "\nb(", `«"p-2"»`, ")"]);
-		for (const terminator of ["\r", "\u2028", "\u2029"]) {
-			expect(split(`'a${terminator}b`)).toEqual(["«'a»", `${terminator}b`]);
-		}
 		// A backslash before the break continues the literal, CRLF included.
 		expect(split(`'a\\\nb' c`)).toEqual(["«'a\\\nb'»", " c"]);
 		expect(split(`'a\\\r\nb' c`)).toEqual(["«'a\\\r\nb'»", " c"]);
 		// A template spans lines.
 		expect(split("`a\nb` c")).toEqual(["‹a\nb›", " c"]);
+	});
+
+	describe("a quote that does not close ends at each other line terminator too", () => {
+		rows(
+			["\r", "\u2028", "\u2029"].map(
+				(terminator) => [JSON.stringify(terminator), terminator] as const,
+			),
+			(_name, terminator) => {
+				expect(split(`'a${terminator}b`)).toEqual(["«'a»", `${terminator}b`]);
+			},
+		);
 	});
 
 	test("a regular expression is neither code nor a literal, and its quote opens nothing", () => {
@@ -110,46 +124,51 @@ describe("template nesting", () => {
 });
 
 describe("where a regular expression opens, and a bracket reads a property", () => {
-	test("a regular expression opens where an operand is expected, and only there", () => {
+	describe("a regular expression opens where an operand is expected, and only there", () => {
 		// `/'/` read as a regular expression holds a quote that opens nothing; read
 		// as a division, its `'` opens a literal.
 		const opensAt = (before: string) => !split(`${before}/'/`).some((part) => part.startsWith("«"));
-		for (const before of ["", "(", "x = ", "a, ", "return ", "typeof ", "case ", "!", "&& ", "{"]) {
-			expect(opensAt(before), JSON.stringify(before)).toBe(true);
-		}
-		for (const before of ["a", "x.return", "f()", "a[0]", "}", "1", "this"]) {
-			expect(opensAt(before), before).toBe(false);
-		}
+		rows<readonly [before: string, opens: boolean]>(
+			[
+				...["", "(", "x = ", "a, ", "return ", "typeof ", "case ", "!", "&& ", "{"].map(
+					(before) => [`opens after ${JSON.stringify(before)}`, [before, true]] as const,
+				),
+				...["a", "x.return", "f()", "a[0]", "}", "1", "this"].map(
+					(before) => [`divides after ${JSON.stringify(before)}`, [before, false]] as const,
+				),
+			],
+			(name, [before, opens]) => {
+				expect(opensAt(before), name).toBe(opens);
+			},
+		);
 	});
 
-	test("a bracket reads a property after an operand, and opens an array elsewhere", () => {
+	describe("a bracket reads a property after an operand, and opens an array elsewhere", () => {
 		const readsAt = (source: string) => {
 			const cursor = new CodeCursor(source);
 			while (cursor.next() && cursor.start < source.lastIndexOf("["));
 			return cursor.readsProperty;
 		};
-		for (const source of [
-			'styles["a"]',
-			"f()[0]",
-			"a[0][1]",
-			'"ab"[0]',
-			"row?.[k]",
-			"x.return [0]",
-			"x. return [0]",
-			"/a/[0]",
-		]) {
-			expect(readsAt(source), source).toBe(true);
-		}
-		for (const source of [
-			'["a"]',
-			'cn(["a"])',
-			'on && ["a"]',
-			"return [a]",
-			"{ [k]: v }",
-			"a, [b]",
-		]) {
-			expect(readsAt(source), source).toBe(false);
-		}
+		rows<readonly [source: string, property: boolean]>(
+			[
+				...[
+					'styles["a"]',
+					"f()[0]",
+					"a[0][1]",
+					'"ab"[0]',
+					"row?.[k]",
+					"x.return [0]",
+					"x. return [0]",
+					"/a/[0]",
+				].map((source) => [`reads a property in ${source}`, [source, true]] as const),
+				...['["a"]', 'cn(["a"])', 'on && ["a"]', "return [a]", "{ [k]: v }", "a, [b]"].map(
+					(source) => [`opens an array in ${source}`, [source, false]] as const,
+				),
+			],
+			(_name, [source, property]) => {
+				expect(readsAt(source), source).toBe(property);
+			},
+		);
 	});
 
 	test("a regular expression closes on its line, outside a class, past an escape", () => {
@@ -185,17 +204,25 @@ describe("closingQuote and literalTextEnd", () => {
 		expect(closingQuote(template, 0)).toBe(template.lastIndexOf("`"));
 	});
 
-	test("a literal its line or the input ends first closes nowhere, and says where it stopped", () => {
-		for (const [source, stopped] of [
-			[`"open`, 5],
-			[`"open\nnext"`, 5],
-			[`"\n"`, 1],
-			[`"a\\"`, 4],
-			[`"`, 1],
-		] as const) {
-			expect(closingQuote(source, 0), source).toBe(-1);
-			expect(literalTextEnd(source, 0), source).toBe(stopped);
-		}
+	describe("a literal its line or the input ends first closes nowhere, and says where it stopped", () => {
+		rows(
+			(
+				[
+					[`"open`, 5],
+					[`"open\nnext"`, 5],
+					[`"\n"`, 1],
+					[`"a\\"`, 4],
+					[`"`, 1],
+				] as const
+			).map(([source, stopped]) => [JSON.stringify(source), [source, stopped]] as const),
+			(_name, [source, stopped]) => {
+				expect(closingQuote(source, 0), source).toBe(-1);
+				expect(literalTextEnd(source, 0), source).toBe(stopped);
+			},
+		);
+	});
+
+	test("a template the input ends first closes nowhere", () => {
 		expect(closingQuote("`open", 0)).toBe(-1);
 	});
 

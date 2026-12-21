@@ -24,6 +24,7 @@ import {
 	trimCSSWhitespace,
 	trimCSSWhitespaceEnd,
 } from "./whitespace.js";
+import { escapeEnd } from "./escape.js";
 
 /** One level of a rule body: its statements in source order, and its blocks. */
 export interface RuleBodyNode {
@@ -117,8 +118,9 @@ function normalizeDeclarationValue(property: string, value: string): string {
 		0,
 		(code, i) => {
 			if (code === CC_BACKSLASH) {
-				copy(i, i + 2);
-				return i + 2;
+				const end = escapeEnd(value, i);
+				copy(i, end);
+				return end;
 			}
 			if (!isCSSWhitespace(code)) {
 				out += value[i];

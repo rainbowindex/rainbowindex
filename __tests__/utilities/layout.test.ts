@@ -9,9 +9,9 @@ import { describe } from "vitest";
 import { ANCHORS } from "../../src/utilities/anchors.js";
 import { INTERACTION } from "../../src/utilities/interaction.js";
 import { LAYOUT } from "../../src/utilities/layout.js";
-import { spacing } from "../helpers/emitted.js";
-import { emits, everyStatic } from "../helpers/rows.js";
-import { withFixtures } from "../helpers/theme.js";
+import { spacing } from "../helpers/fixtures/emitted.js";
+import { emits, everyStatic } from "../helpers/engine/emits.js";
+import { withFixtures } from "../helpers/engine/theme.js";
 
 describe("every static the family's table lists", () => {
 	everyStatic({

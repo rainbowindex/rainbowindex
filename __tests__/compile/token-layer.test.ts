@@ -10,7 +10,7 @@
  * (`compileStylesheet`). An editor's render is that compile with two steps
  * removed, neither of them this one, so a second entry point adds no case. The
  * order table alone fills a usage set by hand, because it is keyed by the
- * family registry rather than by a spelling.
+ * family registry (`DEMAND_FAMILIES`) rather than by a spelling.
  */
 
 import { describe, expect, it } from "vitest";
@@ -18,14 +18,14 @@ import { assembleStylesheet } from "../../src/compile/assembly.js";
 import { createCompiler } from "../../src/engine/index.js";
 import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
 import { FLAT_SCALES } from "../../src/theme/scales.js";
-import type { TokenFamilyUsage } from "../../src/theme/tokens/token-refs.js";
+import { DEMAND_FAMILIES, type TokenFamilyUsage } from "../../src/theme/tokens/token-refs.js";
 import { DISCARD } from "../../src/report.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { keyframesIn, readRules, rootVariables, ruleBody } from "../helpers/compiled-css.js";
-import { expectInOrder } from "../helpers/order.js";
-import { rows } from "../helpers/rows.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
-import { shippedDefaults } from "../helpers/theme.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { keyframesIn, readRules, rootVariables, ruleBody } from "../helpers/engine/compiled-css.js";
+import { expectInOrder } from "../helpers/kit/order.js";
+import { rows } from "../helpers/kit/rows.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
+import { shippedDefaults } from "../helpers/engine/theme.js";
 import { entryTokenLayer, outsideTokenLayer } from "./compiled.js";
 
 /** Whether one of `declarations` is the one `head` begins: `--name:`, or more of it. */
@@ -44,53 +44,51 @@ describe("token order", () => {
 	): string {
 		const usage = createCompiler().compile([], theme);
 		for (const name of names) usage[set].add(name);
-		return entryTokenLayer({ sections: assembleStylesheet(usage, theme, DISCARD) }).join("\n");
+		return entryTokenLayer({ kinded: assembleStylesheet(usage, theme, DISCARD) }).join("\n");
 	}
 
 	/**
-	 * A theme record for every family with one variable per token, the usage set
-	 * that records what a stylesheet reads of it, and its prefix: each flat
-	 * scale's from its FLAT_SCALES row, then the three that are not flat scales.
+	 * A theme record with two tokens, `a` and `B`, for each demand family that
+	 * is not a flat scale (a flat scale's comes from its FLAT_SCALES row).
 	 */
-	const FAMILIES: Array<
-		[prefix: string, theme: Partial<ResolvedTheme>, used: keyof TokenFamilyUsage]
-	> = [
-		...Object.entries(FLAT_SCALES).map(
-			([prefix, { field, usage }]): [string, Partial<ResolvedTheme>, keyof TokenFamilyUsage] => [
-				prefix,
-				{ [field]: { a: "1", B: "2" } },
-				usage,
-			],
-		),
-		[
-			"text",
-			{
-				text: {
-					a: { fontSize: "1rem", lineHeight: "1" },
-					B: { fontSize: "2rem", lineHeight: "1" },
-				},
+	const RECORDS: Readonly<Record<string, Partial<ResolvedTheme>>> = {
+		text: {
+			text: {
+				a: { fontSize: "1rem", lineHeight: "1" },
+				B: { fontSize: "2rem", lineHeight: "1" },
 			},
-			"usedTextSizes",
-		],
-		[
-			"animate",
-			{
-				animations: {
-					a: { shorthand: "a 1s linear infinite", keyframes: "" },
-					B: { shorthand: "B 1s linear infinite", keyframes: "" },
-				},
+		},
+		animate: {
+			animations: {
+				a: { shorthand: "a 1s linear infinite", keyframes: "" },
+				B: { shorthand: "B 1s linear infinite", keyframes: "" },
 			},
-			"usedAnimations",
-		],
-		["weight", { weights: { a: 400, B: 700 } }, "usedWeights"],
-	];
+		},
+		weight: { weights: { a: 400, B: 700 } },
+	};
+	const recordOf = (prefix: string): Partial<ResolvedTheme> => {
+		const flat = FLAT_SCALES[prefix as keyof typeof FLAT_SCALES];
+		const record = flat === undefined ? RECORDS[prefix] : { [flat.field]: { a: "1", B: "2" } };
+		if (record === undefined) throw new Error(`no theme record for the --${prefix} family`);
+		return record;
+	};
 
+	// Keyed by the families production records a usage set for, so a family
+	// added there has a row here, or fails for want of a record.
 	// "B" < "a" by codepoint while ICU collation orders "a" first: a pair that
 	// tells the two apart, so the test fails if the sort becomes localeCompare.
-	it.each(FAMILIES)("writes the --%s tokens by codepoint", (prefix, record, used) => {
-		const layer = layerFor({ ...shippedDefaults(), ...record }, used, ["a", "B"]);
-		expectInOrder(layer, [`--${prefix}-B:`, `--${prefix}-a:`]);
-	});
+	rows(
+		DEMAND_FAMILIES.map((family) => [family.prefix, family.write.demand] as const),
+		(prefix, used) => {
+			const layer = layerFor({ ...shippedDefaults(), ...recordOf(prefix) }, used, ["a", "B"]);
+			expectInOrder(layer, [`--${prefix}-B:`, `--${prefix}-a:`]);
+		},
+		{
+			color:
+				"colours are written in the palette's own order, poles first (colorDeclarations, theme/color/declarations.ts), not by codepoint",
+			font: "a font slot is a stack, not a value; the next test holds the system stacks' order",
+		},
+	);
 
 	it("writes the system font stacks by codepoint", () => {
 		const layer = layerFor({ ...shippedDefaults(), fonts: [] }, "usedFonts", [

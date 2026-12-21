@@ -16,10 +16,10 @@ import {
 	compareRules,
 	compareVariantOrders,
 	type VariantOrder,
-	weightOrder,
 	widthOrder,
 } from "../../src/cascade/ordering.js";
 import { PROPERTY_GROUPS } from "../../src/cascade/property-groups.js";
+import { VARIANT_TIERS } from "../../src/cascade/variant-tiers.js";
 import { resolveVariantStack } from "../../src/cascade/variants.js";
 import { PREFIX_FAMILIES } from "../../src/cascade/variants/families.js";
 import { FIXED_VARIANTS } from "../../src/cascade/variants/fixed.js";
@@ -28,13 +28,13 @@ import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
 import {
 	cascadeKeyOf,
 	expectEmittedInOrder,
+	fixedOrderOf,
 	variantOrderOf,
-	weightOf,
-} from "../helpers/cascade.js";
-import { expectAscending } from "../helpers/order.js";
-import { rows } from "../helpers/rows.js";
-import { compileClasses } from "../helpers/rules.js";
-import { themeOf, withFixtures } from "../helpers/theme.js";
+} from "../helpers/engine/cascade.js";
+import { expectAscending } from "../helpers/kit/order.js";
+import { rows } from "../helpers/kit/rows.js";
+import { compileClasses } from "../helpers/engine/rules.js";
+import { themeOf, withFixtures } from "../helpers/engine/theme.js";
 
 /** The fixture scales: the breakpoints the variant stacks below name. */
 const theme = withFixtures(["scales"]);
@@ -43,8 +43,9 @@ const theme = withFixtures(["scales"]);
 const keyOf = (properties: string[], variants: string[] = [], activeTheme = theme): CascadeKey =>
 	cascadeKeyOf(properties, variants, activeTheme);
 
-/** Fixed variants, compared by weight. */
-const byWeight = (a: string, b: string): number => weightOf(a) - weightOf(b);
+/** Fixed variants, compared by their places in the table. */
+const byPlace = (a: string, b: string): number =>
+	compareVariantOrders(fixedOrderOf(a), fixedOrderOf(b));
 
 /** The group a property the table does not name takes. */
 const UNNAMED_GROUP = keyOf(["some-unknown-prop"]).group;
@@ -59,16 +60,36 @@ describe("variant weights", () => {
 	it("dark sits in the environment-media tier, above both width tiers", () => {
 		// `dark:` outweighs a breakpoint and a state alike, which is where
 		// Tailwind puts it. What has always mattered is only that it is not 0.
-		expect(Math.floor(weightOf("dark") / 100)).toBe(7);
-		expectAscending(["disabled", "motion-safe", "dark", "print"], byWeight);
+		expect(fixedOrderOf("dark")[0]).toBe(7);
+		expectAscending(["disabled", "motion-safe", "dark", "print"], byPlace);
 	});
 
-	it("every weight names a tier from 1 to 9, so no variant sorts with the unvarianted rules", () => {
-		// The order is `[tier, rank]`, read off a weight's digits: a weight below
-		// 100 would be tier 0, which is where a rule with no variant sorts.
-		for (const [name, { weight }] of Object.entries(FIXED_VARIANTS)) {
-			expect(Math.floor(weight / 100), name).toBeGreaterThanOrEqual(1);
-			expect(Math.floor(weight / 100), name).toBeLessThanOrEqual(9);
+	it("every fixed variant takes a tier from 1 to 9, so no variant sorts with the unvarianted rules", () => {
+		// The order is `[tier, rank]`, read off the table: tier 0 is where a rule
+		// with no variant sorts.
+		for (const name of Object.keys(FIXED_VARIANTS)) {
+			expect(fixedOrderOf(name)[0], name).toBeGreaterThanOrEqual(1);
+			expect(fixedOrderOf(name)[0], name).toBeLessThanOrEqual(9);
+		}
+	});
+
+	it("ranks every fixed variant and every weighing family's prefix in the table, and nothing else", () => {
+		// The table is the order, so a name in it that no variant answers to is a
+		// typo, and a variant the table leaves out has no place. A name ending in
+		// `-` is a family's prefix: the four `nth-` spellings are one family.
+		const ranked = VARIANT_TIERS.flatMap(({ ranks }) =>
+			typeof ranks === "string" ? [] : [...ranks],
+		);
+		expect(new Set(ranked).size, "a name ranked twice").toBe(ranked.length);
+		expect(VARIANT_TIERS[0].ranks, "tier 0 holds no variant").toEqual([]);
+		const fixed = ranked.filter((name) => !name.endsWith("-"));
+		expect([...fixed].sort()).toEqual(Object.keys(FIXED_VARIANTS).sort());
+		const prefixes = PREFIX_FAMILIES.map(({ prefix }) => prefix);
+		for (const name of ranked.filter((name) => name.endsWith("-"))) {
+			expect(
+				prefixes.some((prefix) => name.startsWith(prefix)),
+				name,
+			).toBe(true);
 		}
 	});
 
@@ -95,7 +116,7 @@ describe("variant weights", () => {
 			).toBe(true);
 		}
 		const orders = placed.map((variant) => variantOrderOf(variant, theme));
-		expectAscending([weightOrder(weightOf("inert")), ...orders], compareVariantOrders);
+		expectAscending([fixedOrderOf("inert"), ...orders], compareVariantOrders);
 		for (const [i, order] of orders.entries()) expect(order[0], placed[i]).toBe(3);
 	});
 

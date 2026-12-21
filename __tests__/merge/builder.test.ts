@@ -16,10 +16,10 @@ import {
 } from "../../src/merge/builder.js";
 import { createRi, ri } from "../../src/merge/index.js";
 import type { CompilationSnapshot } from "../../src/merge/snapshot.js";
-import { captureConsole } from "../helpers/console.js";
-import { codesOf } from "../helpers/diagnostics.js";
-import { freshImport } from "../helpers/modules.js";
-import { publishEmptyAfterEach } from "../helpers/merge.js";
+import { captureConsole } from "../helpers/kit/console.js";
+import { codesOf } from "../helpers/kit/diagnostics.js";
+import { freshImport } from "../helpers/fs/modules.js";
+import { publishEmptyAfterEach } from "../helpers/engine/merge.js";
 
 publishEmptyAfterEach();
 

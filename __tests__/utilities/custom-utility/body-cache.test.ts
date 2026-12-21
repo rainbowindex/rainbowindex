@@ -9,9 +9,9 @@ import { describe, expect, it, vi } from "vitest";
 import { parseRuleBody } from "../../../src/css/rule-body.js";
 import { createThemeSnapshot } from "../../../src/engine/theme-snapshot.js";
 import { parsedBody } from "../../../src/utilities/custom-index.js";
-import { spacing } from "../../helpers/emitted.js";
-import { declsOf, resolveClass } from "../../helpers/resolve.js";
-import { themeOf } from "../../helpers/theme.js";
+import { spacing } from "../../helpers/fixtures/emitted.js";
+import { declsOf, resolveClass } from "../../helpers/engine/resolve.js";
+import { themeOf } from "../../helpers/engine/theme.js";
 
 // The real parser, watched: custom-index.ts is its one caller in src/.
 vi.mock("../../../src/css/rule-body.js", async (importOriginal) => {

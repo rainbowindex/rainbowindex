@@ -8,7 +8,7 @@
 
 import type { FontSlot } from "../../src/fonts/model.js";
 import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
-import { fileFace, googleFace, googleSlot, localSlot } from "../helpers/fonts.js";
+import { fileFace, googleFace, googleSlot, localSlot } from "../helpers/engine/fonts.js";
 
 /** Inter in the `sans` slot, one variable face over 300–900. */
 export const VARIABLE_SANS = googleSlot({ face: googleFace({ weight: "300 900" }) });

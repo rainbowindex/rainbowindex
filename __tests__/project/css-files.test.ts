@@ -1,5 +1,5 @@
 /**
- * The stylesheets a project keeps on disk (src/project/css-files.ts): the walk
+ * The stylesheets a project keeps on disk (src/project/node/css-files.ts): the walk
  * over a real tree — `add`'s last-resort scan, and the Vite and unplugin
  * integrations reading the theme before a transform has run — and the entry
  * lookup every command and lint rule runs over it. Each case builds a real
@@ -11,17 +11,17 @@
 
 import { symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { entryWalkThrough } from "../../src/project/css-entry.js";
-import { entryFilesOnDisk, stylesheetsOnDisk } from "../../src/project/css-files.js";
+import { entryFilesOnDisk, stylesheetsOnDisk } from "../../src/project/node/css-files.js";
 import { walkStylesheets } from "../../src/project/folders.js";
-import { forgetProjects } from "../../src/project/project.js";
-import { type Hearing, hearing } from "../helpers/diagnostics.js";
-import { entryOnDisk, findCSSEntry } from "../helpers/entry.js";
-import { ADMIN_COLOR, BRAND_COLOR, BRAND_THEME, RADII } from "../helpers/fixture-css.js";
-import { memoryTree } from "../helpers/memory-tree.js";
-import { posixRelative } from "../helpers/paths.js";
-import { type ProjectFiles, rewrite, testProject, write } from "../helpers/test-project.js";
+import { createProjectShelf, type ProjectShelf } from "../../src/project/node/project.js";
+import { type Hearing, hearing } from "../helpers/kit/diagnostics.js";
+import { entryOnDisk, findCSSEntry } from "../helpers/engine/entry.js";
+import { ADMIN_COLOR, BRAND_COLOR, BRAND_THEME, RADII } from "../helpers/fixtures/fixture-css.js";
+import { memoryTree } from "../helpers/fs/memory-tree.js";
+import { posixRelative } from "../helpers/checkout/paths.js";
+import { type ProjectFiles, rewrite, testProject, write } from "../helpers/fs/test-project.js";
 
 /** A project of its own for the running test, holding `files`. */
 const project = (files: ProjectFiles = {}): string => testProject(files, { perTest: true });
@@ -183,15 +183,16 @@ describe("findCSSEntry — when the candidate paths do not settle the entry", ()
 	// what is here is what the lint lookup keeps, and when it reads again.
 	const GUESS = '@import "@/fonts.css";\nbody {\n\tmargin: 0;\n}\n';
 
-	/** The entry `findCSSEntry` answers for `root`, root-relative. */
-	const found = (root: string): string | null => rel(root, findCSSEntry(root));
+	/**
+	 * The entry `findCSSEntry` answers for `root`, root-relative, kept on the
+	 * process's shelf or on `shelf`. Each test's root is its own, so nothing
+	 * kept for one test answers another.
+	 */
+	const found = (root: string, shelf?: ProjectShelf): string | null =>
+		rel(root, findCSSEntry(root, shelf));
 
 	/** The entry `entryOnDisk` answers, which keeps nothing between calls. */
 	const resolved = (root: string): string | null => rel(root, entryOnDisk(root).value);
-
-	afterEach(() => {
-		forgetProjects();
-	});
 
 	it("keeps the guess when the walk finds none", () => {
 		const root = project({ "src/index.css": GUESS });
@@ -216,9 +217,8 @@ describe("findCSSEntry — when the candidate paths do not settle the entry", ()
 		expect(findCSSEntry(root)).toBeNull();
 		write(root, "lib/styles/main.css", BRAND_COLOR);
 		expect(findCSSEntry(root), "the kept walk rests on no file").toBeNull();
-		// What a new process would read: the walk kept for the root is gone.
-		forgetProjects();
-		expect(found(root)).toBe("lib/styles/main.css");
+		// What a new process would read: a shelf with no walk kept for the root.
+		expect(found(root, createProjectShelf())).toBe("lib/styles/main.css");
 	});
 
 	// When both stages only guess, the candidate path's guess is the answer: a

@@ -12,21 +12,16 @@
  * emit: a slot added to a family has its group once this runs, and
  * `__tests__/core/generated.test.ts` fails until it has.
  *
- * The surface read is the claim tables' (lib/claims.mjs): every class the probe
- * theme enumerates and every root's probes, each also at an alpha, signed and
- * unsigned.
+ * The surface read is the engine's probe surface (utilities/probe.ts) under the
+ * claim tables' theme (lib/claims.mjs): every class the probe theme enumerates
+ * and every root's probes, each also at an alpha, signed and unsigned, and
+ * every declaration each emits, a nested block's included.
  */
 
-import { DISCARD } from "../src/report.js";
-import { enumerateClassNames } from "../src/utilities/enumerate.js";
-import { PREFIX_DISPATCH, resolveUtility } from "../src/utilities/index.js";
-import { parseUtility } from "../src/utilities/parser.js";
-import { probeTheme, rootProbes } from "./lib/claims.mjs";
+import { declarationsOf, probeSurface } from "../src/utilities/probe.js";
+import { probeTheme } from "./lib/claims.mjs";
 import { command, moduleDoc } from "./lib/generated.mjs";
 import { compareCodeUnits } from "./lib/text.mjs";
-
-/** @typedef {import("../src/utilities/result.js").CSSDeclaration} CSSDeclaration */
-/** @typedef {import("../src/utilities/result.js").UtilityNestedBlock} UtilityNestedBlock */
 
 /** A `var()` and the custom property it reads. */
 const VAR_RE = /var\(\s*(--[\w-]+)/g;
@@ -40,39 +35,18 @@ const VAR_RE = /var\(\s*(--[\w-]+)/g;
  */
 function deriveSlotReaders() {
 	const theme = probeTheme();
-	const names = new Set(
-		enumerateClassNames(theme)
-			.classes.filter((entry) => entry.kind !== "custom")
-			.map((entry) => entry.name),
-	);
-	for (const root of PREFIX_DISPATCH.keys()) for (const name of rootProbes(root)) names.add(name);
-	// Each at an alpha too: a shadow size's `/20` writes its family's alpha slot,
-	// which only the colour that multiplies by it reads (`shadow-md/20`).
-	for (const name of [...names]) names.add(`${name}/50`);
-
 	/** @type {Set<string>} */
 	const written = new Set();
 	/** @type {Map<string, Set<string>>} */
 	const readBy = new Map();
-	/**
-	 * @param {readonly CSSDeclaration[]} declarations
-	 * @param {readonly UtilityNestedBlock[]} nested
-	 */
-	const visit = (declarations, nested) => {
-		for (const { property, value } of declarations) {
+	for (const name of probeSurface(theme, { alphas: true, signed: true })) {
+		for (const { property, value } of declarationsOf(theme, name, { nested: true }) ?? []) {
 			if (property.startsWith("--ri-")) written.add(property);
 			for (const [, slot] of value.matchAll(VAR_RE)) {
 				const readers = readBy.get(slot) ?? new Set();
 				readers.add(property);
 				readBy.set(slot, readers);
 			}
-		}
-		for (const block of nested) visit(block.declarations, block.nested);
-	};
-	for (const name of names) {
-		for (const signed of [name, `-${name}`]) {
-			const result = resolveUtility(parseUtility(signed), theme, DISCARD);
-			if (result) visit(result.declarations, result.nested);
 		}
 	}
 

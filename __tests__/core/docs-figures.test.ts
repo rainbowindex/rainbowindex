@@ -20,11 +20,11 @@ import { describe, expect, it } from "vitest";
 import { sectionOf, tableRows } from "../../scripts/lib/docs.mjs";
 import { diagnosticRows } from "../../scripts/lib/diagnostics-reference.mjs";
 import { editorCapabilities } from "../../src/entries/editor.js";
-import { FLAT_SCALES } from "../../src/theme/scales.js";
+import { shippedScaleTokens } from "../../src/directives/scales.js";
 import { type ClassEnumeration, enumerateClassNames } from "../../src/utilities/enumerate.js";
-import { underSrc } from "../helpers/module-graph.js";
-import { readRepoFile, repoFiles, sourceFiles } from "../helpers/repo.js";
-import { shippedDefaults } from "../helpers/theme.js";
+import { underSrc } from "../helpers/checkout/module-graph.js";
+import { readRepoFile, repoFiles, sourceFiles } from "../helpers/checkout/repo.js";
+import { shippedDefaults } from "../helpers/engine/theme.js";
 
 const EDITOR_API = readRepoFile("docs/editor-api.md");
 const README = readRepoFile("README.md");
@@ -39,27 +39,6 @@ const enumeration = (): ClassEnumeration => (enumerated ??= enumerateClassNames(
 
 /** The `n%` band the documented class counts are allowed to lag the real ones by. */
 const TOLERANCE = 0.05;
-
-/**
- * How many scales a theme with no directives holds a value in: each flat scale
- * (`FLAT_SCALES`), the spacing base, the palette, and the other scales a
- * directive fills.
- */
-function shippedScales(): number {
-	const theme = shippedDefaults();
-	const scales: object[] = [
-		...Object.values(FLAT_SCALES).map(({ field }) => theme[field]),
-		theme.spacing,
-		theme.colors,
-		theme.text,
-		theme.weights,
-		theme.animations,
-		theme.radii,
-		theme.fluidRanges,
-		theme.fonts,
-	];
-	return scales.filter((scale) => Object.keys(scale).length > 0).length;
-}
 
 /** The names of the capability table — the one whose header starts `| Capability |` — in order. */
 const documentedCapabilities = (markdown: string): string[] =>
@@ -218,7 +197,7 @@ describe("the scales a fresh project ships", () => {
 			markdown,
 			/ships (\d+) scales\b/,
 			1,
-			shippedScales(),
+			shippedScaleTokens().size,
 			`${page} scale count`,
 			0,
 		);

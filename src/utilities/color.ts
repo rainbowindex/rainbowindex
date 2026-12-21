@@ -10,7 +10,6 @@ import {
 	colorToken,
 	colorVariable,
 	colorVariables,
-	POLES,
 } from "../theme/color/colors.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
 import { isBracketed } from "../vocabulary/grammar.js";
@@ -20,6 +19,7 @@ import { type Lands, land } from "./build.js";
 import { type UtilityContext, type UtilityResolver, wholeCSS } from "./context.js";
 import { single, under, type UtilityResult } from "./result.js";
 import { readAlphaModifier } from "./modifier.js";
+import { isOwnKey } from "../records.js";
 
 // ---------------------------------------------------------------------------
 // Color resolution
@@ -39,9 +39,8 @@ import { readAlphaModifier } from "./modifier.js";
  */
 function applyAlpha(color: string, alpha: string | null, theme: ResolvedTheme): string | null {
 	if (alpha === null) return color;
-	const result = readAlphaModifier(alpha, theme);
-	if (result === null) return null;
-	return mixColorAlpha(color, result);
+	const percent = readAlphaModifier(alpha, theme);
+	return percent === null ? null : mixColorAlpha(color, percent);
 }
 
 /**
@@ -57,32 +56,24 @@ function baseColor(ctx: UtilityContext, own: OwnValue): string | null {
 		return arbitraryRole(parts, own) === "color" ? css : null;
 	}
 
-	// A builtin colour is inlined, and a pole reads its variable, whatever the
-	// palette holds.
-	if (Object.hasOwn(BUILTIN_COLORS, base)) {
-		return BUILTIN_COLORS[base as keyof typeof BUILTIN_COLORS];
+	// A builtin colour is inlined, whatever the palette holds.
+	if (isOwnKey(BUILTIN_COLORS, base)) {
+		return BUILTIN_COLORS[base];
 	}
-	if (Object.hasOwn(POLES, base)) return colorVariable(base);
 
 	// A name the theme writes a variable for reads it, by what `--color-<name>`
-	// holds (`colorToken`): an entry of its own, or a stop of a ramp
-	// (`red-500`), whose stop is the grammar the merge reads too. A ramp writes
-	// only its stops, and an alias whose chain ends nowhere writes nothing, so
-	// neither is a colour bare.
+	// holds (`colorToken`): an entry of its own, a stop of a ramp (`red-500`),
+	// whose stop is the grammar the merge reads too, or a pole, which every
+	// theme writes whatever its palette holds. A ramp writes only its stops, and
+	// an alias whose chain ends nowhere writes nothing, so neither is a colour
+	// bare.
 	if (colorToken(theme.colors, base) !== null) return colorVariable(base);
 
-	// A keyword (transparent, currentColor, inherit), or an alias ending on one,
-	// has no variable, and is inlined.
+	// A keyword entry (`transparent`, `currentColor`, `inherit`) has no
+	// variable, and is inlined. An alias ending on one has a variable of its
+	// own, which holds the keyword, so `colorToken` has answered it.
 	const written = colorVariables(theme.colors, base);
-	return written?.shape === "inline" && written.target.type === "keyword"
-		? written.target.value
-		: null;
-}
-
-/** The CSS colour a class's value names, with its `/modifier` applied, or null. */
-function resolveColor(ctx: UtilityContext, own: OwnValue): string | null {
-	const color = baseColor(ctx, own);
-	return color === null ? null : applyAlpha(color, ctx.modifier, ctx.theme);
+	return written?.shape === "inline" ? written.target.value : null;
 }
 
 /**
@@ -130,7 +121,8 @@ export interface ColorTarget {
 export function colorInto({ property, own, under: selector }: ColorTarget): UtilityResolver {
 	return (ctx) => {
 		if (!ctx.value) return null;
-		const resolved = resolveColor(ctx, own);
+		const color = baseColor(ctx, own);
+		const resolved = color === null ? null : applyAlpha(color, ctx.modifier, ctx.theme);
 		if (resolved === null) return null;
 		const result = land(property, resolved);
 		return selector === undefined ? result : under(selector, result);

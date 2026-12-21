@@ -17,17 +17,16 @@
 import { readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { Linter } from "eslint";
-import { afterAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createEditorSession } from "../../src/entries/editor.js";
 import plugin from "../../src/entries/eslint.js";
-import { forgetProjects } from "../../src/project/project.js";
 import { createNodeImportResolver } from "../../src/entries/index.js";
-import { type Hit, holdRule } from "../helpers/policy.js";
-import { importsOf } from "../helpers/imports.js";
-import { publishedNames, readRepoFile } from "../helpers/repo.js";
-import { spanned } from "../helpers/spans.js";
-import { entry, testProject } from "../helpers/test-project.js";
-import { CLASS_CHECK_CASES, type ClassCheckCase } from "../helpers/class-check-cases.js";
+import { type Hit, holdRule } from "../helpers/checkout/policy.js";
+import { importsOf } from "../helpers/checkout/imports.js";
+import { publishedNames, readRepoFile } from "../helpers/checkout/repo.js";
+import { spanned } from "../helpers/kit/spans.js";
+import { entry, testProject } from "../helpers/fs/test-project.js";
+import { CLASS_CHECK_CASES, type ClassCheckCase } from "../helpers/fixtures/class-check-cases.js";
 
 const ENTRY = "index.css";
 const MARKUP = "src/view.jsx";
@@ -107,8 +106,6 @@ function expectedOf({ problems, conflicts }: ClassCheckCase): string[] {
 }
 
 describe("the lint rules and the editor entry give one answer", () => {
-	afterAll(() => forgetProjects());
-
 	const answered: ReadonlyArray<ClassCheckCase & Answers> = CLASS_CHECK_CASES.map((c) => {
 		const root = testProject({ [ENTRY]: entry(c.entry), ...c.files });
 		const source = `export const View = () => <div className="${c.classes}" />;\n`;
@@ -145,7 +142,7 @@ describe("the lint rules and the editor entry give one answer", () => {
  */
 const HOST_PLUMBING = [
 	{
-		where: "integrations/lint/theme.ts → project/project.js",
+		where: "integrations/lint/theme.ts → project/node/project.js",
 		why: "the Node host's file access: the project read from disk and kept while its files keep their stamps",
 	},
 	{

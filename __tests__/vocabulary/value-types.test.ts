@@ -19,12 +19,12 @@
 import { describe, expect, it, test } from "vitest";
 import { ARBITRARY_TYPE_HINTS } from "../../src/vocabulary/arbitrary.js";
 import type { NON_COLOR_TYPES } from "../../src/vocabulary/value-types.js";
-import { cssWarnings } from "../helpers/css-parse.js";
-import { riFor } from "../helpers/merge.js";
-import { declsOf, resolveClass } from "../helpers/resolve.js";
-import { emits, emitted } from "../helpers/rows.js";
-import { presetTheme } from "../helpers/shipped-styles.js";
-import { themeOf } from "../helpers/theme.js";
+import { cssWarnings } from "../helpers/kit/css-parse.js";
+import { riFor } from "../helpers/engine/merge.js";
+import { declsOf, resolveClass } from "../helpers/engine/resolve.js";
+import { emits, emitted } from "../helpers/engine/emits.js";
+import { presetTheme } from "../helpers/engine/shipped-styles.js";
+import { themeOf } from "../helpers/engine/theme.js";
 import {
 	type Reading,
 	TAILWIND_READS,

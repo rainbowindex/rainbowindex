@@ -13,8 +13,8 @@
 import { existsSync } from "node:fs";
 import { posix } from "node:path";
 import { describe, expect, it } from "vitest";
-import { holdKnown } from "../helpers/policy.js";
-import { readRepoJSON, readRepoYAML, repoFiles, repoPath } from "../helpers/repo.js";
+import { holdKnown } from "../helpers/checkout/policy.js";
+import { readRepoJSON, readRepoYAML, repoFiles, repoPath } from "../helpers/checkout/repo.js";
 
 interface Manifest {
 	name: string;

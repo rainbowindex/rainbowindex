@@ -12,10 +12,10 @@
 import { describe, expect, it } from "vitest";
 import { extractDirectives, MAX_DIRECTIVE_INPUT_SIZE } from "../../src/directives/extract.js";
 import { stripRIDirectives } from "../../src/directives/strip.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { codesOf, hearing, withCode } from "../helpers/diagnostics.js";
-import { readTheme, themeOf } from "../helpers/theme.js";
-import { spanned } from "../helpers/spans.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { codesOf, hearing, withCode } from "../helpers/kit/diagnostics.js";
+import { readTheme, themeOf } from "../helpers/engine/theme.js";
+import { spanned } from "../helpers/kit/spans.js";
 import { ownEntries } from "./kit.js";
 
 /** What the parser extracts from `css`, and every diagnostic it reported, in order. */
@@ -374,7 +374,7 @@ describe("a directive nested in a block at-rule", () => {
 	it("is reported once per at-rule, each with its own span, whatever its text", () => {
 		// Two at-rules on one line raise the same RI-1036 text. The parser hands
 		// each its own span, and the sink keeps both: one sentence at two places is
-		// two problems (`placeKey`), so an editor marks each at-rule.
+		// two problems (`Problems`), so an editor marks each at-rule.
 		const css = "@media (x) { @spacing { base: 1rem; } @spacing { base: 2rem; } }";
 		const { diagnostics } = extracted(css);
 		expect(diagnostics).toHaveLength(2);

@@ -8,10 +8,10 @@
 
 import { describe, expect, it } from "vitest";
 import { DIFFERENCES } from "../../scripts/preset/differences.mjs";
-import { presetTheme } from "../helpers/shipped-styles.js";
-import { compileClasses } from "../helpers/rules.js";
-import { entry } from "../helpers/test-project.js";
-import { themeOf } from "../helpers/theme.js";
+import { presetTheme } from "../helpers/engine/shipped-styles.js";
+import { compileClasses } from "../helpers/engine/rules.js";
+import { entry } from "../helpers/fs/test-project.js";
+import { themeOf } from "../helpers/engine/theme.js";
 
 describe("each difference from Tailwind the preset's header lists", () => {
 	for (const { says, examples } of DIFFERENCES) {

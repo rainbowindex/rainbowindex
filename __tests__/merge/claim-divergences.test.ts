@@ -12,6 +12,10 @@
  * fails as soon as its shape stops matching, so closing either one deletes its
  * row instead of leaving a stale comment behind.
  *
+ * Which project utility answers a class is not one of them: the engine and
+ * `ri()` read one matcher (vocabulary/custom-match.ts), and the shapes a copy of
+ * it once answered differently are pinned below as agreements.
+ *
  * A third was reported and does not exist: a custom functional root over one of
  * the NAMES_WITH_NO_NEGATIVE value forms (`@utility order-*` with
  * `-order-first`) was thought to emit the custom body while claiming nothing.
@@ -30,10 +34,10 @@
 import { describe, expect, test } from "vitest";
 import { NAMES_WITH_NO_NEGATIVE } from "../../src/merge/claim-tables.js";
 import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
-import { claimsFor } from "../helpers/merge.js";
-import { rows } from "../helpers/rows.js";
-import { presetTheme } from "../helpers/shipped-styles.js";
-import { readTheme } from "../helpers/theme.js";
+import { claimsFor } from "../helpers/engine/merge.js";
+import { rows } from "../helpers/kit/rows.js";
+import { presetTheme } from "../helpers/engine/shipped-styles.js";
+import { readTheme } from "../helpers/engine/theme.js";
 import { phantomClaim, readClass } from "./claim-reading.js";
 
 /**
@@ -87,6 +91,29 @@ describe("known engine ↔ ri() divergences", () => {
 		// divergence is closed and the row has to go.
 		expect(claims).not.toEqual(emits);
 	});
+});
+
+describe("which project utility answers a class, read the same on both sides", () => {
+	// Each once answered differently: `ri()` kept a copy of the engine's matcher,
+	// which stripped a `/modifier` before it asked the roots, and let a root take
+	// an empty value.
+	rows<readonly [css: string, cls: string, emits: readonly string[]]>(
+		{
+			"a modifier-shaped value under a root, beside a static of its base": [
+				"@utility ratio-* { aspect-ratio: var(--value); }\n@utility ratio-16 { width: 16px; }",
+				"ratio-16/9",
+				["aspect-ratio"],
+			],
+			"a root's name and its hyphen, with no value": [
+				"@utility glow-* { box-shadow: 0 0 var(--value) red; }",
+				"glow-",
+				[],
+			],
+		},
+		(_name, [css, cls, emits]) => {
+			expect(readClass(cls, replacing(css))).toEqual({ emits, claims: emits });
+		},
+	);
 });
 
 test("a custom body of nothing but custom properties claims what it declares", () => {

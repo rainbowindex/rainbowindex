@@ -20,10 +20,8 @@
 import { topLevelCSSWords } from "../css/top-level.js";
 import {
 	type Comments,
-	type Entry,
 	foundOf,
 	type HandedBack,
-	handBack,
 	isClear,
 	mergeComments,
 	NO_COMMENTS,
@@ -34,93 +32,14 @@ import {
 	type Theme,
 	type ThemeBlock,
 	type ThemeDeclaration,
-	valueAsWritten,
 } from "./model.js";
 import { saidOfEntry } from "./oracle.js";
 import { BUILT_IN_CLEARS, SHIPPED_SCALES, tokensAClearRemoves } from "./preset-scales.js";
 import { printKeyframes } from "./print.js";
-import { type ShadowKey, shadowDeclarations } from "./shadows.js";
+import { bucketFor, drop, placeValue, setEntry, setRoot } from "./placement.js";
 import { removeStatement } from "./statements.js";
 import { type ManualStep, type ManualStepKind, manualStep } from "./steps.js";
 import { readThemeBody, type Target, target } from "./theme.js";
-
-/**
- * `declaration` as an entry, after the comments of the `earlier` one it
- * replaces: last wins, and no comment is lost.
- */
-function entryOf(declaration: ThemeDeclaration, block: number, earlier: Entry | undefined): Entry {
-	const origin = {
-		found: foundOf(declaration),
-		comments:
-			earlier === undefined
-				? declaration.comments
-				: mergeComments(earlier.comments, declaration.comments),
-		block,
-	};
-	return isClear(declaration)
-		? { kind: "removal", value: "initial", nested: null, ...origin }
-		: { kind: "defined", value: declaration.value, nested: null, ...origin };
-}
-
-/** Set `token` in `bucket` to `declaration`'s entry, after the one it replaces. */
-function setEntry(
-	bucket: Map<string, Entry>,
-	token: string,
-	declaration: ThemeDeclaration,
-	block: number,
-): void {
-	bucket.set(token, entryOf(declaration, block, bucket.get(token)));
-}
-
-/** The directive's entries in the theme being read, created on first use. */
-function bucketFor({ theme }: Reading, directive: string): Map<string, Entry> {
-	let bucket = theme.directives.get(directive);
-	if (bucket === undefined) {
-		bucket = new Map();
-		theme.directives.set(directive, bucket);
-	}
-	return bucket;
-}
-
-/** Give a declaration that lands in no entry's comments back to its block, which keeps them where it was. */
-function drop(reading: Reading, declaration: ThemeDeclaration, block: number): void {
-	reading.handedBack.push(handBack(declaration.comments, block));
-}
-
-/**
- * A shadow size, as its `@utility`. A value the family's arbitrary form cannot
- * carry is a utility to write by hand.
- */
-function setUtility(
-	reading: Reading,
-	declaration: ThemeDeclaration,
-	{ family, utility }: ShadowKey,
-	block: number,
-): void {
-	const declarations = shadowDeclarations(family, declaration.value);
-	if (declarations === null) {
-		reading.steps.push(manualStep("theme/shadow-value", foundOf(declaration), family, utility));
-		drop(reading, declaration, block);
-		return;
-	}
-	const { utilities } = reading.theme;
-	const entry = entryOf(declaration, block, utilities.get(utility)?.entry);
-	utilities.set(utility, { family, declarations, entry });
-}
-
-/**
- * A declaration carried into `:root`, where it stays a real custom property: the
- * one place `!important` means here what it meant under Tailwind.
- */
-function setRoot(reading: Reading, declaration: ThemeDeclaration, block: number): void {
-	const { property, comments } = declaration;
-	setEntry(
-		reading.theme.root,
-		property,
-		{ property, value: valueAsWritten(declaration), comments },
-		block,
-	);
-}
 
 /**
  * The step `declaration` reports when it clears something this compiler builds
@@ -269,8 +188,7 @@ interface Placement<K extends Target["kind"]> {
  */
 const PLACEMENTS: { readonly [K in Target["kind"]]: Placement<K> } = {
 	entry: {
-		home: (reading, declaration, { directive, token }, block) =>
-			setEntry(bucketFor(reading, directive), token, declaration, block),
+		home: placeValue,
 		onClear: (reading, declaration, target, block) => {
 			const builtIn = builtInClear(declaration);
 			if (builtIn === undefined) {
@@ -281,13 +199,10 @@ const PLACEMENTS: { readonly [K in Target["kind"]]: Placement<K> } = {
 			drop(reading, declaration, block);
 		},
 	},
-	root: { home: (reading, declaration, _, block) => setRoot(reading, declaration, block) },
-	modifier: {
-		home: (reading, declaration, target, block) =>
-			reading.theme.modifiers.push({ ...target, declaration, block }),
-	},
+	root: { home: placeValue },
+	modifier: { home: placeValue },
 	utility: {
-		home: setUtility,
+		home: placeValue,
 		onClear: (reading, declaration, { family }, block) => {
 			reading.steps.push(manualStep("clear/shadow-family", foundOf(declaration), family));
 			drop(reading, declaration, block);

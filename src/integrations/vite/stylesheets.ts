@@ -5,10 +5,10 @@
  */
 
 import { readFile } from "node:fs/promises";
-import { displayPath } from "../../cli/paths.js";
+import { displayPath } from "../../display-path.js";
 import { diagnostic } from "../../diagnostics.js";
 import { hasRIActivation } from "../../directives/activation.js";
-import { stylesheetsOnDisk } from "../../project/css-files.js";
+import { stylesheetsOnDisk } from "../../project/node/css-files.js";
 import type { Report, ReportOf } from "../../report.js";
 import { compareCodeUnits } from "../../text.js";
 

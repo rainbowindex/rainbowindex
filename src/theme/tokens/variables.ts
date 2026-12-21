@@ -29,18 +29,8 @@ import {
 	themeSlots,
 } from "../../fonts/model.js";
 import { compareCodeUnits } from "../../text.js";
-import { colorDeclarations } from "../color/declarations.js";
-import { resolveColorToken } from "../color/color-value.js";
-import { swatchOf } from "../color/swatch.js";
 import type { ReadonlyTokenUsage } from "./token-refs.js";
-import {
-	COLOR_PREFIX,
-	colorProperty,
-	colorToken,
-	colorVariableShape,
-	POLES,
-} from "../color/colors.js";
-import { REFERENCE_STOPS } from "../color/ramp.js";
+import { COLOR_VARIABLES } from "../color/variables.js";
 import type { ResolvedTheme } from "../resolved-theme.js";
 import {
 	type DesignTokenType,
@@ -48,6 +38,13 @@ import {
 	type FlatScaleDirective,
 	scaleRecord,
 } from "../scales.js";
+import {
+	ANIMATE_PREFIX,
+	SPACING_PROPERTY,
+	TEXT_LEADING_SUFFIX,
+	TEXT_PREFIX,
+	variableOf,
+} from "./names.js";
 
 /** One variable a family writes. */
 export interface ThemeVariable<Value extends string | null = string | null> {
@@ -175,17 +172,6 @@ function stated(
 	};
 }
 
-/** `--<prefix>-<token>`, filed in the token tree under `token`. */
-function variableOf<Value extends string | null>(
-	prefix: string,
-	token: string,
-	value: Value,
-	type: DesignTokenType | null,
-	suffix = "",
-): ThemeVariable<Value> {
-	return { token, name: `--${prefix}-${token}${suffix}`, value, path: [`${token}${suffix}`], type };
-}
-
 /** A token family whose variables hold one theme record's values as written. */
 function tokens(
 	prefix: string,
@@ -209,9 +195,6 @@ function scale(directive: FlatScaleDirective): ThemeVariableFamily {
 	return tokens(directive, { demand: usage }, tokenType, (theme) => scaleRecord(theme, directive));
 }
 
-/** What a reference may add after a text size's name and still read the size. */
-const TEXT_LEADING_SUFFIX = "-leading";
-
 /** The family bounds the fluid utilities read through the global one, each's family and end. */
 const FLUID_FAMILY_BOUNDS: ReadonlyMap<string, readonly [FluidFamily, FluidEnd]> = new Map(
 	FLUID_FAMILIES.flatMap((family) =>
@@ -228,12 +211,12 @@ const FLUID_FAMILY_BOUNDS: ReadonlyMap<string, readonly [FluidFamily, FluidEnd]>
  */
 export const THEME_VARIABLES: readonly ThemeVariableFamily[] = [
 	stated({
-		prefix: "spacing",
+		prefix: SPACING_PROPERTY.slice(2),
 		write: "setting",
 		variables: (theme) => [
 			{
 				token: "spacing",
-				name: "--spacing",
+				name: SPACING_PROPERTY,
 				value: theme.spacing.base,
 				path: [],
 				type: "dimension",
@@ -264,54 +247,22 @@ export const THEME_VARIABLES: readonly ThemeVariableFamily[] = [
 				: { reference: fluidBoundExpr(...bound), literal };
 		},
 	}),
-	{
-		// The poles, then each entry by its shape: a ramp's canonical
-		// stops, or its one variable, or nothing for a keyword, which is inlined
-		// at every use. Every other stop 1–999 of a ramp is a variable the token
-		// layer writes when a stylesheet reads it.
-		// A variable's token is its whole colour token, `brand-500` for a stop, as
-		// `usedColorNames` records it; the stops a ramp writes are split off it.
-		prefix: COLOR_PREFIX,
-		write: { demand: "usedColorNames" },
-		variables: (theme) => [
-			...Object.keys(POLES).map((token) => variableOf(COLOR_PREFIX, token, null, "color")),
-			...Object.keys(theme.colors).flatMap((token) => {
-				const shape = colorVariableShape(theme.colors, token);
-				if (shape === "stops") {
-					return REFERENCE_STOPS.map((stop) => ({
-						token: `${token}-${stop}`,
-						name: colorProperty(`${token}-${stop}`),
-						value: null,
-						path: [token, String(stop)],
-						type: "color" as const,
-					}));
-				}
-				return shape === "single" ? [variableOf(COLOR_PREFIX, token, null, "color")] : [];
-			}),
-		],
-		beyond: (theme, name) =>
-			colorToken(theme.colors, name.slice(colorProperty("").length))?.kind === "stop"
-				? { reference: `var(${name})`, literal: null }
-				: undefined,
-		declarations: (theme, demand) =>
-			colorDeclarations(theme.colors, theme.darkConfig, demand.usedColorNames),
-		tokenValue: (theme, { token }) => colorTokenValue(theme, token),
-	},
+	COLOR_VARIABLES,
 	stated({
 		// Two variables per size: the size, and the line height that goes with it,
 		// a number or a length.
-		prefix: "text",
+		prefix: TEXT_PREFIX,
 		write: { demand: "usedTextSizes" },
 		suffixes: [TEXT_LEADING_SUFFIX],
 		variables: (theme) =>
 			Object.entries(theme.text).flatMap(([token, { fontSize, lineHeight }]) => [
-				variableOf("text", token, fontSize, "dimension"),
+				variableOf(TEXT_PREFIX, token, fontSize, "dimension"),
 				variableOf(
-					"text",
+					TEXT_PREFIX,
 					token,
 					lineHeight,
 					readNumber(lineHeight) === null ? "dimension" : "number",
-					TEXT_LEADING_SUFFIX,
+					{ suffix: TEXT_LEADING_SUFFIX },
 				),
 			]),
 	}),
@@ -343,7 +294,7 @@ export const THEME_VARIABLES: readonly ThemeVariableFamily[] = [
 	},
 	scale("shadow"),
 	tokens("rounded", "all", "dimension", (theme) => scaleRecord(theme, "rounded")),
-	tokens("animate", { demand: "usedAnimations" }, null, (theme) =>
+	tokens(ANIMATE_PREFIX, { demand: "usedAnimations" }, null, (theme) =>
 		Object.fromEntries(
 			Object.entries(theme.animations).map(([name, animation]) => [name, animation.shorthand]),
 		),
@@ -358,16 +309,3 @@ export const THEME_VARIABLES: readonly ThemeVariableFamily[] = [
 	scale("z"),
 	scale("opacity"),
 ];
-
-/**
- * A colour's value in `tokens.json`: the light form of what its variable
- * holds ({@link resolveColorToken}), in sRGB hex, not the authored `oklch()`,
- * because the file is read by design tools and hex is the one colour spelling
- * all of them parse. A colour with no hex form — a `color-mix()`, a named
- * colour, a `var()` — is the CSS it is written as. Undefined where no swatch
- * resolves, which leaves the token out.
- */
-function colorTokenValue(theme: ResolvedTheme, token: string): string | undefined {
-	const swatch = swatchOf(resolveColorToken(theme.colors, token), theme.darkConfig);
-	return swatch === null ? undefined : (swatch.light.hex ?? swatch.light.css);
-}

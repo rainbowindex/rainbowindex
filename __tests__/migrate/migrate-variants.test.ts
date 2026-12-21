@@ -8,8 +8,8 @@ import { describe, expect, test } from "vitest";
 import { detectTailwind } from "../../src/migrate/detect.js";
 import { buildReport } from "../../src/migrate/report.js";
 import type { ManualStepKind } from "../../src/migrate/steps.js";
-import { entry } from "../helpers/test-project.js";
-import { occurrences } from "../helpers/text.js";
+import { entry } from "../helpers/fs/test-project.js";
+import { occurrences } from "../helpers/kit/text.js";
 import { compiled, expectMigrated, expectSteps, migrate } from "./helpers.js";
 
 describe("a custom variant", () => {

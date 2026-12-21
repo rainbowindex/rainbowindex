@@ -9,7 +9,7 @@
  * "pl-physical-4"     → { variants: [], utility: "pl", value: "4", physical: true }
  */
 
-import { bracketClose, CSS_VAR_NAME_SRC } from "../vocabulary/grammar.js";
+import { arbitraryOpener, bracketClose, CSS_VAR_NAME_SRC } from "../vocabulary/grammar.js";
 import { classParts, cutUtility } from "../vocabulary/class-parts.js";
 import { longestRoot } from "../vocabulary/roots.js";
 import { arbitraryParts, classArbitraryValue, withoutHint } from "../vocabulary/arbitrary.js";
@@ -35,7 +35,7 @@ type ReadName = Pick<ParsedUtility, "utility" | "value" | "parts">;
 function readArbitraryValue(written: string): Pick<ReadName, "value" | "parts"> | null {
 	const parts = arbitraryParts(written);
 	if (parts === null) return null;
-	if (written[0] === "[") {
+	if (arbitraryOpener(written) === "[") {
 		const whole = parts.modifier === null && bracketClose(written, 0) === written.length - 1;
 		return whole ? { value: `[${parts.written}]`, parts } : null;
 	}
@@ -52,7 +52,8 @@ function readArbitraryValue(written: string): Pick<ReadName, "value" | "parts"> 
  * (`[13px]`, `-[13px]`) is no utility and a value, so it stays whole.
  */
 function readName(name: string): ReadName {
-	if (WHOLE_NAMES.has(name) || name[0] === "[") return { utility: name, value: null, parts: null };
+	if (WHOLE_NAMES.has(name) || arbitraryOpener(name) === "[")
+		return { utility: name, value: null, parts: null };
 	const written = classArbitraryValue(name);
 	if (written !== null) {
 		const utility = name.slice(0, name.length - written.length - 1);

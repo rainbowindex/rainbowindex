@@ -14,9 +14,9 @@
 import { describe, expect, it } from "vitest";
 import { diagnosticRows } from "../../scripts/lib/diagnostics-reference.mjs";
 import { severityForCode } from "../../src/diagnostics.js";
-import { literalsOf } from "../helpers/module-source.js";
-import { holdKnown } from "../helpers/policy.js";
-import { readRepoFile, sourceFiles } from "../helpers/repo.js";
+import { literalsOf } from "../helpers/checkout/module-source.js";
+import { holdKnown } from "../helpers/checkout/policy.js";
+import { readRepoFile, sourceFiles } from "../helpers/checkout/repo.js";
 
 const DIAGNOSTICS = readRepoFile("docs/diagnostics.md");
 
@@ -47,7 +47,7 @@ describe("docs/diagnostics.md publishes every RI-NNNN code, and only those", () 
 	it("reads codes from what code writes", () => {
 		// A reader that found nothing would pass both rules below. The variant
 		// expander hands RI-1407 to `diagnostic()` as a string; that a comment
-		// spells nothing is the reader's own suite's (helpers/module-source.ts).
+		// spells nothing is the reader's own suite's (helpers/checkout/module-source.ts).
 		holdKnown(emitted, ["RI-1407"]);
 	});
 

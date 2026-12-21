@@ -6,8 +6,8 @@
 import { describe, expect, test } from "vitest";
 import { listThemeTokens } from "../../src/editor/tokens.js";
 import { REFERENCE_STOPS } from "../../src/theme/color/ramp.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { themeOf } from "../helpers/theme.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { themeOf } from "../helpers/engine/theme.js";
 
 const theme = themeOf(`${BRAND_COLOR}
 @text { lg: 1.25rem, 1.4; }

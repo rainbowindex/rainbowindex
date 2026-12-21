@@ -22,6 +22,7 @@ import { readNumber } from "../../css/numbers.js";
 import { VALUE_TEXT } from "../../css/lexer.js";
 import { splitTopLevel } from "../../css/top-level.js";
 import { balancedCalls, rewriteCalls } from "../../css/calls.js";
+import { spacingSteps } from "./names.js";
 
 /** A call that triggers CSS function compilation. */
 const CSS_FUNCTION_RE = /--(?:alpha|spacing|theme)\(/;
@@ -80,7 +81,7 @@ function compileSpacing(value: string): string {
 	return rewriteCalls(value, "--spacing", ({ inner }) => {
 		const number = readNumber(inner);
 		if (number === null) return null;
-		return number === 0 ? "0px" : `calc(${inner} * var(--spacing))`;
+		return number === 0 ? "0px" : spacingSteps(inner);
 	});
 }
 

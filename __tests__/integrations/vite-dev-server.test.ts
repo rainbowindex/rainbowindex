@@ -2,7 +2,7 @@
  * The Vite plugin while a dev server runs: what `configureServer` reports, what
  * `transform` hands PostCSS, and which modules `handleHotUpdate` names when a
  * file changes. Each test drives a fresh plugin pair through Vite's hook order
- * against the fakes in helpers/vite.ts.
+ * against the fakes in helpers/engine/vite.ts.
  */
 
 import { rmSync, symlinkSync } from "node:fs";
@@ -10,8 +10,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { resolveSourceFilesAsync } from "../../src/scanner/sources.js";
 import { MAX_VARIANT_GROUP_DEPTH } from "../../src/vocabulary/groups.js";
-import { codesOf } from "../helpers/diagnostics.js";
-import { entry, testProject, write } from "../helpers/test-project.js";
+import { codesOf } from "../helpers/kit/diagnostics.js";
+import { entry, testProject, write } from "../helpers/fs/test-project.js";
 import {
 	configuredPlugin,
 	fakeServer,
@@ -21,8 +21,8 @@ import {
 	startedPlugin,
 	type VitePlugin,
 	warned,
-} from "../helpers/vite.js";
-import { consoleFromHere } from "../helpers/console.js";
+} from "../helpers/engine/vite.js";
+import { consoleFromHere } from "../helpers/kit/console.js";
 
 const ACTIVE_CSS = entry(`.a { color: red; }\n`);
 const PLAIN_CSS = `.a { color: red; }\n`;

@@ -97,22 +97,24 @@ export function settle(outcome: Outcome): UtilityResult | null {
 	return outcome === EMPTIED ? { declarations: [], nested: [] } : outcome;
 }
 
-/** The dispatch's resolver, asked for a class a body applies at `path`. */
-export type ResolveAt = (
-	request: ParsedUtility,
-	theme: ResolvedTheme,
-	report: Report,
-	path: ApplyPath,
-) => Outcome;
-
-/** What resolving a custom utility reads beside the request. */
-export interface CustomResolve {
+/**
+ * What one resolution reads beside the class, built once where a class enters
+ * ({@link resolveUtility}) and handed down whole: the theme it resolves
+ * against, the report what it finds is said to, and where it stands in the
+ * `@apply` graph — or null, for the built-ins alone, as if the theme declared
+ * no custom utility.
+ */
+export interface Resolution {
 	readonly theme: ResolvedTheme;
-	/** Where the class stands in the `@apply` graph. */
-	readonly path: ApplyPath;
-	readonly resolve: ResolveAt;
 	readonly report: Report;
+	readonly at: ApplyPath | null;
 }
+
+/** A resolution inside the `@apply` graph: one a custom utility's body is expanded in. */
+export type GraphResolution = Resolution & { readonly at: ApplyPath };
+
+/** The dispatch's resolver, asked for a class a body applies. */
+export type ResolveAt = (request: ParsedUtility, resolution: GraphResolution) => Outcome;
 
 /**
  * The custom `@utility` that answers a request, its body expanded: null when
@@ -127,8 +129,10 @@ export interface CustomResolve {
  */
 export function resolveCustomUtility(
 	request: UtilityRequest,
-	{ theme, path, resolve, report }: CustomResolve,
+	resolution: GraphResolution,
+	resolve: ResolveAt,
 ): UtilityResult | typeof EMPTIED | null {
+	const { theme, report, at: path } = resolution;
 	const match = matchCustomUtility(request, theme);
 	if (!match) return null;
 	const { cu, substitution, modifier } = match;
@@ -151,7 +155,7 @@ export function resolveCustomUtility(
 					utility: cu.name,
 					theme,
 					utilities: appliedUtilities((parsed) => {
-						const outcome = resolve(parsed, theme, report, inner);
+						const outcome = resolve(parsed, { theme, report, at: inner });
 						if (outcome === EMPTIED) emptied = true;
 						return settle(outcome);
 					}),

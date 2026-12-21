@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { nestedRules, ownDeclarations } from "../../helpers/compiled-css.js";
+import { nestedRules, ownDeclarations } from "../../helpers/engine/compiled-css.js";
 import { blocksOf, CHOSEN, forcedOf, PRESSABLE, paintOf, part, REFUSED } from "./reader.js";
 
 describe("the segmented control", () => {

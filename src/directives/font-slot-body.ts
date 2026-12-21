@@ -24,7 +24,6 @@ import type { FaceDescriptors, FontMetricsConfig } from "../fonts/model.js";
 import { type NestedEntrySpec, readNestedEntry } from "./entries/block.js";
 import {
 	asDeclaration,
-	declarationOf,
 	flatPolicy,
 	keyValueEntries,
 	type MalformedPolicy,
@@ -34,6 +33,7 @@ import {
 import {
 	type BlockEntry,
 	type DeclarationEntry,
+	isKeyed,
 	NESTED_ENTRIES,
 	nameOf,
 	type ScannedEntry,
@@ -80,12 +80,11 @@ export function* nestedFontEntries(
 	report: BodyReport,
 ): Generator<ScannedEntry, void, undefined> {
 	for (const entry of scanEntries(block, NESTED_ENTRIES, place)) {
-		const declared = declarationOf(entry);
-		if (declared !== null && RUNS_ON_RE.test(declared.value)) {
+		if (isKeyed(entry) && RUNS_ON_RE.test(entry.value)) {
 			report.report(
 				diagnostic(
 					"RI-1217",
-					`@font slot "${slot}" has a "${declared.key}:" declaration that runs on into the next line's own declaration. End each declaration in a slot with a \`;\`. The entry was ignored.`,
+					`@font slot "${slot}" has a "${entry.key}:" declaration that runs on into the next line's own declaration. End each declaration in a slot with a \`;\`. The entry was ignored.`,
 				),
 			);
 			continue;
@@ -325,7 +324,7 @@ function slotPolicy(slot: string): MalformedPolicy {
 				: { say: optionBlock(slot, entry.key), read: asDeclaration(entry) },
 		stray: ({ text }) => ({ say: strayText(slot, text) }),
 		unclosed: (entry) => ({ say: unterminated(slot, entry.key || entry.value) }),
-		unclosedText: (entry) => ({ say: unterminated(slot, entry.text) }),
+		"unclosed-text": (entry) => ({ say: unterminated(slot, entry.text) }),
 		empty: (entry) =>
 			entry.key === "face"
 				? {

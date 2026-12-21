@@ -29,10 +29,11 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { repoPath } from "../helpers/repo.js";
-import { testProject, write } from "../helpers/test-project.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { repoPath } from "../helpers/checkout/repo.js";
+import { testProject, write } from "../helpers/fs/test-project.js";
 import { DROPPED, REMOVED_ROWS, REMOVED_SAMPLES } from "./removed-spellings.js";
+import { parseError } from "../helpers/kit/css-parse.js";
 
 /**
  * `canonical` is the spelling to write. `replaced` is one it replaces: a form
@@ -184,12 +185,11 @@ async function throws(run: () => unknown): Promise<boolean> {
 
 /** One probe per in-process parser, loaded once. */
 async function loadProbes(): Promise<Record<InProcessParser, Probe>> {
-	const [{ default: postcss }, prettier, stylelintNs, lightning, esbuild, cssService, textDoc] =
+	const [{ default: postcss }, prettier, stylelintNs, esbuild, cssService, textDoc] =
 		await Promise.all([
 			import("postcss"),
 			import("prettier"),
 			import("stylelint"),
-			import("lightningcss"),
 			import("esbuild"),
 			import("vscode-css-languageservice"),
 			import("vscode-languageserver-textdocument"),
@@ -209,10 +209,8 @@ async function loadProbes(): Promise<Record<InProcessParser, Probe>> {
 			const syntaxErrors = (result?.warnings ?? []).filter((w) => w.rule === "CssSyntaxError");
 			return (result?.parseErrors ?? []).length + syntaxErrors.length > 0;
 		},
-		lightningcss: (css) =>
-			throws(() =>
-				lightning.transform({ filename: "a.css", code: Buffer.from(css), minify: false }),
-			),
+		// The suites' oracle, which is lightningcss read with no recovery.
+		lightningcss: async (css) => parseError(css) !== null,
 		esbuild: async (css) => {
 			try {
 				const out = await esbuild.transform(css, { loader: "css", logLevel: "silent" });

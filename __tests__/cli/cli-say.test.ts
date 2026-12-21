@@ -6,7 +6,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { printFailure, reported, terminal } from "../../src/cli/say.js";
 import { DiagnosticError, diagnostic, diagnosticUrl, stop } from "../../src/diagnostics.js";
-import { captureConsole } from "../helpers/console.js";
+import { captureConsole } from "../helpers/kit/console.js";
 import { CRASH_BANNER } from "./cli-kit.js";
 
 const { errors } = captureConsole();

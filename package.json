@@ -1,6 +1,6 @@
 {
 	"name": "rainbowindex",
-	"version": "1.1.0",
+	"version": "1.1.1",
 	"description": "CSS-first system for building and maintaining consistent user interfaces",
 	"keywords": [
 		"css",
@@ -44,7 +44,8 @@
 		"test": "vitest run --project unit",
 		"test:coverage": "vitest run --coverage --project unit",
 		"test:compat": "vitest run --project compat",
-		"test:artifacts": "pnpm build && vitest run --project artifacts",
+		"test:artifacts": "pnpm build && pnpm test:artifacts:run",
+		"test:artifacts:run": "vitest run --project artifacts",
 		"test:golden:update": "vitest run __tests__/golden -u",
 		"test:watch": "vitest",
 		"bench": "pnpm --filter @rainbowindex/bench run bench",

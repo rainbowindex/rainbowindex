@@ -85,6 +85,24 @@ function readPublished(source) {
 /** What a module publishes by itself. @type {readonly ExportForm[]} */
 const OWN = ["declared", "list", "from", "default"];
 
+/** What a module publishes of its own, what it re-exports `from` another left to that module. @type {readonly ExportForm[]} */
+const LOCAL = ["declared", "list", "default"];
+
+/**
+ * The names a module publishes of its own, each once, in source order, values
+ * apart from types: its exported declarations, its `export { … }` lists with no
+ * `from` (an imported binding passed on included), and `default`. What it
+ * re-exports `from` another module is that module's, and left to it. For the
+ * guards that ask which of a module's names anything reads.
+ *
+ * @param {string} text
+ * @param {string} [source] The module's path; its extension picks TS or TSX.
+ * @returns {Exports}
+ */
+export function localExports(text, source = "module.ts") {
+	return select(recordsOf(text, source), LOCAL);
+}
+
 /**
  * The names a module exports, values apart from types, as `{ values, types }`.
  * `export *` is followed, so a module that fans out still reports what it

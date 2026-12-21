@@ -14,14 +14,13 @@
 
 import {
 	CC_BANG,
-	CC_BRACKET_CLOSE,
 	CC_BRACKET_OPEN,
 	CC_COLON,
 	CC_HYPHEN,
 	CC_PAREN_OPEN,
 	isLowerCode,
 } from "../chars.js";
-import { CSS_VAR_NAME_SRC, classTopLevelIndexOf, forEachVariant } from "./grammar.js";
+import { CSS_VAR_NAME_SRC, classTopLevelIndexOf, forEachVariant, isBracketed } from "./grammar.js";
 
 // ---------------------------------------------------------------------------
 // A class
@@ -90,12 +89,7 @@ const ARBITRARY_PROPERTY_RE = new RegExp(`^(?:${CSS_VAR_NAME_SRC}|-?[a-z][a-z0-9
  * is one CSS can hold is the parser's question, asked of what this returns.
  */
 export function arbitraryProperty(utility: string): { property: string; value: string } | null {
-	if (
-		utility.charCodeAt(0) !== CC_BRACKET_OPEN ||
-		utility.charCodeAt(utility.length - 1) !== CC_BRACKET_CLOSE
-	) {
-		return null;
-	}
+	if (!isBracketed(utility)) return null;
 	const inner = utility.slice(1, -1);
 	const colon = classTopLevelIndexOf(inner, CC_COLON);
 	if (colon === -1) return null;

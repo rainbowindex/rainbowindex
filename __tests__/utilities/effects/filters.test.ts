@@ -6,14 +6,14 @@
 
 import { describe, expect, it } from "vitest";
 import { FILTERS } from "../../../src/utilities/effects/filters.js";
-import { declsOf } from "../../helpers/resolve.js";
+import { declsOf } from "../../helpers/engine/resolve.js";
 import {
 	BACKDROP_CHAIN as BACKDROP,
 	FILTER_CHAIN as FILTER,
 	shadowColor,
-} from "../../helpers/emitted.js";
-import { emits, everyStatic } from "../../helpers/rows.js";
-import { readTheme, themeOf } from "../../helpers/theme.js";
+} from "../../helpers/fixtures/emitted.js";
+import { emits, everyStatic } from "../../helpers/engine/emits.js";
+import { readTheme, themeOf } from "../../helpers/engine/theme.js";
 
 const blurs = themeOf("@blur { xs: 2px; DEFAULT: 8px; md: 12px; }");
 

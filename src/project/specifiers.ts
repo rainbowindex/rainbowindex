@@ -2,7 +2,7 @@
  * What an `@import` specifier is, read off its spelling — a URL, a file of the
  * project's own, a package's or an alias — and the file it names. What a
  * specifier means to the engine, a marker or a preset, is the activation layer's
- * (`classifySpecifier`, directives/activation.ts). IO-free.
+ * (`classifySpecifier`, directives/activation.ts).
  */
 
 import type { ImportResolution } from "./resolver.js";

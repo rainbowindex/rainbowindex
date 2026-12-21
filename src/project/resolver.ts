@@ -3,7 +3,7 @@
  * for a host and for `project/` alike. It says the file, or why there is none,
  * since each miss is a different fix and RI-1041 says which — or `null`, all a
  * host with an open-document map has to say, which {@link lookUpImport} reads
- * as nothing there. IO-free.
+ * as nothing there.
  */
 
 import { type FileMissAt, MISSING } from "./file-miss.js";

@@ -5,9 +5,9 @@
 
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { declared, ruleIn } from "../../helpers/compiled-css.js";
-import { entryOnDisk, findCSSEntry } from "../../helpers/entry.js";
-import { entry, write } from "../../helpers/test-project.js";
+import { declared, ruleIn } from "../../helpers/engine/compiled-css.js";
+import { entryOnDisk, findCSSEntry } from "../../helpers/engine/entry.js";
+import { entry, write } from "../../helpers/fs/test-project.js";
 import { expectAnswers, projectSuite, ZEBRA_THEME } from "./surfaces.js";
 
 const { root, build, lintSession } = projectSuite();

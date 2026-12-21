@@ -12,9 +12,9 @@ import {
 	applyLikeStatements,
 	expandGroupsInStylesheet,
 } from "../../src/directives/apply-statement.js";
-import { hearing } from "../helpers/diagnostics.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
-import { entry } from "../helpers/test-project.js";
+import { hearing } from "../helpers/kit/diagnostics.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
+import { entry } from "../helpers/fs/test-project.js";
 
 /** Expanding the groups in `css`, and what that reported. */
 const expansion = (css: string) => hearing((report) => expandGroupsInStylesheet(css, report));
@@ -66,6 +66,15 @@ describe("expandGroupsInStylesheet", () => {
 const bodyOf = ({ body }: { body: string }): string => body;
 
 describe("an @apply statement", () => {
+	test.each([
+		String.raw`before:content-[\2014]`,
+		String.raw`[&_.\32xl]:flex p-4`,
+		String.raw`[&_.\31 23]:flex`,
+		String.raw`w-1\/2`,
+	])("keeps an escape whole: %s", (body) => {
+		expect(applyLikeStatements(`.a { @apply ${body}; }`).map(bodyOf)).toEqual([body]);
+	});
+
 	// The CLI turns a yes into RI-1009, so a comment mentioning `@apply` or a
 	// `content: "@a"` is no statement.
 	test.each([

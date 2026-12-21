@@ -198,10 +198,32 @@ export type RootRow = RowSpace & {
 };
 
 /**
+ * The order the stylesheet emits the families' support rows in, which keeps its
+ * byte layout: each row names its place here, and the engine sorts by it. A
+ * row's slots and its test are the family's own.
+ */
+export const SUPPORT_ORDER = [
+	"gradient",
+	"mask",
+	"shadow",
+	"filter",
+	"backdrop",
+	"outline",
+	"transform-axis",
+	"transform",
+	"font-variant-numeric",
+] as const;
+
+/** A support row's name, and its place in {@link SUPPORT_ORDER}. */
+export type SupportId = (typeof SUPPORT_ORDER)[number];
+
+/**
  * Slots a family's classes write that the stylesheet registers, one
  * `@property` rule each, and when a rule's CSS wants them.
  */
 export interface SupportRow {
+	/** Which row it is, and so where the stylesheet emits it ({@link SUPPORT_ORDER}). */
+	readonly id: SupportId;
 	readonly registrations: readonly SlotRegistration[];
 	/** When the row is wanted. Absent: whenever the CSS names a slot it registers. */
 	readonly test?: (css: string) => boolean;
@@ -229,12 +251,32 @@ export interface Family {
 export type SettledReading = UtilityResolver | typeof STATIC | typeof PARENT;
 
 /**
+ * How a row places a keyword it offers, each keyword once:
+ *
+ * - `whole` — a name a resolver answers whole, with a claim row of its own
+ *   ({@link SpaceFields.whole}, the steps' and the row's);
+ * - `sample` — one value of an open space, which the parser splits
+ *   ({@link SpaceFields.samples});
+ * - `byRoot` — a ladder keyword the row does not list as whole, which its root
+ *   claims;
+ * - `claim` — a name the row claims for its root besides ({@link RowValues.claims}).
+ *
+ * The parser keeps a `whole`, `byRoot` or `claim` name whole, and splits a
+ * sample.
+ */
+export type Placement = "whole" | "byRoot" | "sample" | "claim";
+
+/** One keyword a row offers, and how it is placed ({@link Placement}). */
+export interface PlacedKeyword {
+	readonly keyword: string;
+	readonly as: Placement;
+}
+
+/**
  * A row as the registry holds it, its readings settled, its keywords placed and
  * its value space stated whole.
  */
-export interface RootGroup
-	extends Required<Pick<SpaceFields, "whole" | "samples">>,
-		Required<RootFacts> {
+export interface RootGroup extends Required<RootFacts> {
 	readonly roots: readonly string[];
 	/** The readings as the row writes them. */
 	readonly resolvers: readonly RowReading[];
@@ -248,12 +290,17 @@ export interface RootGroup
 	/** The colour the row reads, if it reads one. */
 	readonly color: ColorTarget | null;
 	/**
-	 * What the enumeration tries: the row's kinds, and every keyword it offers —
-	 * the whole names, the samples, the ladder's keywords, the claimed names.
+	 * Every keyword the row offers, once each, and how it is placed: the whole
+	 * names, then the samples, the ladder's keywords its root claims and the
+	 * claimed names. The one statement of them — {@link placedAs} reads each
+	 * kind off it, and {@link spec}'s keywords are its keywords in this order.
+	 */
+	readonly placements: readonly PlacedKeyword[];
+	/**
+	 * What the enumeration tries: the row's kinds, and every keyword it offers,
+	 * in {@link placements} order.
 	 */
 	readonly spec: ValueSpaceSpec;
-	/** The names the root claims: its ladder's keywords that are not `whole`, then {@link RowValues.claims}. */
-	readonly wholeByRoot: readonly string[];
 	/**
 	 * Whether the row reads a colour: whether its value space offers the theme's
 	 * colours. A `color` hint forces that reading, so a root that has none
@@ -263,8 +310,10 @@ export interface RootGroup
 	readonly readsColor: boolean;
 }
 
-/** `values` once each, in first-seen order. */
-const unique = (values: readonly string[]): string[] => [...new Set(values)];
+/** The keywords `group` places as one of `as`, in placement order. */
+export function placedAs(group: Pick<RootGroup, "placements">, ...as: Placement[]): string[] {
+	return group.placements.filter((placed) => as.includes(placed.as)).map(({ keyword }) => keyword);
+}
 
 /** The one reading of a kind a row lists, if it lists one; a second throws. */
 function onlyOne<R extends RowReading>(
@@ -325,6 +374,39 @@ function settledReadings(
 }
 
 /**
+ * Each keyword a row offers, placed ({@link RootGroup.placements}): the whole
+ * names its steps and the row state, the samples likewise, its ladder's
+ * keywords not listed whole, and its claimed names. A ladder keyword the row
+ * lists as whole is placed whole, the one keyword a row may name twice; any
+ * other keyword placed twice throws, since the parser could only read it one
+ * way.
+ */
+function placementsOf(
+	root: string,
+	steps: ValueSteps | undefined,
+	row: RowValues,
+): readonly PlacedKeyword[] {
+	const whole = [...(steps?.whole ?? []), ...(row.whole ?? [])];
+	const kept = new Set(whole);
+	const ladderNames = steps === undefined ? [] : ladderKeywords(steps);
+	const placed =
+		(as: Placement) =>
+		(keyword: string): PlacedKeyword => ({ keyword, as });
+	const placements = [
+		...whole.map(placed("whole")),
+		...[...(steps?.samples ?? []), ...(row.samples ?? [])].map(placed("sample")),
+		...ladderNames.filter((name) => !kept.has(name)).map(placed("byRoot")),
+		...(row.claims ?? []).map(placed("claim")),
+	];
+	const seen = new Set<string>();
+	for (const { keyword } of placements) {
+		if (seen.has(keyword)) throw new Error(`"${root}" places "${keyword}" twice.`);
+		seen.add(keyword);
+	}
+	return placements;
+}
+
+/**
  * A row settled: its readings as the dispatch asks them, and its keywords
  * placed and its value space stated — the kinds it states, else its steps',
  * with the colours where it reads a colour; and every keyword it offers, the
@@ -336,7 +418,7 @@ function settledReadings(
  * value space at all.
  */
 export function settleRow(row: RootRow): RootGroup {
-	const { roots, resolvers, claims = [] } = row;
+	const { roots, resolvers } = row;
 	const read = onlyOne(row, isLadderReading, "a ladder");
 	const color = onlyOne(row, isColorReading, "a colour")?.color ?? null;
 	if (read !== undefined && row.space !== undefined) {
@@ -354,28 +436,18 @@ export function settleRow(row: RootRow): RootGroup {
 	if (steps?.kinds !== undefined && row.kinds !== undefined) {
 		throw new Error(`"${roots[0]}" states its kinds beside steps that state them.`);
 	}
-	const whole = unique([...(steps?.whole ?? []), ...(row.whole ?? [])]);
-	const samples = unique([...(steps?.samples ?? []), ...(row.samples ?? [])]);
-	const kept = new Set(whole);
-	const ladderNames = steps === undefined ? [] : ladderKeywords(steps);
-	const wholeByRoot = unique([...ladderNames.filter((name) => !kept.has(name)), ...claims]);
-	const twice =
-		claims.find((name) => kept.has(name)) ??
-		samples.find((name) => kept.has(name) || wholeByRoot.includes(name));
-	if (twice !== undefined) throw new Error(`"${roots[0]}" places "${twice}" twice.`);
+	const placements = placementsOf(roots[0], steps, row);
 	const stated = row.kinds ?? (steps === undefined ? [] : kindsOf(steps));
 	const kinds: readonly ValueSpaceKind[] =
 		color !== null && !stated.includes("color") ? [...stated, "color"] : [...stated];
-	const keywords = unique([...whole, ...samples, ...ladderNames, ...claims]);
+	const keywords = placements.map(({ keyword }) => keyword);
 	return {
 		roots,
 		resolvers,
 		readings: settledReadings(resolvers, color),
 		color,
+		placements,
 		spec: keywords.length > 0 ? { kinds, keywords } : { kinds },
-		whole,
-		wholeByRoot,
-		samples,
 		negates: steps === undefined ? row.negates === true : steps.negate !== undefined,
 		bareModifier: row.bareModifier === true,
 		valueModifier: row.valueModifier === true,

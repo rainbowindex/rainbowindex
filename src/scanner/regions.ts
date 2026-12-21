@@ -15,8 +15,8 @@
 //   backslash escapes, and it may span lines — where a JavaScript string ends
 //   on its line (sites.ts' `QuoteRule`).
 //
-// Each dialect is read as its row of {@link DIALECTS} says, each family by its
-// own module — script-regions.ts, markup-regions.ts, markdown-regions.ts —
+// Each dialect is read as its row of dialect-registry.ts' `DIALECTS` says,
+// each family by its own module — script-regions.ts, markup-regions.ts, markdown-regions.ts —
 // and the JavaScript in every one of them on js/cursor.ts's `CodeCursor`, the
 // walk the expression collectors take, so a file's regions and an expression's
 // walk end a literal, a comment and a regular expression at the same place.
@@ -33,44 +33,10 @@
 // not hold costs a region's precision, never the file.
 
 import type { JSXReader } from "../js/cursor.js";
+import { lazy } from "../memo.js";
+import { DIALECTS } from "./dialect-registry.js";
 import type { Dialect } from "./dialects.js";
-import { lexMarkdown, MARKDOWN, MDX } from "./markdown-regions.js";
-import { lexAstro, lexMarkup, MARKUPS } from "./markup-regions.js";
-import { CODE, RegionReader, type RegionKind } from "./region-reader.js";
-import { lexScript } from "./script-regions.js";
-
-// ---------------------------------------------------------------------------
-// Dialects
-// ---------------------------------------------------------------------------
-
-/** How a dialect is read. */
-interface DialectSpec {
-	/** Read a whole file into `out`. */
-	readonly read: (out: RegionReader) => void;
-	/** Whether the file is prose, whose code spans are a sentence's words. */
-	readonly prose: boolean;
-}
-
-const script = (jsx: boolean): DialectSpec => ({
-	read: (out) => lexScript(out, 0, out.source.length, jsx),
-	prose: false,
-});
-const markup = (dialect: "html" | "vue" | "svelte"): DialectSpec => ({
-	read: (out) => lexMarkup(out, 0, out.source.length, MARKUPS[dialect]),
-	prose: false,
-});
-
-/** Each dialect's reading (dialects.ts names a file's dialect). */
-export const DIALECTS: Readonly<Record<Dialect, DialectSpec>> = {
-	script: script(false),
-	jsx: script(true),
-	html: markup("html"),
-	vue: markup("vue"),
-	svelte: markup("svelte"),
-	astro: { read: lexAstro, prose: false },
-	markdown: { read: (out) => lexMarkdown(out, MARKDOWN), prose: true },
-	mdx: { read: (out) => lexMarkdown(out, MDX), prose: true },
-};
+import { RegionReader, type RegionKind } from "./region-reader.js";
 
 // ---------------------------------------------------------------------------
 // Regions
@@ -78,41 +44,23 @@ export const DIALECTS: Readonly<Record<Dialect, DialectSpec>> = {
 
 /**
  * A file's regions, read in its dialect the first time anything is asked of
- * them — a file no pass asks about is never read twice. A file with no
- * dialect is one code region, as every reader took it before there were
- * dialects.
+ * them — a file no pass asks about is never read twice. An untyped file is one
+ * code region, as every reader took it before there were dialects.
  */
 export class Regions {
-	readonly #content: string;
-	readonly #dialect: Dialect | null;
-	#starts: readonly number[] | null = null;
-	#kinds: readonly RegionKind[] = [];
-	#elements: ReadonlyMap<number, number> = new Map();
-	#containers: ReadonlyMap<number, number> = new Map();
+	/** The length of the file the regions cover. */
+	readonly length: number;
+	readonly #read: () => ReturnType<RegionReader["finish"]>;
 	/** The region the last question was answered with. */
 	#hint = 0;
 
-	constructor(content: string, dialect: Dialect | null) {
-		this.#content = content;
-		this.#dialect = dialect;
-	}
-
-	/** The length of the file the regions cover. */
-	get length(): number {
-		return this.#content.length;
-	}
-
-	#read(): readonly number[] {
-		if (this.#starts !== null) return this.#starts;
-		const out = new RegionReader(this.#content);
-		if (this.#dialect === null) out.mark(0, CODE);
-		else DIALECTS[this.#dialect].read(out);
-		const { starts, kinds, elements, containers } = out.finish();
-		this.#starts = starts;
-		this.#kinds = kinds;
-		this.#elements = elements;
-		this.#containers = containers;
-		return starts;
+	constructor(content: string, dialect: Dialect) {
+		this.length = content.length;
+		this.#read = lazy(() => {
+			const out = new RegionReader(content);
+			DIALECTS[dialect].read(out);
+			return out.finish();
+		});
 	}
 
 	/**
@@ -122,11 +70,9 @@ export class Regions {
 	 * JSX is walked as plain JavaScript.
 	 */
 	get jsx(): JSXReader | undefined {
-		this.#read();
-		return this.#elements.size === 0 ? undefined : this.#elementEnd;
+		const { elements } = this.#read();
+		return elements.size === 0 ? undefined : (lt) => elements.get(lt) ?? -1;
 	}
-
-	readonly #elementEnd: JSXReader = (lt) => this.#elements.get(lt) ?? -1;
 
 	/**
 	 * The `}` closing the expression container whose `{` is at `open` — markup's
@@ -135,13 +81,12 @@ export class Regions {
 	 * there.
 	 */
 	containerEnd(open: number): number {
-		this.#read();
-		return this.#containers.get(open) ?? -1;
+		return this.#read().containers.get(open) ?? -1;
 	}
 
 	/** The region `index` stands in: a number {@link kindOf} and {@link endOf} take. */
 	regionAt(index: number): number {
-		const starts = this.#read();
+		const { starts } = this.#read();
 		// The passes ask in ascending order, mostly, and often of one region
 		// twice: the last answer, or the one after it, is tried first.
 		const hint = this.#hint;
@@ -165,8 +110,7 @@ export class Regions {
 
 	/** What the region is. */
 	kindOf(region: number): RegionKind {
-		this.#read();
-		return this.#kinds[region];
+		return this.#read().kinds[region];
 	}
 
 	/** What the region `index` stands in is. */
@@ -176,12 +120,11 @@ export class Regions {
 
 	/** Where the region starts. */
 	startOf(region: number): number {
-		return this.#read()[region];
+		return this.#read().starts[region];
 	}
 
 	/** Where the region ends: the next one's start, or the end of the file. */
 	endOf(region: number): number {
-		const starts = this.#read();
-		return region + 1 < starts.length ? starts[region + 1] : this.#content.length;
+		return this.#read().starts[region + 1] ?? this.length;
 	}
 }

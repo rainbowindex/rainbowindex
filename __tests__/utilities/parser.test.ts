@@ -10,7 +10,7 @@
 import { describe, expect, test } from "vitest";
 import { parseUtility } from "../../src/utilities/parser.js";
 import { WHOLE_NAMES } from "../../src/vocabulary/whole-names.js";
-import { sweepRoots } from "../helpers/roots.js";
+import { sweepRoots } from "../helpers/engine/roots.js";
 
 describe("what the parser cuts off a class", () => {
 	test.each([

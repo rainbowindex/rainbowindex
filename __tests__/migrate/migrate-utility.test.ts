@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, test } from "vitest";
-import { withCode } from "../helpers/diagnostics.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
 import { compiled, expectActionable, expectMigrated, expectSteps, migrate } from "./helpers.js";
 
 describe("@utility", () => {

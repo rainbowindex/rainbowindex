@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from "vitest";
 import { resolveVariant } from "../../src/cascade/variants.js";
-import { atRuleOf, wrapperSelector } from "../helpers/cascade.js";
+import { atRuleOf, wrapperSelector } from "../helpers/engine/cascade.js";
 import { compileCustomVariant } from "../../src/cascade/variants/custom.js";
 import {
 	atRuleText,
@@ -24,9 +24,9 @@ import {
 	stylesSubject,
 } from "../../src/vocabulary/selector-text.js";
 import { RETARGETING_VARIANT_NAMES } from "../../src/vocabulary/pseudo-elements.js";
-import { riFor } from "../helpers/merge.js";
-import { compileClasses, expectRefused } from "../helpers/rules.js";
-import { shippedDefaults } from "../helpers/theme.js";
+import { riFor } from "../helpers/engine/merge.js";
+import { compileClasses, expectRefused } from "../helpers/engine/rules.js";
+import { shippedDefaults } from "../helpers/engine/theme.js";
 
 const theme = shippedDefaults();
 

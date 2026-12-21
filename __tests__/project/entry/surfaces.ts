@@ -11,14 +11,15 @@
  * read back; what it printed is the terminal's own concern.
  */
 
-import { beforeEach, expect } from "vitest";
+import { expect } from "vitest";
 import type { BuildOptions, BuildResult } from "../../../src/cli/build.js";
 import { getProjectTheme } from "../../../src/integrations/lint/theme.js";
+import type { ProjectShelf } from "../../../src/project/node/project.js";
 import { unreadImportFix } from "../../../src/project/unread-import.js";
-import { buildIn, type CommandCapture, captureCommands } from "../../helpers/cli.js";
-import { type Hearing, type ReportSource, withCode } from "../../helpers/diagnostics.js";
-import { type PostcssOutput, runPostcssFile } from "../../helpers/postcss.js";
-import { entry, testProject, write } from "../../helpers/test-project.js";
+import { buildIn, type CommandCapture, captureCommands } from "../../helpers/engine/cli.js";
+import { type Hearing, type ReportSource, withCode } from "../../helpers/kit/diagnostics.js";
+import { type PostcssOutput, runPostcssFile } from "../../helpers/engine/postcss.js";
+import { entry, perTestProject, write } from "../../helpers/fs/test-project.js";
 import { ALIAS_BARREL, ALIAS_TOKENS } from "./shapes.js";
 
 /** A zebra palette as an entry: the theme a suite here puts where an entry goes. */
@@ -36,12 +37,12 @@ export type LintSession = NonNullable<ReturnType<typeof getProjectTheme>>;
 
 /**
  * The lint rules' session for the project at `cwd`, with their `css` option
- * when given. A project they find no theme for throws: a test that asks the
- * session something cannot pass because there was none. Where no session is
- * the answer, ask `getProjectTheme` itself.
+ * when given, kept on the process's shelf or on `shelf`. A project they find no
+ * theme for throws: a test that asks the session something cannot pass because
+ * there was none. Where no session is the answer, ask `getProjectTheme` itself.
  */
-export function lintSession(cwd: string, css?: string): LintSession {
-	const session = getProjectTheme({ cwd, css });
+export function lintSession(cwd: string, css?: string, shelf?: ProjectShelf): LintSession {
+	const session = getProjectTheme({ cwd, css }, shelf);
 	if (session === null) throw new Error(`The lint rules found no theme for ${cwd}.`);
 	return session;
 }
@@ -64,7 +65,7 @@ export interface ProjectSuite {
 	/** `argv` run in the project as the command line runs it, printing into {@link out}. */
 	command(argv: readonly string[]): Promise<void>;
 	/** {@link lintSession} of the project. */
-	lintSession(css?: string): LintSession;
+	lintSession(css?: string, shelf?: ProjectShelf): LintSession;
 	/** The table's barrel at `src/index.css`, the token file it means, and markup that reads both. */
 	writeBarrelProject(): void;
 }
@@ -75,21 +76,14 @@ export interface ProjectSuite {
  */
 export function projectSuite(): ProjectSuite {
 	const out = captureCommands();
-	let current: string | undefined;
-	beforeEach(() => {
-		current = testProject({}, { perTest: true });
-	});
-	const root = (): string => {
-		if (current === undefined) throw new Error("projectSuite(): no test is running.");
-		return current;
-	};
+	const root = perTestProject();
 	return {
 		root,
 		out,
 		build: (extra = {}, cwd = root()) => buildIn(cwd, extra),
 		postcssPass: (rel) => runPostcssFile(root(), rel),
 		command: (argv) => out.run(root(), argv),
-		lintSession: (css) => lintSession(root(), css),
+		lintSession: (css, shelf) => lintSession(root(), css, shelf),
 		writeBarrelProject() {
 			// The entry-model table's own barrel and token file: one project.
 			write(root(), "src/index.css", ALIAS_BARREL);

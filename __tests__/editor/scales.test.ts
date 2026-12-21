@@ -8,7 +8,7 @@ import { describe, expect, test } from "vitest";
 import { THEME_SCALES } from "../../src/editor/scales.js";
 import { listThemeTokens } from "../../src/editor/tokens.js";
 import { BARE_SCALE_KEY } from "../../src/entries/editor.js";
-import { shippedDefaults, themeOf } from "../helpers/theme.js";
+import { shippedDefaults, themeOf } from "../helpers/engine/theme.js";
 
 describe("THEME_SCALES", () => {
 	test("lists each named scale once, the palette, the spacing base and the ranges apart", () => {

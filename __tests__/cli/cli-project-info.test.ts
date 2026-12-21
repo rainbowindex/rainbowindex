@@ -9,7 +9,7 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { readProjectFacts } from "../../src/cli/project-info.js";
-import { type ProjectFiles, testProject } from "../helpers/test-project.js";
+import { type ProjectFiles, testProject } from "../helpers/fs/test-project.js";
 
 const REACT = JSON.stringify({ dependencies: { react: "^19.0.0" } });
 

@@ -12,7 +12,8 @@ import {
 } from "../directives/activation.js";
 import { referenceSettlesKind } from "../project/stylesheet.js";
 import { REFERENCE_DIRECTIVE } from "../directives/names.js";
-import { type Diagnostic, diagnostic } from "../diagnostics.js";
+import { diagnostic } from "../diagnostics.js";
+import type { Report } from "../report.js";
 
 /**
  * RI-1617: a `@reference` in a stylesheet that is an entry.
@@ -37,18 +38,22 @@ import { type Diagnostic, diagnostic } from "../diagnostics.js";
  * cannot honour. The message names the at-rule that made it an entry, because
  * "declares a theme of its own" is otherwise a claim the author has to go and
  * verify.
+ *
+ * Each is reported to `report`, one per `@reference`, in the order they are written.
  */
-export function inertReferences(css: string): Diagnostic[] {
-	if (!css.includes(`@${REFERENCE_DIRECTIVE}`) || !hasEntryActivation(css)) return [];
-	if (referenceSettlesKind(css)) return [];
+export function reportInertReferences(css: string, report: Report): void {
+	if (!css.includes(`@${REFERENCE_DIRECTIVE}`) || !hasEntryActivation(css)) return;
+	if (referenceSettlesKind(css)) return;
 	const made = entryActivationSource(css);
 	const because =
 		made === null ? "declares a theme of its own" : `declares a theme of its own (\`${made}\`)`;
-	return readReferenceTargets(css).map(({ target, span }) =>
-		diagnostic(
-			"RI-1617",
-			`@${REFERENCE_DIRECTIVE} "${target}" was ignored: this stylesheet ${because}, so it's compiled as an entry and reads no other stylesheet for reference. Delete it. If the directives in "${target}" belong to this theme, @import it instead.`,
-			{ span },
-		),
-	);
+	for (const { target, span } of readReferenceTargets(css)) {
+		report.report(
+			diagnostic(
+				"RI-1617",
+				`@${REFERENCE_DIRECTIVE} "${target}" was ignored: this stylesheet ${because}, so it's compiled as an entry and reads no other stylesheet for reference. Delete it. If the directives in "${target}" belong to this theme, @import it instead.`,
+				{ span },
+			),
+		);
+	}
 }

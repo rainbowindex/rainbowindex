@@ -11,11 +11,11 @@
 import { describe, expect, test } from "vitest";
 import { expandApplyBodyGroups } from "../../src/directives/apply-groups.js";
 import { expandVariantGroups } from "../../src/editor/index.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { hearing } from "../helpers/diagnostics.js";
-import { runPostcss } from "../helpers/postcss.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
-import { entry, quietProject } from "../helpers/test-project.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { hearing } from "../helpers/kit/diagnostics.js";
+import { runPostcss } from "../helpers/engine/postcss.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
+import { entry, quietProject } from "../helpers/fs/test-project.js";
 
 /** What the expander makes of one `@apply` body, and what it reported. */
 function expanded(body: string) {

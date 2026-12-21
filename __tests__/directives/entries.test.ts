@@ -7,9 +7,9 @@
 import { describe, expect, it } from "vitest";
 import { createClassInspector } from "../../src/engine/inspector.js";
 import { FLAT_SCALES } from "../../src/theme/scales.js";
-import { collapse } from "../helpers/compiled-css.js";
-import { readKeyValues } from "../helpers/directive-bodies.js";
-import { readTheme, themeOf } from "../helpers/theme.js";
+import { collapse } from "../helpers/engine/compiled-css.js";
+import { readKeyValues } from "../helpers/engine/directive-bodies.js";
+import { readTheme, themeOf } from "../helpers/engine/theme.js";
 import { ownEntries } from "./kit.js";
 
 describe("a flat body", () => {

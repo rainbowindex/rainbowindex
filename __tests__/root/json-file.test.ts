@@ -6,7 +6,7 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { readJSONObject, readPackageManifest } from "../../src/json-file.js";
-import { testProject } from "../helpers/test-project.js";
+import { testProject } from "../helpers/fs/test-project.js";
 
 describe("readJSONObject", () => {
 	const root = testProject({

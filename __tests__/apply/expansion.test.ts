@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from "vitest";
 import { createCompiler } from "../../src/engine/index.js";
-import { applyTo } from "../helpers/apply.js";
+import { applyTo } from "../helpers/engine/apply.js";
 import {
 	collapse,
 	nestedRules,
@@ -18,11 +18,11 @@ import {
 	readRules,
 	ruleBody,
 	ruleShapes,
-} from "../helpers/compiled-css.js";
-import { withCode } from "../helpers/diagnostics.js";
-import { expectInOrder } from "../helpers/order.js";
-import { compileClasses, compiledRuleText } from "../helpers/rules.js";
-import { themeOf } from "../helpers/theme.js";
+} from "../helpers/engine/compiled-css.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { expectInOrder } from "../helpers/kit/order.js";
+import { compileClasses, compiledRuleText } from "../helpers/engine/rules.js";
+import { themeOf } from "../helpers/engine/theme.js";
 import {
 	applyChain,
 	applyDepthLimit,

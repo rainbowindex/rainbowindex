@@ -6,7 +6,7 @@
 import { type Diagnostic, diagnostic } from "../../diagnostics.js";
 import { compareCodeUnits } from "../../text.js";
 import { apcaContrast, cssColorApcaY, oklchApcaY } from "./apca.js";
-import { type ColorDefinition, POLES, type PoleName } from "./colors.js";
+import { type Palette, POLES, type PoleName } from "./colors.js";
 import type { DarkModeConfig } from "../dark-mode.js";
 import { type ResolvedColor, resolveColorToken } from "./color-value.js";
 import { appearances } from "./appearances.js";
@@ -103,10 +103,7 @@ interface ContrastPoles {
  * light sides are exactly the two extremes, and dark mode is covered by the
  * other token rather than by a second measurement.
  */
-function contrastPoles(
-	colors: Record<string, ColorDefinition>,
-	darkConfig: DarkModeConfig,
-): ContrastPoles {
+function contrastPoles(colors: Palette, darkConfig: DarkModeConfig): ContrastPoles {
 	const poleY = (name: PoleName): number => {
 		const resolved = resolveColorToken(colors, name);
 		const sides = resolved && appearances(resolved.def, resolved.stop, darkConfig);
@@ -133,15 +130,6 @@ function contrastAgainst(fgY: number, poles: ContrastPoles) {
 	const lcPaper = Math.abs(apcaContrast(fgY, poles.paperY));
 	const lcInk = Math.abs(apcaContrast(fgY, poles.inkY));
 	return { lcPaper, lcInk, best: Math.max(lcPaper, lcInk) };
-}
-
-/** The measured part of an RI-1106 sentence, shared by every kind of entry. */
-function contrastReport(
-	token: string,
-	measured: { lcPaper: number; lcInk: number; best: number },
-	minLc: number,
-): string {
-	return `@color "${token}" has low APCA contrast (best |Lc| ${measured.best.toFixed(0)} < ${minLc}; paper ${measured.lcPaper.toFixed(0)}, ink ${measured.lcInk.toFixed(0)}).`;
 }
 
 /**
@@ -188,7 +176,7 @@ function stopAdvice(ramp: string, stop: number, passes: (stop: number) => boolea
  * name so that the order of the classes leaves no mark on them.
  */
 export function checkPaletteContrast(
-	colors: Record<string, ColorDefinition>,
+	colors: Palette,
 	usage: PaletteUsage,
 	options: PaletteContrastOptions,
 ): Diagnostic[] {
@@ -203,26 +191,16 @@ export function checkPaletteContrast(
 		for (const side of writtenSides(resolved, darkConfig)) {
 			const measured = contrastAgainst(side.y, poles);
 			if (measured.best >= minLc) continue;
-			const report = contrastReport(token, measured, minLc);
-			if (resolved.stop === null) {
-				found.push(
-					diagnostic(
-						"RI-1106",
-						`${report} The ${side.label} \`${side.value}\` is unsuitable as text on either --color-paper or --color-ink. It has no stops to fall back on. Lighten or darken the value, or use it as a fill and give the text its own token.`,
-					),
-				);
-				continue;
+			const poor = `@color "${token}" has low APCA contrast (best |Lc| ${measured.best.toFixed(0)} < ${minLc}; paper ${measured.lcPaper.toFixed(0)}, ink ${measured.lcInk.toFixed(0)}).`;
+			let verdict = `The ${side.label} \`${side.value}\` is unsuitable as text on either --color-paper or --color-ink. It has no stops to fall back on. Lighten or darken the value, or use it as a fill and give the text its own token.`;
+			if (resolved.stop !== null) {
+				const passes = (stop: number): boolean =>
+					contrastAgainst(oklchApcaY(rampStops(resolved.def, stop, darkConfig).light), poles)
+						.best >= minLc;
+				const advice = stopAdvice(resolved.ramp, resolved.stop, passes);
+				verdict = `Stop is unsuitable as text on either --color-paper or --color-ink.${advice ? ` For text, use ${advice}.` : ""}`;
 			}
-			const passes = (stop: number): boolean =>
-				contrastAgainst(oklchApcaY(rampStops(resolved.def, stop, darkConfig).light), poles).best >=
-				minLc;
-			const advice = stopAdvice(resolved.ramp, resolved.stop, passes);
-			found.push(
-				diagnostic(
-					"RI-1106",
-					`${report} Stop is unsuitable as text on either --color-paper or --color-ink.${advice ? ` For text, use ${advice}.` : ""}`,
-				),
-			);
+			found.push(diagnostic("RI-1106", `${poor} ${verdict}`));
 		}
 	}
 

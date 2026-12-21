@@ -7,6 +7,7 @@
 
 import { describe, expect, test } from "vitest";
 import { readImports } from "../../src/js/imports.js";
+import { rows } from "../helpers/kit/rows.js";
 
 describe("readImports", () => {
 	/** Each statement as the text it spans, with its specifier. */
@@ -75,5 +76,45 @@ describe("readImports", () => {
 	test("reads no statement whose specifier never closes", () => {
 		expect(readImports('import a from "a')).toEqual([]);
 		expect(readImports("import")).toEqual([]);
+	});
+	test("reads the clause as written, its `from` left out", () => {
+		expect(
+			readImports('import a, { b } from "x";\nimport "y";\nimport from from "z";').map(
+				({ clause }) => clause,
+			),
+		).toEqual(["a, { b }", "", "from"]);
+	});
+
+	test("reads statements no `;` separates, and one with a comment in its clause", () => {
+		expect(
+			statements('import a from "a"\nimport /* b */ b from "b"\nimport { c /* } */ } from "c"'),
+		).toEqual([
+			["a", 'import a from "a"'],
+			["b", 'import /* b */ b from "b"'],
+			["c", 'import { c /* } */ } from "c"'],
+		]);
+	});
+
+	test("reads attributes on the next line, but no `;` there", () => {
+		expect(statements('import d from "./d.json"\n\twith { type: "json" }\n;')).toEqual([
+			["./d.json", 'import d from "./d.json"\n\twith { type: "json" }'],
+		]);
+	});
+
+	describe("reads no `;` on the line after a comment that ends the line of", () => {
+		rows(
+			{
+				"the specifier": 'import a from "a"',
+				"the attributes": 'import a from "a" with { type: "json" }',
+			},
+			(_name, statement) => {
+				expect(statements(`${statement} // note\n;["b"].forEach(f)`)).toEqual([["a", statement]]);
+			},
+		);
+	});
+
+	test("reads a `;` after a block comment on its line", () => {
+		const statement = 'import a from "a" /* two\nlines */;';
+		expect(statements(`${statement}\nf()`)).toEqual([["a", statement]]);
 	});
 });

@@ -10,17 +10,15 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { cliContext } from "../../src/cli/context.js";
 import type { RiCode } from "../../src/diagnostics.js";
 import { resolveSourceFilesAsync } from "../../src/scanner/sources.js";
-import { parsed } from "../helpers/cli.js";
-import { captureTerminal } from "../helpers/console.js";
-import { messagesOf, throwsDiagnostic } from "../helpers/diagnostics.js";
-import { installedEngine } from "../helpers/package-layout.js";
-import { posixRelative } from "../helpers/paths.js";
-import { type ProjectFiles, entry, read, testProject } from "../helpers/test-project.js";
-import { occurrences } from "../helpers/text.js";
-import { themeOf } from "../helpers/theme.js";
+import { captureCommands } from "../helpers/engine/cli.js";
+import { messagesOf, throwsDiagnostic } from "../helpers/kit/diagnostics.js";
+import { installedEngine } from "../helpers/fs/package-layout.js";
+import { posixRelative } from "../helpers/checkout/paths.js";
+import { type ProjectFiles, entry, read, testProject } from "../helpers/fs/test-project.js";
+import { occurrences } from "../helpers/kit/text.js";
+import { themeOf } from "../helpers/engine/theme.js";
 
 /** The running test's project on disk: package.json lists Tailwind, plus the given files. */
 function project(files: ProjectFiles): string {
@@ -30,20 +28,21 @@ function project(files: ProjectFiles): string {
 	);
 }
 
-const out = captureTerminal();
+const cli = captureCommands();
 
 /** Whether `rel` exists under `root`. */
 const exists = (root: string, rel: string): boolean => existsSync(join(root, rel));
 
 /**
  * Run `rainbowindex migrate tailwind <argv>` in `root` as the command line runs
- * it, and answer what it said on stdout. Not the translation (`migrate` in
+ * it, with an empty environment and no installs ({@link captureCommands}), and
+ * answer what it said on stdout. Not the translation (`migrate` in
  * helpers.ts): the command around it.
  */
 async function runMigrate(root: string, ...argv: string[]): Promise<{ summary: string }> {
-	out.clear();
-	await parsed(["migrate", "tailwind", ...argv]).run(cliContext(root, { stdio: out }));
-	return { summary: out.logs.join("\n") };
+	cli.clear();
+	await cli.run(root, ["migrate", "tailwind", ...argv]);
+	return { summary: cli.logs.join("\n") };
 }
 
 /**
@@ -104,7 +103,7 @@ describe("--dry-run", () => {
 		const root = project({ "app/globals.css": ENTRY });
 		const result = await runMigrate(root, "--css", "app/globals.css", "--write", "--dry-run");
 		// The entry kept, then translated over, as `--write` without the dry run does.
-		expect(out.logs.filter((line) => line.startsWith("[rainbowindex] Would write:"))).toEqual([
+		expect(cli.logs.filter((line) => line.startsWith("[rainbowindex] Would write:"))).toEqual([
 			"[rainbowindex] Would write: app/globals.css.tailwind.bak",
 			"[rainbowindex] Would write: app/globals.css",
 			"[rainbowindex] Would write: migration-report.md",

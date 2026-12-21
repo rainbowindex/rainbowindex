@@ -9,10 +9,10 @@ import { describe, expect, test } from "vitest";
 import { listVariants } from "../../src/cascade/variants/listing.js";
 import { compileClassMemo } from "../../src/engine/class-entry.js";
 import { type ClassValidation, createClassInspector } from "../../src/engine/inspector.js";
-import { withCode } from "../helpers/diagnostics.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { compileClasses } from "../helpers/rules.js";
-import { readTheme, themeOf } from "../helpers/theme.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { compileClasses } from "../helpers/engine/rules.js";
+import { readTheme, themeOf } from "../helpers/engine/theme.js";
 
 // No breakpoint ships, so the suites that check responsive and container
 // variants declare the ones they name.

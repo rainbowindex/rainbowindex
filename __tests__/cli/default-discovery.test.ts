@@ -7,9 +7,9 @@
 
 import { describe, expect, it } from "vitest";
 import { buildCSS } from "../../src/cli/build.js";
-import { captureCommands, optionsFor } from "../helpers/cli.js";
-import { expectRules } from "../helpers/compiled-css.js";
-import { entry, testProject } from "../helpers/test-project.js";
+import { captureCommands, optionsFor } from "../helpers/engine/cli.js";
+import { expectRules } from "../helpers/engine/compiled-css.js";
+import { entry, testProject } from "../helpers/fs/test-project.js";
 
 const cli = captureCommands();
 

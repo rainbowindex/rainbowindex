@@ -261,3 +261,36 @@ export function splitTopLevelArgs(
 	pushPart(partStart, to);
 	return parts;
 }
+
+// ---------------------------------------------------------------------------
+// Words of code, as a reader of an expression asks for one at an offset
+// ---------------------------------------------------------------------------
+
+/** A JavaScript identifier, as a pattern source: what {@link identifierAt} reads. */
+export const IDENTIFIER_SOURCE = "[\\p{ID_Start}$_][\\p{ID_Continue}$]*";
+
+/** A character that continues an identifier, as a pattern source. */
+const ID_CONTINUE_SOURCE = "[\\p{ID_Continue}$]";
+
+const IDENTIFIER_AT = new RegExp(IDENTIFIER_SOURCE, "uy");
+const CONTINUES_WORD = new RegExp(`^${ID_CONTINUE_SOURCE}`, "u");
+/** What a word that is that word follows: no identifier character, and no `.` that makes it a property. */
+const ENDS_WORD_OR_PROPERTY = new RegExp(`(?:${ID_CONTINUE_SOURCE}|\\.)$`, "u");
+
+/** The identifier that starts at `at` in `code`, or null when none does. */
+export function identifierAt(code: string, at: number): string | null {
+	IDENTIFIER_AT.lastIndex = at;
+	return IDENTIFIER_AT.exec(code)?.[0] ?? null;
+}
+
+/**
+ * Whether the word `word` stands at `at` as that word: inside no longer name,
+ * and no property (`x.return`), so a keyword is read only where it is one.
+ */
+export function keywordAt(code: string, at: number, word: string): boolean {
+	if (!code.startsWith(word, at)) return false;
+	const before = code.slice(Math.max(0, at - 2), at);
+	if (before !== "" && ENDS_WORD_OR_PROPERTY.test(before)) return false;
+	const after = code.slice(at + word.length, at + word.length + 2);
+	return after === "" || !CONTINUES_WORD.test(after);
+}

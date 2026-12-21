@@ -14,9 +14,9 @@
 
 import { describe, expect, it } from "vitest";
 import { parseUtility } from "../../src/utilities/parser.js";
-import { colorMix as mix } from "../helpers/emitted.js";
-import { emits } from "../helpers/rows.js";
-import { themeOf, withFixtures } from "../helpers/theme.js";
+import { colorMix as mix } from "../helpers/fixtures/emitted.js";
+import { emits } from "../helpers/engine/emits.js";
+import { themeOf, withFixtures } from "../helpers/engine/theme.js";
 
 /** The former default palette: every `error-*` and `info-*` row reads it. */
 const palette = withFixtures(["colors"]);

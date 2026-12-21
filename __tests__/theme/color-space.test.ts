@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { rows } from "../helpers/rows.js";
+import { rows } from "../helpers/kit/rows.js";
 import { apcaContrast, cssColorApcaY } from "../../src/theme/color/apca.js";
 import { formatOklch, gamutSafeChroma, oklchToSrgb } from "../../src/theme/color/color-space.js";
 import {

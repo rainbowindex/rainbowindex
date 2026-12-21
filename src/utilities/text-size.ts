@@ -16,6 +16,7 @@ import { slashValue } from "../vocabulary/rule-text.js";
 import { ownCSS, type UtilityContext, type UtilityResolver } from "./context.js";
 import { multi, single, type UtilityResult } from "./result.js";
 import { spacingMultiple } from "./values.js";
+import { textLeadingVariable, textVariable } from "../theme/tokens/names.js";
 
 // ---------------------------------------------------------------------------
 // Line heights
@@ -140,11 +141,11 @@ function generateFluidText(
 	if (ramp === null) return null;
 	// The ramp runs between the two sizes' rem values; its bounds are the sizes'
 	// own variables, so a size retuned at run time moves its end of the clamp.
-	const bound = ({ name, rem }: RemSize) => ({ rem, css: `var(--text-${name})` });
+	const bound = ({ name, rem }: RemSize) => ({ rem, css: textVariable(name) });
 	const fontSize = rampClamp(ramp, bound(start), bound(end));
 
 	// The last size named wins the line-height, unless a modifier overrides it.
-	return multi(["font-size", fontSize], ["line-height", lh ?? `var(--text-${end.name}-leading)`]);
+	return multi(["font-size", fontSize], ["line-height", lh ?? textLeadingVariable(end.name)]);
 }
 
 /**
@@ -187,8 +188,8 @@ export function textSize(own: OwnValue): UtilityResolver {
 		const { lh } = lineHeight;
 		if (Object.hasOwn(theme.text, sizeName)) {
 			return multi(
-				["font-size", `var(--text-${sizeName})`],
-				["line-height", lh ?? `var(--text-${sizeName}-leading)`],
+				["font-size", textVariable(sizeName)],
+				["line-height", lh ?? textLeadingVariable(sizeName)],
 			);
 		}
 		// text-[arbitrary] — a font size is a length or a percentage, and a hint

@@ -16,7 +16,7 @@
  * Paths are compared as the file they open, through every symlink and in
  * whatever case they are spelled (`realpathSync.native`), which is what a
  * bundler's resolution amounts to and what the compiler compares paths by
- * (src/project/file-identity.ts). Spelled two ways, one file would be inlined
+ * (src/project/node/file-identity.ts). Spelled two ways, one file would be inlined
  * twice, and the bundle would hold two of everything for the harness's reason
  * rather than the compiler's.
  */
@@ -25,7 +25,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import postcss, { type ChildNode, type Plugin, type Root } from "postcss";
 import { DIRECTIVE_NAMES_SET } from "../../../src/directives/names.js";
-import { declared, preflightsIn, rootBlocksIn } from "../../helpers/compiled-css.js";
+import { declared, preflightsIn, rootBlocksIn } from "../../helpers/engine/compiled-css.js";
 
 /** An at-rule a condition on an `@import` wraps the imported file in. */
 interface Wrapper {
@@ -203,7 +203,7 @@ const DIRECTIVE_AT_RULE_RE = new RegExp(
 
 /** What a stylesheet holds of what a compile adds, and of what it must take out. */
 export interface Marks {
-	/** Preflights (`preflightsIn`, helpers/compiled-css.ts). */
+	/** Preflights (`preflightsIn`, helpers/engine/compiled-css.ts). */
 	readonly preflight: number;
 	/**
 	 * Declarations of the theme's `--color-brand-500`, leaving out the
@@ -221,7 +221,7 @@ export interface Marks {
 	readonly raw: number;
 }
 
-/** The {@link Marks} of `css`, read with the markers helpers/compiled-css.ts spells once. */
+/** The {@link Marks} of `css`, read with the markers helpers/engine/compiled-css.ts spells once. */
 export function marks(css: string): Marks {
 	return {
 		preflight: preflightsIn(css),

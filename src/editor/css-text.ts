@@ -5,19 +5,15 @@
  *
  * Each is the lexer's own reading (css/lexer.ts), under the stylesheet rule: a
  * string ends at its line, `//` is a comment only where a statement could
- * start, and a backslash escapes what follows it. An editor reader that reads
- * its text under another of the lexer's presets blanks it with
- * {@link blankTriviaUnder}, naming the preset.
+ * start, and a backslash escapes what follows it. A reader that reads its text
+ * under another of the lexer's presets blanks it with css/comments.ts'
+ * `blankCommentsAndStrings`, naming the preset.
  */
 
 import { CC_STAR, isCSSLineBreak } from "../chars.js";
-import { blankSpan, replaceTrivia } from "../css/comments.js";
-import {
-	closingBrace as closingBraceIn,
-	eachTrivia,
-	type LexOptions,
-	STYLESHEET,
-} from "../css/lexer.js";
+import { blankCommentsAndStrings } from "../css/comments.js";
+import { closingBrace as closingBraceIn, eachTrivia, STYLESHEET } from "../css/lexer.js";
+import type { BlankOptions } from "../text.js";
 
 /** A comment or a string in a stylesheet, delimiters included. */
 export interface CssTrivia {
@@ -49,18 +45,15 @@ export function cssTrivia(css: string): CssTrivia[] {
 	return found;
 }
 
-/** How {@link blankTrivia} blanks. */
-export interface BlankTriviaOptions {
-	/**
-	 * Keep each line break inside a comment or a string — a CR, an LF, a CRLF,
-	 * a line or paragraph separator, as the canonical blank keeps them
-	 * (`blank` in text.ts) — so a line of the blanked text is the line it was.
-	 * Left out, every character becomes a
-	 * space, as the compiler collapses a comment to a space before it reads a
-	 * directive body line by line.
-	 */
-	readonly keepLineBreaks?: boolean;
-}
+/**
+ * How {@link blankTrivia} blanks: `keepLineBreaks` keeps each line break inside
+ * a comment or a string — a CR, an LF, a CRLF, a line or paragraph separator —
+ * so a line of the blanked text is the line it was. Left out, every character
+ * becomes a space, as the compiler collapses a comment to a space before it
+ * reads a directive body line by line. The canonical blank's own options
+ * (text.ts).
+ */
+export type BlankTriviaOptions = BlankOptions;
 
 /**
  * `css` with every comment and string turned into spaces, each offset where it
@@ -68,17 +61,7 @@ export interface BlankTriviaOptions {
  * `@apply` in a comment, the `}` in `content: "}"`.
  */
 export function blankTrivia(css: string, options: BlankTriviaOptions = {}): string {
-	return blankTriviaUnder(css, STYLESHEET, options);
-}
-
-/** {@link blankTrivia}, with comments and strings found as `preset` finds them. */
-export function blankTriviaUnder(
-	css: string,
-	preset: LexOptions,
-	options: BlankTriviaOptions = {},
-): string {
-	const blank = blankSpan(css, options);
-	return replaceTrivia(css, preset, { comment: blank, string: blank });
+	return blankCommentsAndStrings(css, STYLESHEET, options);
 }
 
 /**

@@ -15,7 +15,8 @@ import {
 	RETARGETING_VARIANT_NAMES,
 } from "../vocabulary/pseudo-elements.js";
 import { keepsElement, readArbitraryVariant } from "../vocabulary/selector-text.js";
-import { isBracketed } from "../vocabulary/grammar.js";
+import { arbitraryOpener, isBracketed } from "../vocabulary/grammar.js";
+import type { NameQuery } from "./snapshot.js";
 
 /**
  * Variants whose place in a stack changes what the class styles. `*` and `**`
@@ -43,8 +44,9 @@ const ORDER_SENSITIVE_VARIANTS: ReadonlySet<string> = new Set([
  * `[.active]:hover:p-2` style the same element at the same specificity, so they
  * have to collide, or the class written first decides.
  */
-function isOrderSensitiveVariant(variant: string, moving: ReadonlySet<string>): boolean {
-	if (!variant.startsWith("[")) return ORDER_SENSITIVE_VARIANTS.has(variant) || moving.has(variant);
+function isOrderSensitiveVariant(variant: string, moving: NameQuery): boolean {
+	if (arbitraryOpener(variant) !== "[")
+		return ORDER_SENSITIVE_VARIANTS.has(variant) || moving.has(variant);
 	// A bracket the cascade cannot read — not one whole `[…]`, or text it
 	// refuses — resolves to no rule at all, and keeps its place.
 	const read = isBracketed(variant) ? readArbitraryVariant(variant) : null;
@@ -60,10 +62,7 @@ function isOrderSensitiveVariant(variant: string, moving: ReadonlySet<string>): 
  * names the theme's `@custom` variants that keep their place as well. Output
  * text keeps the original spelling — only the claim key is normalized.
  */
-export function canonicalVariants(
-	variants: readonly string[],
-	moving: ReadonlySet<string>,
-): string {
+export function canonicalVariants(variants: readonly string[], moving: NameQuery): string {
 	if (variants.length === 0) return "";
 	if (variants.length === 1) return `${variants[0]}:`;
 	const canonical: string[] = [];

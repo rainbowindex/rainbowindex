@@ -5,9 +5,8 @@
  * fonts), so the theme-keyed caches survive a rebuild.
  */
 
-import type { Diagnostic } from "../diagnostics.js";
 import { weakMemo } from "../memo.js";
-import { collect, type Report } from "../report.js";
+import type { Report } from "../report.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
 
 /**
@@ -22,36 +21,23 @@ export type FontResolver = (
 ) => Promise<ResolvedTheme["fonts"]> | ResolvedTheme["fonts"];
 
 /**
- * A theme's fonts as the build emits them, and what resolving them reported —
- * heard while the compile collected its classes, and said by its finish, before
- * the render's.
- */
-export interface ResolvedFonts {
-	readonly fonts: ResolvedTheme["fonts"];
-	readonly diagnostics: readonly Diagnostic[];
-}
-
-/**
- * Start resolving `theme`'s fonts with `resolve`.
+ * Start resolving `theme`'s fonts with `resolve`, which reports what it finds to
+ * `report` — the entry's `fonts` stage, said after the classes' however the two
+ * interleave as they run.
  *
  * Started rather than awaited, so a caller does the rest of its work while the
  * fetch runs: a build pays the longer of its scan and the fetch, not their sum.
  * The compile awaits the promise (`compileEntry`), so a rejection surfaces
  * there, and never as an unhandled one before it.
  */
-export function startFonts(theme: ResolvedTheme, resolve: FontResolver): Promise<ResolvedFonts> {
-	const ready = resolvingFonts(theme.fonts, resolve);
+export function startFonts(
+	theme: ResolvedTheme,
+	resolve: FontResolver,
+	report: Report,
+): Promise<ResolvedTheme["fonts"]> {
+	const ready = (async () => resolve(theme.fonts, report))();
 	ready.catch(() => {});
 	return ready;
-}
-
-async function resolvingFonts(
-	declared: ResolvedTheme["fonts"],
-	resolve: FontResolver,
-): Promise<ResolvedFonts> {
-	const heard = collect();
-	const fonts = await resolve(declared, heard);
-	return { fonts, diagnostics: heard.found };
 }
 
 /**

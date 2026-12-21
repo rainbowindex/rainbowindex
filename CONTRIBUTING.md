@@ -89,8 +89,10 @@ src/
   migrate/       Tailwind v4 CSS entry → directives
   project/       the project model: rainbowindex.json, the entry lookup and
                  the choice among the stylesheets it finds (choose-entry.ts),
-                 entry kind, @import inlining and resolvers, path aliases, the
-                 disk probes, kept projects
+                 entry kind, @import inlining and resolvers, path aliases — none
+                 of it reads a disk, so an editor host runs it on its own files.
+                 What does is project/node/: the disk probes, the Node
+                 resolver, kept projects
   scanner/       class extraction from source files
   styles/        the shipped CSS, laid out as in dist/ (base, Tailwind preset, themes)
   theme/         resolved theme shape and what it ships with (defaults.ts, the
@@ -112,11 +114,11 @@ It is handed the resolver and the classes already parsed, and names that
 layer's types only, which are erased before anything runs.
 `__tests__/core/layering.test.ts` reads the imports and fails on one that
 points the other way, as it does on an import of `integrations/` from anywhere
-but `entries/`.
+but `entries/`, or of `project/node/` from the rest of `project/`.
 
 A file sits at the root of `src/` only if several areas import it (`chars`,
-`text`, `paths`, `io`, `suggest`, `runtime`, `atomic-file`,
-`diagnostic-codes.generated`, `diagnostics`, `report`, `sink`, `memo`, `jsonc`,
+`text`, `paths`, `io`, `suggest`, `runtime`, `atomic-file`, `display-path`,
+`diagnostic-codes.generated`, `diagnostics`, `report`, `sink`, `memo`, `records`, `jsonc`,
 `json-file`, `safelist`). Anything else lives in the area that uses it, a
 single-file feature behind a public export included: `recipe` in `merge/`,
 `preset` in `project/`. `__tests__/core/docs-figures.test.ts` holds this section to
@@ -280,7 +282,7 @@ sources to the `.ts` beside it, so a bare `node scripts/generate-<x>.mjs` fails
 at link time: run it through `pnpm gen <x>`. `pnpm test` runs all of them, on
 every Node the repository supports.
 
-`__tests__/helpers/docs.ts` reads the pages in `docs/` for their links and the
+`__tests__/helpers/checkout/docs.ts` reads the pages in `docs/` for their links and the
 anchors their headings get, and `scripts/lib/docs.mjs#proseLines` tells their
 prose from fenced code. `scripts/lib/diagnostics-reference.mjs` reads the
 diagnostics table with the rules its preamble states. A range heading in

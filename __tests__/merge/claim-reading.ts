@@ -14,9 +14,9 @@
  */
 
 import { readNamespacedClaim } from "../../src/merge/claim-codec.js";
-import { claimsFor } from "../helpers/merge.js";
-import { resolveClass } from "../helpers/resolve.js";
-import { asTheme, type ThemeSource } from "../helpers/theme.js";
+import { claimsFor } from "../helpers/engine/merge.js";
+import { resolveClass } from "../helpers/engine/resolve.js";
+import { asTheme, type ThemeSource } from "../helpers/engine/theme.js";
 
 /**
  * The CSS property a claim names: the claim itself, or what follows its

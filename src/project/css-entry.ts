@@ -5,7 +5,7 @@
  * framework: a candidate counts only when what it reaches makes it an entry,
  * and which of the candidates that reach a theme is the entry is a question
  * about the set, so a host runs the lookup rather than this list. A host's own
- * list of files is read as folders here too. IO-free.
+ * list of files is read as folders here too.
  */
 
 import { slashes } from "../paths.js";

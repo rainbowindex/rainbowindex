@@ -18,14 +18,13 @@ import type { SourceExtractionInput } from "../../src/scanner/class-extraction.j
 import {
 	BINDINGS,
 	everyDialect,
-	expectReading,
-	type Reading,
 	type ReadingRow,
 	read,
 	readFile,
-} from "../helpers/candidates.js";
-import { withCode } from "../helpers/diagnostics.js";
-import { rows } from "../helpers/rows.js";
+	readings,
+} from "../helpers/engine/candidates.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { rows } from "../helpers/kit/rows.js";
 
 /** The RI-1412 lines reading `input` reports, the build's and the editor's alike. */
 const warn = (input: SourceExtractionInput): string[] => withCode(readFile(input).found, "RI-1412");
@@ -33,21 +32,13 @@ const warn = (input: SourceExtractionInput): string[] => withCode(readFile(input
 /** A file, named for where it holds what it holds. */
 type Files = ReadonlyArray<readonly [name: string, input: SourceExtractionInput]>;
 
-/** `list` written as each dialect writes a class list, a row each named `<what> in .<extension>`. */
-const inEachDialect = (
-	what: string,
-	list: string,
-	values: Readonly<Record<string, Reading>> = {},
-): Array<readonly [string, ReadingRow]> =>
-	everyDialect(list, values).map(([dialect, row]) => [`${what} ${dialect}`, row]);
-
 /** The escaped form of two values with spaces, which a class list holds as written. */
 const ESCAPED = ["bg-[url('a_b')]", "grid-cols-[1fr_2fr]"];
 
 /** A file holding whitespace in an arbitrary value where a class list is read: one RI-1412 each. */
 const REPORTS: Files = [
 	...["bg-[url('a b')]", "grid-cols-[1fr 2fr]", "content-[a b]", "shadow-[0 2px red]"].flatMap(
-		(cls) => inEachDialect(`a class list holding ${cls}`, cls),
+		(cls) => everyDialect(cls, {}, `a class list holding ${cls}`),
 	),
 	[
 		"an HTML class attribute left open",
@@ -111,8 +102,8 @@ const QUIET: Files = [
 	...BINDINGS.map(
 		({ path, content }) => [`a class binding: ${content}`, { path, content }] as const,
 	),
-	...inEachDialect("the escaped form", ESCAPED.join(" ")),
-	...inEachDialect("a real component's classes", "p-4 hover:bg-red-500 -mt-2 w-1/2"),
+	...everyDialect(ESCAPED.join(" "), {}, "the escaped form"),
+	...everyDialect("p-4 hover:bg-red-500 -mt-2 w-1/2", {}, "a real component's classes"),
 ];
 
 describe("RI-1412", () => {
@@ -139,14 +130,11 @@ describe("RI-1412", () => {
 });
 
 describe("what a quiet file still collects", () => {
-	rows<ReadingRow>(
-		[
-			...BINDINGS.map(({ path, content, classes }): [string, ReadingRow] => [
-				`a class binding's literals: ${content}`,
-				{ path, content, values: read(...classes) },
-			]),
-			...inEachDialect("the escaped form,", ESCAPED.join(" "), read(...ESCAPED)),
-		],
-		(_case, row) => expectReading(row),
-	);
+	readings([
+		...BINDINGS.map(({ path, content, classes }): [string, ReadingRow] => [
+			`a class binding's literals: ${content}`,
+			{ path, content, values: read(...classes) },
+		]),
+		...everyDialect(ESCAPED.join(" "), read(...ESCAPED), "the escaped form"),
+	]);
 });

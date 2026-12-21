@@ -22,10 +22,10 @@ import { expandGroupsInStylesheet } from "../directives/apply-statement.js";
 import { parseFileDisables } from "../directives/suppress.js";
 import { getFontPreloadLinks } from "../fonts/preload.js";
 import { CSS_FILE_RE } from "../project/folders.js";
-import { DEV_CONSOLE, DISCARD } from "../report.js";
-import { DiagnosticSink } from "../sink.js";
+import { DEV_CONSOLE, DISCARD, replay } from "../report.js";
 import { attachWatcher, scanCacheFor } from "../scanner/scan-cache.js";
 import { isSourceFile } from "../scanner/source-files.js";
+import { DiagnosticSink } from "../sink.js";
 import { projectRoot } from "./options.js";
 import { postcssPlugin } from "./postcss/plugin.js";
 import { moduleFile, SNAPSHOT_IDS, snapshotModule } from "./snapshot-module.js";
@@ -190,8 +190,15 @@ export default function rainbowindexVite(): Plugin[] {
 				// Expand the variant groups inside @apply / @a bodies: the canonical
 				// `@apply hover:(px-2 leading-none)` becomes `hover:px-2
 				// hover:leading-none`, so what runs after this pass, Vite's CSS
-				// pipeline among it, reads plain class lists. `processApply` reads the
-				// groups too, for a build that runs the PostCSS plugin on its own.
+				// pipeline among it, reads plain class lists.
+				//
+				// Why this runs here as well as in `processApply`: a project that
+				// configures PostCSS itself (`injected` false, postcss-config.ts)
+				// owns the plugin list, so our pass may run after the project's
+				// own plugins, or not at all. Those plugins, and Vite's CSS
+				// transforms, must not see the group syntax. The PostCSS pass still
+				// reads groups for a build that runs it without Vite; on text this
+				// pass flattened it finds none, and raises nothing a second time.
 				//
 				// This pass runs before the compile, so no analysis holds the
 				// stylesheet's `ri-disable` codes yet: its sink reads them straight
@@ -199,7 +206,7 @@ export default function rainbowindexVite(): Plugin[] {
 				// to report (RI-1040), once.
 				const sink = new DiagnosticSink(parseFileDisables(code, DISCARD));
 				const safe = expandGroupsInStylesheet(code, sink, file);
-				for (const found of sink.diagnostics) report.report(found);
+				replay(sink.diagnostics, report);
 				return safe !== code ? safe : null;
 			},
 

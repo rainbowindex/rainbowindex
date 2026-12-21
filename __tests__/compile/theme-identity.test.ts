@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from "vitest";
 import { referencedThemeOf } from "../../src/compile/analyze.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
 import { keptEntryAnalysis } from "./compiled.js";
 
 /** The theme an entry's build compiles against: its analysis through the entry memo. */

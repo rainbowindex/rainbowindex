@@ -5,13 +5,13 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { expectRules } from "../helpers/compiled-css.js";
-import { parsed } from "../helpers/css-parse.js";
-import { withCode } from "../helpers/diagnostics.js";
-import { parseAnimateBody } from "../helpers/directive-bodies.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
-import { entry } from "../helpers/test-project.js";
-import { readTheme } from "../helpers/theme.js";
+import { expectRules } from "../helpers/engine/compiled-css.js";
+import { parsed } from "../helpers/kit/css-parse.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { parseAnimateBody } from "../helpers/engine/directive-bodies.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
+import { entry } from "../helpers/fs/test-project.js";
+import { readTheme } from "../helpers/engine/theme.js";
 import { ownEntries } from "./kit.js";
 
 /** One canonical `@animate` entry named `spin`. */
@@ -63,6 +63,16 @@ describe("an @animate entry", () => {
 		expect(read.theme.customUtilities.map((u) => u.name)).toEqual(["animate-glow", "animate-near"]);
 		expect(read.codes).toEqual(["RI-1047"]);
 		expect(withCode(read, "RI-1047")).toEqual([expect.stringContaining("never defined")]);
+	});
+
+	it("warns of a near miss for an animation it declares, at any depth, but not one in a comment or a string", () => {
+		const nested = readTheme("@animate {\n\tnear { &:hover { animation-name: near; } }\n}");
+		expect(nested.codes).toEqual(["RI-1047"]);
+		const quiet = readTheme(
+			'@animate {\n\tglow { /* animation: none; */ content: "animation: x"; opacity: 0.5; }\n}',
+		);
+		expect(quiet.theme.customUtilities.map((u) => u.name)).toEqual(["animate-glow"]);
+		expect(quiet.codes).toEqual([]);
 	});
 
 	it("is told by its own keyframes alone, the ones its reader reads", () => {

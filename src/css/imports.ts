@@ -8,9 +8,9 @@
  * way.
  */
 
-import { isCSSWhitespace, skipWhile } from "../chars.js";
+import { isCSSWhitespace, isQuoteCode, skipWhile } from "../chars.js";
 import { trimCSSWhitespace } from "./whitespace.js";
-import { unescapeIdent, unescapeString } from "./escape.js";
+import { escapeEnd, unescapeIdent, unescapeString } from "./escape.js";
 import { atRules, isCSSAtRuleNamed } from "./at-rules.js";
 import { readString, STYLESHEET } from "./lexer.js";
 import { isCallTo } from "./calls.js";
@@ -29,8 +29,7 @@ export interface ImportTargetRead {
  * reads a string's ({@link unescapeString}): `"a\"b"` is `a"b`.
  */
 function readQuotedImportTarget(src: string, start: number): ImportTargetRead {
-	const quote = src[start];
-	if (quote !== '"' && quote !== "'") return { target: null, nextIndex: start };
+	if (!isQuoteCode(src.charCodeAt(start))) return { target: null, nextIndex: start };
 	const { end, closed } = readString(src, start);
 	if (!closed) return { target: null, nextIndex: end };
 	return { target: unescapeString(src.slice(start + 1, end - 1)), nextIndex: end };
@@ -55,7 +54,7 @@ export function readURL(src: string, start: number): ImportTargetRead {
 	if (!isCallTo(src, "url", start)) return { target: null, nextIndex: start };
 	const first = skipWhile(src, start + URL_OPEN, isCSSWhitespace);
 	const pastParen = (at: number): number => (src[at] === ")" ? at + 1 : at);
-	if (src[first] === '"' || src[first] === "'") {
+	if (isQuoteCode(src.charCodeAt(first))) {
 		const quoted = readQuotedImportTarget(src, first);
 		return {
 			target: quoted.target,
@@ -63,7 +62,7 @@ export function readURL(src: string, start: number): ImportTargetRead {
 		};
 	}
 	let i = first;
-	while (i < src.length && src[i] !== ")") i += src[i] === "\\" ? 2 : 1;
+	while (i < src.length && src[i] !== ")") i = src[i] === "\\" ? escapeEnd(src, i) : i + 1;
 	const end = Math.min(i, src.length);
 	const target = unescapeIdent(trimCSSWhitespace(src.slice(first, end)));
 	return { target: target || null, nextIndex: pastParen(end) };
@@ -80,7 +79,7 @@ export function readURL(src: string, start: number): ImportTargetRead {
 export function readImportTarget(src: string, paramsStart: number): ImportTargetRead {
 	const i = skipWhile(src, paramsStart, isCSSWhitespace);
 	if (i >= src.length) return { target: null, nextIndex: i };
-	if (src[i] === '"' || src[i] === "'") {
+	if (isQuoteCode(src.charCodeAt(i))) {
 		return readQuotedImportTarget(src, i);
 	}
 	return readURL(src, i);

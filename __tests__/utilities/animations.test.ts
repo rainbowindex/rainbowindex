@@ -5,9 +5,9 @@
 
 import { describe } from "vitest";
 import { ANIMATIONS } from "../../src/utilities/animations.js";
-import { negativeSpacing, spacing } from "../helpers/emitted.js";
-import { emits, everyStatic } from "../helpers/rows.js";
-import { themeOf } from "../helpers/theme.js";
+import { negativeSpacing, spacing } from "../helpers/fixtures/emitted.js";
+import { emits, everyStatic } from "../helpers/engine/emits.js";
+import { themeOf } from "../helpers/engine/theme.js";
 
 /** The enter/exit shorthand: the keyframes' name, then the three slots its modifiers set. */
 const motion = (keyframes: "enter" | "exit") =>

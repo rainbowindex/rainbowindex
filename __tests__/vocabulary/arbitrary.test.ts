@@ -10,9 +10,9 @@ import { describe, expect, it } from "vitest";
 import { parseUtility } from "../../src/utilities/parser.js";
 import { arbitraryParts, headOf, isUnreadable } from "../../src/vocabulary/arbitrary.js";
 import { arbitraryValueKind } from "../../src/vocabulary/colors.js";
-import { riFor } from "../helpers/merge.js";
-import { declsOf } from "../helpers/resolve.js";
-import { compileClasses } from "../helpers/rules.js";
+import { riFor } from "../helpers/engine/merge.js";
+import { declsOf } from "../helpers/engine/resolve.js";
+import { compileClasses } from "../helpers/engine/rules.js";
 
 /** `ri()` bound to the shipped defaults, so no merge here reads what another suite published. */
 const ri = riFor();

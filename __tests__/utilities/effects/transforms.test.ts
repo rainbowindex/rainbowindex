@@ -6,9 +6,9 @@
 import { describe, expect, it, test } from "vitest";
 import { FRACTIONAL } from "../../../src/utilities/values.js";
 import { TRANSFORMS } from "../../../src/utilities/effects/transforms.js";
-import { expectEmittedInOrder } from "../../helpers/cascade.js";
-import { declsOf } from "../../helpers/resolve.js";
-import { emits, everyStatic } from "../../helpers/rows.js";
+import { expectEmittedInOrder } from "../../helpers/engine/cascade.js";
+import { declsOf } from "../../helpers/engine/resolve.js";
+import { emits, everyStatic } from "../../helpers/engine/emits.js";
 
 /**
  * The individual-transform shorthands an axis class writes beside its slot.

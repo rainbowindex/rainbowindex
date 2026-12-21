@@ -54,6 +54,9 @@ const MASK_STATICS = staticTable([
 // ---------------------------------------------------------------------------
 
 // Composable mask images. Each gradient family reads its stops from
+/** The slot a mask layer's image or stops are written into: `--ri-mask-linear`. */
+const maskLayerSlot = (layer: string): string => `--ri-mask-${layer}`;
+
 // `--ri-mask-*` custom properties so that `*-from-*` and `*-to-*` utilities
 // compose — each sets only its own var plus the family's byte-identical image.
 // The stop model is the background gradient's (utilities/gradients.ts), with a
@@ -63,7 +66,7 @@ const MASK_STATICS = staticTable([
 
 /** A mask layer's two stops, the colour and the position each reads. */
 const maskStops = (layer: string): string =>
-	stopList(`--ri-mask-${layer}`, [
+	stopList(maskLayerSlot(layer), [
 		["from", "black"],
 		["to", "transparent"],
 	]);
@@ -104,7 +107,7 @@ type MaskLayer = keyof typeof MASK_LAYER_IMAGE;
  * a child's mask never picks up a layer its parent set.
  */
 export const MASK_LAYER_SLOTS: readonly string[] = Object.freeze(
-	Object.keys(MASK_LAYER_IMAGE).map((layer) => `--ri-mask-${layer}`),
+	Object.keys(MASK_LAYER_IMAGE).map((layer) => maskLayerSlot(layer)),
 );
 /** `mask-image`, one layer per family and edge, each always set. */
 const MASK_IMAGE = layeredSlots(
@@ -144,16 +147,16 @@ const POSITION_ORDER = [
  * `mask-*-to-*` render when the opposite stop is never set, as the gradient
  * positions do.
  */
-export const MASK_SLOTS: readonly SlotRegistration[] = Object.freeze([
+const MASK_SLOTS: readonly SlotRegistration[] = Object.freeze([
 	...MASK_IMAGE.slots,
-	...POSITION_ORDER.flatMap((layer) => stopSlots(`--ri-mask-${layer}`, STOP_POSITION_INITIAL)),
+	...POSITION_ORDER.flatMap((layer) => stopSlots(maskLayerSlot(layer), STOP_POSITION_INITIAL)),
 ]);
 
 /** A class's own declarations, then the layers it draws and the composition. */
 function maskLayers(own: Array<[string, string]>, layers: readonly MaskLayer[]): UtilityResult {
 	return multi(
 		...own,
-		...layers.map((layer): [string, string] => [`--ri-mask-${layer}`, MASK_LAYER_IMAGE[layer]]),
+		...layers.map((layer): [string, string] => [maskLayerSlot(layer), MASK_LAYER_IMAGE[layer]]),
 		[MASK_IMAGE.property, MASK_IMAGE.composed],
 		["mask-composite", "intersect"],
 	);
@@ -200,7 +203,7 @@ const LAYERS_OF: Readonly<Record<string, readonly MaskLayer[]>> = Object.freeze(
 function maskStop(family: string, layers: readonly MaskLayer[], end: "from" | "to"): RootRow {
 	const on = (slot: (prefix: string) => string, value: string) =>
 		maskLayers(
-			layers.map((layer): [string, string] => [slot(`--ri-mask-${layer}`), value]),
+			layers.map((layer): [string, string] => [slot(maskLayerSlot(layer)), value]),
 			layers,
 		);
 	return {
@@ -265,6 +268,7 @@ export const MASKS: Family = {
 		{
 			// Any mask slot, the unregistered shape, size and colour stops included:
 			// they are read by the same `mask-image` the registered layers compose.
+			id: "mask",
 			registrations: MASK_SLOTS,
 			test: (css) => css.includes("--ri-mask-"),
 		},

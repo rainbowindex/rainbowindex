@@ -15,11 +15,11 @@ import { analyzeProjectCSS, type EntryAnalysis } from "../../src/compile/analyze
 import { compileEntry } from "../../src/compile/pipeline.js";
 import { diagnostic } from "../../src/diagnostics.js";
 import { createEditorSession } from "../../src/editor/session.js";
-import { rulesFor } from "../helpers/compiled-css.js";
-import { codesOf, messagesOf, ownCodes, withCode } from "../helpers/diagnostics.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { spanOf, spanText } from "../helpers/spans.js";
-import { compileStylesheet, KEEP_FONTS } from "../helpers/stylesheet.js";
+import { rulesFor } from "../helpers/engine/compiled-css.js";
+import { codesOf, messagesOf, ownCodes, withCode } from "../helpers/kit/diagnostics.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { spanOf, spanText } from "../helpers/kit/spans.js";
+import { compileStylesheet, KEEP_FONTS } from "../helpers/engine/stylesheet.js";
 import { keptEntryAnalysis } from "./compiled.js";
 
 /** Where the entry {@link finished} compiles is, and what it reads beside the analysis. */
@@ -41,7 +41,7 @@ async function finished(
 	{ from, imports = null, before }: FinishedOptions = {},
 ) {
 	let analysis: EntryAnalysis | undefined;
-	const result = await compileEntry(
+	const { compiled: result } = await compileEntry(
 		stylesheetOf(css, from, imports),
 		{ resolveFonts: KEEP_FONTS },
 		(read) => {

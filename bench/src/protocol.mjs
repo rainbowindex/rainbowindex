@@ -18,20 +18,24 @@ const RESULT_PREFIX = "##BENCH##";
 
 /**
  * The timed scenarios, in the order the table shows them: the tinybench task
- * each runs, which names its latency in the record, and the tier it is measured
- * on (`harness.mjs`). A measurement is one phase, in a process of its own: the
+ * each runs, which names its latency in the record; the tier it is measured
+ * on (`harness.mjs`); what it times, the session's `build` or its `scan`; and
+ * whether each iteration first saves an edit to the tree (`edits`). An edit is
+ * staged outside the timed window: writing a file is the editor's cost, not
+ * the compiler's, and a constant of a few milliseconds that would be a bigger
+ * share of the fast engines' figures than of the slow ones'. A measurement is one phase, in a process of its own: the
  * cold build, or one tier's scenarios. The watched tier is apart from the
  * library tier because it edits the tree on disk and each engine holds
  * filesystem state across rebuilds, so it must not share a heap with the
  * in-memory tier it is compared against.
  */
 export const SCENARIOS = Object.freeze(
-	/** @satisfies {readonly { task: string; tier: Tier }[]} */ (
+	/** @satisfies {readonly { task: string; tier: Tier; times: "build" | "scan"; edits: boolean }[]} */ (
 		/** @type {const} */ ([
-			{ task: "rebuild-watched", tier: "watched" },
-			{ task: "rebuild-unchanged", tier: "library" },
-			{ task: "rebuild-incremental", tier: "library" },
-			{ task: "scan", tier: "library" },
+			{ task: "rebuild-watched", tier: "watched", times: "build", edits: true },
+			{ task: "rebuild-unchanged", tier: "library", times: "build", edits: false },
+			{ task: "rebuild-incremental", tier: "library", times: "build", edits: true },
+			{ task: "scan", tier: "library", times: "scan", edits: false },
 		])
 	),
 );

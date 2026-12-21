@@ -201,7 +201,7 @@ export function arbitraryValueKind(parts: ArbitraryParts | null): ArbitraryValue
 export function isColorValue(
 	value: string,
 	parts: ArbitraryParts | null,
-	colorNames?: ReadonlySet<string>,
+	colorNames?: Pick<ReadonlySet<string>, "has">,
 ): boolean {
 	// An arbitrary value is a color when hinted as one, or when it reads as one
 	// unhinted — which is what the generators test.

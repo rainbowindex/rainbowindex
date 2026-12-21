@@ -18,10 +18,10 @@ import { LOGICAL_TO_PHYSICAL } from "../vocabulary/properties.js";
 import type { Report } from "../report.js";
 import {
 	APPLY_ROOT,
-	type ApplyPath,
 	EMPTIED,
 	type Outcome,
 	overBuiltIn,
+	type Resolution,
 	resolveCustomUtility,
 	settle,
 } from "./custom.js";
@@ -31,13 +31,7 @@ import {
 	type UtilityContext,
 	type UtilityResolver,
 } from "./context.js";
-import {
-	type CSSDeclaration,
-	type ParsedUtility,
-	single,
-	type UtilityRequest,
-	type UtilityResult,
-} from "./result.js";
+import { type CSSDeclaration, single, type UtilityRequest, type UtilityResult } from "./result.js";
 import { ROOT_GROUPS } from "./roots/index.js";
 import { PARENT, type RootGroup, type SettledReading, STATIC } from "./roots/types.js";
 import { lookupStatic } from "./statics.js";
@@ -131,13 +125,6 @@ function entriesOf(root: string): readonly DispatchEntry[] {
 	return entries;
 }
 
-/**
- * What resolving a class reads of it: the utility, value, sign and value's
- * split the parser made, the arbitrary property it states, and the `-physical-`
- * infix. A ParsedUtility is one ({@link UtilityRequest}).
- */
-export type ResolveRequest = UtilityRequest & Pick<ParsedUtility, "arbitraryProperty" | "physical">;
-
 /** How a class is resolved, past the class itself. */
 export interface ResolvePolicy {
 	/**
@@ -150,9 +137,6 @@ export interface ResolvePolicy {
 }
 
 const DEFAULT_POLICY: ResolvePolicy = {};
-
-/** Where a class is resolved from: the built-ins alone ({@link ResolvePolicy.builtinsOnly}). */
-const BUILTINS_ONLY: unique symbol = Symbol("built-ins only");
 
 /**
  * Resolve a class against a theme — the entry every surface resolves a class
@@ -170,36 +154,27 @@ const BUILTINS_ONLY: unique symbol = Symbol("built-ins only");
  * `report`, every code the same way.
  */
 export function resolveUtility(
-	request: ResolveRequest,
+	request: UtilityRequest,
 	theme: ResolvedTheme,
 	report: Report,
 	policy: ResolvePolicy = DEFAULT_POLICY,
 ): UtilityResult | null {
-	const from = policy.builtinsOnly === true ? BUILTINS_ONLY : APPLY_ROOT;
-	return settle(resolveAt(request, theme, report, from));
+	const at = policy.builtinsOnly === true ? null : APPLY_ROOT;
+	return settle(resolveAt(request, { theme, report, at }));
 }
 
 /** {@link resolveUtility} at a point of the `@apply` graph, or from the built-ins alone. */
-function resolveAt(
-	request: ResolveRequest,
-	theme: ResolvedTheme,
-	report: Report,
-	from: ApplyPath | typeof BUILTINS_ONLY,
-): Outcome {
+function resolveAt(request: UtilityRequest, resolution: Resolution): Outcome {
 	const arbitrary = request.arbitraryProperty;
 	const outcome = arbitrary
 		? single(arbitrary.property, arbitrary.value)
-		: resolveWith(request, theme, report, from);
+		: resolveWith(request, resolution);
 	if (outcome === null || outcome === EMPTIED || !request.physical) return outcome;
 	return { ...outcome, declarations: physicalDeclarations(outcome.declarations) };
 }
 
-function resolveWith(
-	request: UtilityRequest,
-	theme: ResolvedTheme,
-	report: Report,
-	from: ApplyPath | typeof BUILTINS_ONLY,
-): Outcome {
+function resolveWith(request: UtilityRequest, resolution: Resolution): Outcome {
+	const { theme, report, at } = resolution;
 	const head = request.parts ?? headOf(request.value ?? "");
 	// A value no family has a reading for is decided once, here, for every family:
 	// a hint naming no type has asked for a reading nothing has, and an empty
@@ -233,10 +208,12 @@ function resolveWith(
 	// no value) and a functional root matches only a `root-<value>` split, so
 	// `@utility flex-*` owns `flex-2` while `flex`, `flex-row` and `flex-col` stay
 	// built-in.
+	// A theme that declares no custom utility has none to ask: the same answer
+	// as asking, without the index lookup.
 	const custom =
-		from === BUILTINS_ONLY || theme.customUtilities.length === 0
+		at === null || theme.customUtilities.length === 0
 			? null
-			: resolveCustomUtility(request, { theme, path: from, resolve: resolveAt, report });
+			: resolveCustomUtility(request, { theme, report, at }, resolveAt);
 	return custom === null ? builtIn() : overBuiltIn(custom, builtIn);
 }
 

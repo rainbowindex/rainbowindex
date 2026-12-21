@@ -245,6 +245,16 @@ export function closesEveryDelimiter(text: string): boolean {
 	return stop === -1 && open.length === 0;
 }
 
+/**
+ * Which arbitrary form a class value opens, closed or not: `[` for a bracket,
+ * `(` for the `(--x)` shorthand, null for a named value (`red-500`, `2`). A
+ * reader that needs a bracket closed asks {@link isBracketed}.
+ */
+export function arbitraryOpener(value: string): "[" | "(" | null {
+	const first = value[0];
+	return first === "[" || first === "(" ? first : null;
+}
+
 /** A bracketed payload, `[…]`, with its brackets. */
 export function isBracketed(text: string): boolean {
 	return text.startsWith("[") && text.endsWith("]");

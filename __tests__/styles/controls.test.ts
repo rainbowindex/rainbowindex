@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { compileAfterTheme } from "../helpers/shipped-styles.js";
+import { compileAfterTheme } from "../helpers/engine/shipped-styles.js";
 import { SHARED } from "./controls/reader.js";
 
 describe("every utility of the controls", () => {

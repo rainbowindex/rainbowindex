@@ -4,7 +4,7 @@
  * and compiled CSS.
  */
 
-import { readRules } from "../helpers/compiled-css.js";
+import { readRules } from "../helpers/engine/compiled-css.js";
 
 /** The colour only the route under test reaches. */
 export const PROBE = "probe";

@@ -17,9 +17,9 @@ import {
 	type RainbowIndexUnpluginOptions,
 	unpluginFactory,
 } from "../../src/integrations/unplugin.js";
-import { throwsDiagnostic } from "../helpers/diagnostics.js";
-import { rows } from "../helpers/rows.js";
-import { testProject } from "../helpers/test-project.js";
+import { throwsDiagnostic } from "../helpers/kit/diagnostics.js";
+import { rows } from "../helpers/kit/rows.js";
+import { testProject } from "../helpers/fs/test-project.js";
 
 describe("an option table", () => {
 	it("ties each option to a row of its own type", () => {

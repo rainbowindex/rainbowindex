@@ -14,18 +14,18 @@
  * lockfiles, which only the manager's detection asks about (package-manager.ts);
  * the listing of the root `migrate` reads a Tailwind config's name from
  * (cli/migrate.ts); and the stylesheet lookup, which is the engine's
- * (project/css-files.ts).
+ * (project/node/css-files.ts).
  */
 
 import { readFile } from "node:fs/promises";
 import { errorCode } from "../io.js";
-import { createNodeImportResolver } from "../project/resolve-import.js";
+import { createNodeImportResolver } from "../project/node/resolve-import.js";
 import type { ImportResolver } from "../project/resolver.js";
 import type { Report } from "../report.js";
 import { isOffline } from "../runtime.js";
 import { fileStop } from "./file-stop.js";
 import { type CommandRunner, DEFAULT_RUNNER, type PackageManager } from "./package-manager.js";
-import { displayPath } from "./paths.js";
+import { displayPath } from "../display-path.js";
 import { type ProjectFacts, readProjectFacts } from "./project-info.js";
 import { speakingTo, type Stdio, type Terminal, terminal } from "./say.js";
 

@@ -28,9 +28,9 @@ import { proseLines, sectionOf, tableRows } from "../../scripts/lib/docs.mjs";
 import { entryExports } from "../../scripts/lib/exports.mjs";
 import { emit } from "../../scripts/lib/generated.mjs";
 import { sourceOfSpecifier } from "../../scripts/lib/repo.mjs";
-import { captureConsole } from "../helpers/console.js";
-import { repoPath } from "../helpers/repo.js";
-import { testProject } from "../helpers/test-project.js";
+import { captureConsole } from "../helpers/kit/console.js";
+import { repoPath } from "../helpers/checkout/repo.js";
+import { testProject } from "../helpers/fs/test-project.js";
 
 describe("emit", () => {
 	// What it prints, read as every suite reads a console line.

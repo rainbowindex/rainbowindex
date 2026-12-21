@@ -19,9 +19,9 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cliContext } from "../../../src/cli/context.js";
 import { loadProjectAnalysis } from "../../../src/cli/theme-read.js";
 import { IS_DEV } from "../../../src/runtime.js";
-import { codesOf, hearing } from "../../helpers/diagnostics.js";
-import { entryOnDisk } from "../../helpers/entry.js";
-import { write } from "../../helpers/test-project.js";
+import { codesOf, hearing } from "../../helpers/kit/diagnostics.js";
+import { entryOnDisk } from "../../helpers/engine/entry.js";
+import { write } from "../../helpers/fs/test-project.js";
 import { projectSuite } from "./surfaces.js";
 
 const { root, build, postcssPass, writeBarrelProject, lintSession } = projectSuite();

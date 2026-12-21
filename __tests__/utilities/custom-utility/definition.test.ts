@@ -6,12 +6,12 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { ruleIn } from "../../helpers/compiled-css.js";
-import { claimsFor } from "../../helpers/merge.js";
-import { declsOf } from "../../helpers/resolve.js";
-import { emitted } from "../../helpers/rows.js";
-import { compileStylesheet } from "../../helpers/stylesheet.js";
-import { readTheme, shippedDefaults, themeOf } from "../../helpers/theme.js";
+import { ruleIn } from "../../helpers/engine/compiled-css.js";
+import { claimsFor } from "../../helpers/engine/merge.js";
+import { declsOf } from "../../helpers/engine/resolve.js";
+import { emitted } from "../../helpers/engine/emits.js";
+import { compileStylesheet } from "../../helpers/engine/stylesheet.js";
+import { readTheme, shippedDefaults, themeOf } from "../../helpers/engine/theme.js";
 import { sheetTheme } from "./sheets.js";
 
 describe("what a @utility defines", () => {

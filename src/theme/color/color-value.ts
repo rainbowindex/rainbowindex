@@ -14,6 +14,7 @@ import {
 	colorToken,
 	colorVariableName,
 	type GenerativeColor,
+	type Palette,
 	resolveAliasTarget,
 } from "./colors.js";
 
@@ -31,7 +32,7 @@ export type ResolvedColor =
  * palette entry of the whole name that writes no variable of it — a whole ramp,
  * a keyword — is still what the name means. Null for a name nothing answers.
  */
-function tokenHolds(colors: Record<string, ColorDefinition>, token: string): ResolvedColor | null {
+function tokenHolds(colors: Palette, token: string): ResolvedColor | null {
 	const written = colorToken(colors, token);
 	if (written?.kind === "stop") return { def: written.def, stop: written.stop, ramp: written.ramp };
 	if (written !== null) return { def: written.def, stop: null };
@@ -55,11 +56,7 @@ function tokenHolds(colors: Record<string, ColorDefinition>, token: string): Res
  * aliases or of references: `a: var(--color-b); b: var(--color-a)` returns to a
  * name it already passed, and the walk stops there rather than looping.
  */
-function follow(
-	colors: Record<string, ColorDefinition>,
-	start: ResolvedColor,
-	visited: Set<string>,
-): ResolvedColor | null {
+function follow(colors: Palette, start: ResolvedColor, visited: Set<string>): ResolvedColor | null {
 	let at = start;
 	for (;;) {
 		if (at.def.type === "alias") {
@@ -78,23 +75,12 @@ function follow(
 	}
 }
 
-/** The color an entry ultimately holds ({@link follow}). */
-function resolveColorValue(
-	colors: Record<string, ColorDefinition>,
-	entry: ColorDefinition,
-): ResolvedColor | null {
-	return follow(colors, { def: entry, stop: null }, new Set());
-}
-
 /**
  * The color `--color-<token>` ultimately holds: its entry, a pole or a stop
  * ({@link follow}). What a reader of the variable measures: the contrast check,
  * and the value tokens.json writes for it.
  */
-export function resolveColorToken(
-	colors: Record<string, ColorDefinition>,
-	token: string,
-): ResolvedColor | null {
+export function resolveColorToken(colors: Palette, token: string): ResolvedColor | null {
 	const held = tokenHolds(colors, token);
 	return held === null ? null : follow(colors, held, new Set([token]));
 }
@@ -109,10 +95,7 @@ export function resolveColorToken(
  * a stop it is the entry that answers, though the bare class `bg-white` stays
  * the special color.
  */
-export function resolveColorName(
-	colors: Record<string, ColorDefinition>,
-	name: string,
-): ResolvedColor | null {
+export function resolveColorName(colors: Palette, name: string): ResolvedColor | null {
 	const entry = Object.hasOwn(colors, name) ? colors[name] : colorNamed(colors, name)?.def;
-	return entry === undefined ? null : resolveColorValue(colors, entry);
+	return entry === undefined ? null : follow(colors, { def: entry, stop: null }, new Set());
 }

@@ -4,10 +4,14 @@
  * read their own snapshot instead, and RI-2004, which says when nothing was
  * published.
  *
- * Publishing mutates module state, so every test ends with the empty default
- * published again — otherwise test order would decide the answers. The suites
- * of what `ri()` keeps (resolve, variants, ri) bind it to a theme of their own
- * instead (helpers/merge.ts), so nothing published decides anything there.
+ * All of that is one publication's, so each test here publishes to one of its
+ * own (`publication`, helpers/engine/merge.ts) — as a process starts with one nothing
+ * has published to — and no test can answer another's. The process's own is
+ * the subject only where the package's entry points are: a builder that
+ * publishes, and what a fresh module graph does under `NODE_ENV=production`;
+ * those publish the empty default again after each test. The suites of what
+ * `ri()` keeps (resolve, variants, ri) bind it to a theme of their own instead
+ * (helpers/engine/merge.ts), so nothing published decides anything there.
  */
 
 import { beforeEach, describe, expect, it, test } from "vitest";
@@ -17,74 +21,96 @@ import {
 	registerCustomUtility,
 } from "../../src/merge/builder.js";
 import { createRi, ri } from "../../src/merge/index.js";
-import { defaultRiCache, publishSnapshot, RI_CACHE_MAX } from "../../src/merge/published.js";
-import { consoleFromHere } from "../helpers/console.js";
-import { codesOf, withCode } from "../helpers/diagnostics.js";
+import { publishSnapshot, RI_CACHE_MAX } from "../../src/merge/published.js";
+import { consoleFromHere } from "../helpers/kit/console.js";
+import { codesOf, withCode } from "../helpers/kit/diagnostics.js";
 import {
 	EMPTY,
 	freshMerge,
+	type OwnPublication,
 	overTheWire,
-	publish,
+	publication,
 	publishEmptyAfterEach,
 	snapshotOf,
-} from "../helpers/merge.js";
-import { freshImport } from "../helpers/modules.js";
+} from "../helpers/engine/merge.js";
+import { freshImport } from "../helpers/fs/modules.js";
 
 publishEmptyAfterEach();
 
+/**
+ * A publication of the test's own, with the empty theme published, as an app
+ * that publishes its theme at startup has it: no merge before the publish
+ * under test is a guess (RI-2004).
+ */
+function publishedEmpty(): OwnPublication {
+	const own = publication();
+	own.publish();
+	return own;
+}
+
 describe("publishing a snapshot changes what the default ri() knows", () => {
+	let own: OwnPublication;
+	beforeEach(() => {
+		own = publishedEmpty();
+	});
+
 	it("keeps a project text size beside a colour", () => {
 		// The shipped bug: with no theme, `text-lg` is read as a colour and loses
 		// to `text-white`.
-		expect(ri("text-lg text-white")).toBe("text-white");
-		publish("@text { lg: 1.125rem, 1.5; }");
-		expect(ri("text-lg text-white")).toBe("text-lg text-white");
+		expect(own.ri("text-lg text-white")).toBe("text-white");
+		own.publish("@text { lg: 1.125rem, 1.5; }");
+		expect(own.ri("text-lg text-white")).toBe("text-lg text-white");
 	});
 
 	it("keeps a project font slot beside a weight", () => {
-		expect(ri("font-display font-bold")).toBe("font-bold");
-		publish('@font { display: "Satoshi"; }');
-		expect(ri("font-display font-bold")).toBe("font-display font-bold");
+		expect(own.ri("font-display font-bold")).toBe("font-bold");
+		own.publish('@font { display: "Satoshi"; }');
+		expect(own.ri("font-display font-bold")).toBe("font-display font-bold");
 	});
 
 	it("resolves a custom utility's property claims", () => {
-		publish("@utility card { border-radius: 4px; }");
+		own.publish("@utility card { border-radius: 4px; }");
 		// `card` claims border-radius, so a later rounded-* wins it outright.
-		expect(ri("card rounded-4")).toBe("rounded-4");
+		expect(own.ri("card rounded-4")).toBe("rounded-4");
 	});
 
 	it("keeps a deferring root deferring, and an empty claim empty", () => {
-		publish(
+		own.publish(
 			"@utility flex-* { &:hover { gap: var(--value); } }\n@utility bg-grain-* { &::before { opacity: 0.5; } }",
 		);
 		// `flex-*` defers to the built-in `flex`, so the two still conflict…
-		expect(ri("flex-2 flex-3")).toBe("flex-3");
+		expect(own.ri("flex-2 flex-3")).toBe("flex-3");
 		// …while `bg-grain-*` claims nothing, so it never drops a `bg-*` colour.
-		expect(ri("bg-grain-4 bg-red-500")).toBe("bg-grain-4 bg-red-500");
+		expect(own.ri("bg-grain-4 bg-red-500")).toBe("bg-grain-4 bg-red-500");
 	});
 
 	it("clears the cached results of the previous theme", () => {
-		publish("@text { lg: 1.125rem, 1.5; }");
-		expect(ri("text-lg text-white")).toBe("text-lg text-white");
+		own.publish("@text { lg: 1.125rem, 1.5; }");
+		expect(own.ri("text-lg text-white")).toBe("text-lg text-white");
 		// Same input, another theme: a stale cache entry would answer wrongly.
-		publishSnapshot(EMPTY());
-		expect(ri("text-lg text-white")).toBe("text-white");
+		own.publishSnapshot(EMPTY());
+		expect(own.ri("text-lg text-white")).toBe("text-white");
 	});
 });
 
 describe("createRi stays isolated from what is published", () => {
-	it("two bound instances disagree, and neither follows the module state", () => {
-		const light = createRi(overTheWire(snapshotOf("@text { lg: 1.125rem, 1.5; }")));
-		const none = createRi(EMPTY());
+	let own: OwnPublication;
+	beforeEach(() => {
+		own = publishedEmpty();
+	});
 
-		publish('@font { display: "Satoshi"; }');
+	it("two bound instances disagree, and neither follows the publication", () => {
+		const light = own.createRi(overTheWire(snapshotOf("@text { lg: 1.125rem, 1.5; }")));
+		const none = own.createRi(EMPTY());
+
+		own.publish('@font { display: "Satoshi"; }');
 
 		// Bound to its own theme: unaffected by the publish, and by each other.
 		expect(light("text-lg text-white")).toBe("text-lg text-white");
 		expect(none("text-lg text-white")).toBe("text-white");
 		// The published theme knows the font slot but not the text size.
-		expect(ri("font-display font-bold")).toBe("font-display font-bold");
-		expect(ri("text-lg text-white")).toBe("text-white");
+		expect(own.ri("font-display font-bold")).toBe("font-display font-bold");
+		expect(own.ri("text-lg text-white")).toBe("text-white");
 	});
 
 	it("with no snapshot, reads the one published when it is called", () => {
@@ -103,10 +129,10 @@ describe("createRi stays isolated from what is published", () => {
 	});
 
 	it("a concurrent publish does not change an in-flight instance's answers", async () => {
-		const bound = createRi(overTheWire(snapshotOf("@text { lg: 1.125rem, 1.5; }")));
+		const bound = own.createRi(overTheWire(snapshotOf("@text { lg: 1.125rem, 1.5; }")));
 		const answers = await Promise.all(
 			Array.from({ length: 20 }, async (_, i) => {
-				if (i % 2 === 0) publish(`@color { c${i}: 0.1 20; }`);
+				if (i % 2 === 0) own.publish(`@color { c${i}: 0.1 20; }`);
 				return bound("text-lg text-white");
 			}),
 		);
@@ -115,30 +141,45 @@ describe("createRi stays isolated from what is published", () => {
 });
 
 /**
- * The warning fires once per process, and publishing even an empty theme turns
- * the check off entirely, so a shared module instance can only ever show the
- * first outcome. Each of these gets a virgin module graph instead
- * (`freshMerge`, helpers/merge.ts), which is the only state a real client bundle is ever in.
+ * The warning fires once per publication — once per process, for the process's
+ * own — and publishing even an empty theme turns the check off entirely, so a
+ * shared publication can only ever show the first outcome. Each of these gets
+ * a publication nothing has published to (`publication`, helpers/engine/merge.ts),
+ * which is the only state a real client bundle starts in.
  */
 describe("RI-2004 — merging against no published theme", () => {
-	it("warns once, naming the class it had to guess about", async () => {
-		const { ri: fresh, out } = await freshMerge();
+	it("warns once, naming the class it had to guess about", () => {
+		const { ri: fresh } = publication();
+		const out = consoleFromHere();
 		fresh("p-4", "text-lg");
 		expect(withCode(out.warns, "RI-2004")).toEqual([expect.stringContaining("text-lg")]);
-		// Once per process: a second offender does not warn again.
+		// Once per publication: a second offender does not warn again.
 		fresh("font-display", "font-bold");
 		expect(codesOf(out.warns)).toEqual(["RI-2004"]);
 	});
 
-	it("warns for a class the built-in tables do not claim", async () => {
-		const { ri: fresh, out } = await freshMerge();
+	it("says it once for the default ri() and the createRi() instances that read the same publication", () => {
+		const { ri: fresh, createRi: bind } = publication();
+		const out = consoleFromHere();
+		bind()("p-4", "text-lg");
+		fresh("font-display", "font-bold");
+		expect(codesOf(out.warns)).toEqual(["RI-2004"]);
+		// Another publication has not said it yet.
+		publication().ri("p-4", "text-lg");
+		expect(codesOf(out.warns)).toEqual(["RI-2004", "RI-2004"]);
+	});
+
+	it("warns for a class the built-in tables do not claim", () => {
+		const { ri: fresh } = publication();
+		const out = consoleFromHere();
 		// `card` is a custom utility under some theme, a typo under none.
 		fresh("card", "rounded-4");
 		expect(withCode(out.warns, "RI-2004")).toEqual([expect.stringContaining("card")]);
 	});
 
-	it("stays quiet for classes whose meaning no theme can change", async () => {
-		const { ri: fresh, out } = await freshMerge();
+	it("stays quiet for classes whose meaning no theme can change", () => {
+		const { ri: fresh } = publication();
+		const out = consoleFromHere();
 		// Built-in statics and prefixes resolve identically under every theme,
 		// whatever family they open with: `text-center` is the alignment and
 		// `font-mono` a built-in slot under every theme.
@@ -147,8 +188,9 @@ describe("RI-2004 — merging against no published theme", () => {
 		expect(out.warns).toEqual([]);
 	});
 
-	it("warns where a reading asked the theme for a name, whatever the family", async () => {
-		const { ri: fresh, out } = await freshMerge();
+	it("warns where a reading asked the theme for a name, whatever the family", () => {
+		const { ri: fresh } = publication();
+		const out = consoleFromHere();
 		// A border's value is a theme colour before it is a width, so with no theme
 		// `border-accent` reads as a width and drops `border-2`. The warning is the
 		// reading's to raise, not a list of prefixes beside it.
@@ -156,45 +198,47 @@ describe("RI-2004 — merging against no published theme", () => {
 		expect(withCode(out.warns, "RI-2004")).toEqual([expect.stringContaining("border-accent")]);
 	});
 
-	it("does not carry one class's guess over to the next, which asked nothing", async () => {
-		const { ri: fresh, out } = await freshMerge();
+	it("does not carry one class's guess over to the next, which asked nothing", () => {
+		const { ri: fresh } = publication();
+		const out = consoleFromHere();
 		// `border-accent` asks the theme and `p-4` does not: each resolution is
 		// watched on its own, so the one that asked is the one named.
 		fresh("p-2", "border-accent", "p-4");
 		expect(withCode(out.warns, "RI-2004")).toEqual([expect.stringContaining('"border-accent"')]);
 	});
 
-	it("warns for a class that claims nothing under any theme", async () => {
-		const { ri: fresh, out } = await freshMerge();
+	it("warns for a class that claims nothing under any theme", () => {
+		const { ri: fresh } = publication();
+		const out = consoleFromHere();
 		// `z/20` compiles to no rule, and with no theme nobody can say so.
 		fresh("z/20", "p-4");
 		expect(withCode(out.warns, "RI-2004")).toEqual([expect.stringContaining("z/20")]);
 	});
 
-	it("stays quiet for a single class, which merges to itself", async () => {
-		const { ri: fresh, out } = await freshMerge();
+	it("stays quiet for a single class, which merges to itself", () => {
+		const { ri: fresh } = publication();
+		const out = consoleFromHere();
 		fresh("text-lg");
 		expect(out.warns).toEqual([]);
 	});
 
-	it("stays quiet once a theme is published, even an empty one", async () => {
-		const [merge, published, snapshots, project] = await freshImport(() =>
-			Promise.all([
-				import("../../src/merge/index.js"),
-				import("../../src/merge/published.js"),
-				import("../../src/engine/theme-snapshot.js"),
-				import("../../src/compile/analyze.js"),
-			]),
-		);
+	it("stays quiet once a theme is published, even an empty one", () => {
+		const own = publication();
 		const out = consoleFromHere();
 		// A single-theme app that publishes at startup is correct, and warning on
 		// every SSR call regardless punished it.
-		published.publishSnapshot(snapshots.createThemeSnapshot(project.analyzeProjectCSS("").theme));
-		merge.ri("text-lg", "text-white");
-		merge.ri("card", "rounded-4");
+		own.publish();
+		own.ri("text-lg", "text-white");
+		own.ri("card", "rounded-4");
 		expect(out.warns).toEqual([]);
 	});
 
+	/**
+	 * Production is read as the modules load (`NODE_ENV`), so these read the
+	 * package's own entry points from a fresh module graph loaded under it
+	 * (`freshMerge`, helpers/engine/merge.ts): the process's publication, as a
+	 * production bundle starts with it.
+	 */
 	describe("every road to no theme warns, once, in production too", () => {
 		/** Where a dev-only warning says nothing. */
 		const PRODUCTION = { env: { NODE_ENV: "production" } };
@@ -243,59 +287,60 @@ describe("RI-2004 — merging against no published theme", () => {
  * The default `ri()`'s cache, observed through what it holds. The default
  * `ri()` reads the published snapshot; the empty one is published first, as an
  * app that publishes its theme at startup has it, so no merge here is a guess
- * (RI-2004). Each test starts from an empty cache.
+ * (RI-2004). Each test's publication is its own, so it starts from an empty
+ * cache.
  */
 describe("the default ri()'s cache", () => {
+	let own: OwnPublication;
 	beforeEach(() => {
-		publishSnapshot(EMPTY());
-		defaultRiCache.clear();
+		own = publishedEmpty();
 	});
 
 	test("answers a repeated call from one entry", () => {
-		const first = ri("p-2 bg-red-500", "p-4");
+		const first = own.ri("p-2 bg-red-500", "p-4");
 		expect(first).toBe("bg-red-500 p-4");
-		expect(defaultRiCache.size).toBe(1);
-		expect(ri("p-2 bg-red-500", "p-4")).toBe(first);
-		expect(defaultRiCache.size).toBe(1);
+		expect(own.cache.size).toBe(1);
+		expect(own.ri("p-2 bg-red-500", "p-4")).toBe(first);
+		expect(own.cache.size).toBe(1);
 	});
 
 	test("keys a call with falsy arguments as the call without them", () => {
 		// A multi-class first argument, so the key the string arguments give
 		// differs from the one their flattened classes give: a falsy argument that
 		// knocked the call off the string path would make a second entry.
-		ri("mk-1 mk-2", false, undefined, "mk-3");
-		ri("mk-1 mk-2", "mk-3");
-		expect(defaultRiCache.size).toBe(1);
+		own.ri("mk-1 mk-2", false, undefined, "mk-3");
+		own.ri("mk-1 mk-2", "mk-3");
+		expect(own.cache.size).toBe(1);
 		// And the answer is the plain call's, primed through either spelling.
-		expect(ri("mx-2", false, "mx-4")).toBe("mx-4");
-		expect(ri("mx-2", "mx-4")).toBe("mx-4");
-		expect(ri("my-2", "my-4")).toBe("my-4");
-		expect(ri("my-2", null, "my-4")).toBe("my-4");
+		expect(own.ri("mx-2", false, "mx-4")).toBe("mx-4");
+		expect(own.ri("mx-2", "mx-4")).toBe("mx-4");
+		expect(own.ri("my-2", "my-4")).toBe("my-4");
+		expect(own.ri("my-2", null, "my-4")).toBe("my-4");
 	});
 
 	test("keys an array by the classes it flattens to", () => {
-		ri(["mk-1", ["mk-2"]], "mk-3");
-		ri(["mk-1 mk-2", "mk-3"]);
-		expect(defaultRiCache.size).toBe(1);
+		own.ri(["mk-1", ["mk-2"]], "mk-3");
+		own.ri(["mk-1 mk-2", "mk-3"]);
+		expect(own.cache.size).toBe(1);
 	});
 
 	test("keeps the boundary between arguments", () => {
 		// `zz-a9` is cached first: a key that lost the boundary between `zz-a` and
 		// `9` would answer the second call with it.
-		expect(ri("zz-a9")).toBe("zz-a9");
-		expect(ri("zz-a", false, "9")).toBe("zz-a 9");
+		expect(own.ri("zz-a9")).toBe("zz-a9");
+		expect(own.ri("zz-a", false, "9")).toBe("zz-a 9");
 	});
 
 	test("stays bounded when filled past twice its bound", () => {
-		for (let i = 0; i < RI_CACHE_MAX * 2 + 50; i++) ri(`zz-${i}`);
-		expect(defaultRiCache.size).toBeLessThanOrEqual(RI_CACHE_MAX * 2);
+		for (let i = 0; i < RI_CACHE_MAX * 2 + 50; i++) own.ri(`zz-${i}`);
+		expect(own.cache.size).toBeLessThanOrEqual(RI_CACHE_MAX * 2);
 	});
 
 	test("merges a call too long to key without caching it", () => {
 		// Each class is under the 500-character class limit; together they are far
 		// past any key the cache keeps.
 		const parts = Array.from({ length: 20 }, (_, i) => `zz-${i}-${"x".repeat(440)}`);
-		expect(ri(parts[0], false, ...parts.slice(1))).toBe(parts.join(" "));
-		expect(defaultRiCache.size).toBe(0);
+		expect(own.ri(parts[0], false, ...parts.slice(1))).toBe(parts.join(" "));
+		expect(own.cache.size).toBe(0);
 	});
 });

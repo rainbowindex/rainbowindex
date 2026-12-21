@@ -4,7 +4,7 @@
  *
  * It lands in the same bundle as the entry's output, after it, so it emits its
  * own rules and nothing an entry owns: no preflight, no base, no bare `:root`
- * (helpers/compiled-css.ts reads that signature). What it does emit beside its
+ * (helpers/engine/compiled-css.ts reads that signature). What it does emit beside its
  * rules is a `:where(:root)` block of the tokens they read that the entry may
  * not declare — the one residual of the referencing model — written so it loses
  * to everything: the entry's `:root`, a `[data-theme]` override, the app's own
@@ -20,7 +20,7 @@
 
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { BRAND_COLOR, BRAND_SPACING, BRAND_THEME } from "../helpers/fixture-css.js";
+import { BRAND_COLOR, BRAND_SPACING, BRAND_THEME } from "../helpers/fixtures/fixture-css.js";
 import { compileScannedProject } from "../../src/compile/scan.js";
 import {
 	compiledAs,
@@ -29,10 +29,10 @@ import {
 	ruleBody,
 	ruleShapes,
 	tokenLayer,
-} from "../helpers/compiled-css.js";
-import { withCode } from "../helpers/diagnostics.js";
-import { postcssSession, type PostcssSession, runPostcss } from "../helpers/postcss.js";
-import { entry, testProject } from "../helpers/test-project.js";
+} from "../helpers/engine/compiled-css.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { postcssSession, type PostcssSession, runPostcss } from "../helpers/engine/postcss.js";
+import { entry, testProject } from "../helpers/fs/test-project.js";
 
 // The real scan, observed: a referencing compile emits nothing that depends on
 // the classes the app uses — a partial with `@reference` beside its own

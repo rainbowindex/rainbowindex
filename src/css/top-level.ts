@@ -12,6 +12,7 @@ import type { Span } from "../diagnostics.js";
 import { blank } from "../text.js";
 import { closingBrace, firstStop, type LexOptions, stopsAt, VALUE_TEXT, walk } from "./lexer.js";
 import { trimCSSWhitespace } from "./whitespace.js";
+import { escapeEnd } from "./escape.js";
 
 const BRACES = stopsAt("{}");
 
@@ -145,8 +146,8 @@ export function topLevelCSSWordSpans(text: string, options: WordOptions = {}): S
 				return undefined;
 			}
 			if (start === -1) start = i;
-			// The walk hands over an escape's backslash, not the character after it.
-			end = Math.min(code === CC_BACKSLASH ? i + 2 : i + 1, text.length);
+			// The walk hands over an escape's backslash and steps past the escape.
+			end = code === CC_BACKSLASH ? escapeEnd(text, i) : i + 1;
 			return undefined;
 		},
 		VALUE_TEXT,

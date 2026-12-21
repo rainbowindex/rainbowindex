@@ -4,8 +4,7 @@
  * included, and each stylesheet once by its path and text, so every question
  * the span asks of one stylesheet reads its `@import`s once. A session is
  * dropped when its span ends. What outlives a span is the project model's to
- * keep, with the stamp of everything it read. IO-free: the caller passes the
- * resolver.
+ * keep, with the stamp of everything it read. The caller passes the resolver.
  */
 
 import { getOrCreate } from "../memo.js";

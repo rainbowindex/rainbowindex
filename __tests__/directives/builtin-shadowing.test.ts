@@ -6,8 +6,8 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { withCode } from "../helpers/diagnostics.js";
-import { readTheme } from "../helpers/theme.js";
+import { withCode } from "../helpers/kit/diagnostics.js";
+import { readTheme } from "../helpers/engine/theme.js";
 
 /** The RI-1124 warnings reading `css` raises. */
 const shadowing = (css: string): string[] => withCode(readTheme(css), "RI-1124");

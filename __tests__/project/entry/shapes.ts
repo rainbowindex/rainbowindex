@@ -9,8 +9,8 @@
  * changed and nothing else.
  */
 
-import { ADMIN_COLOR, BRAND_COLOR, RADII } from "../../helpers/fixture-css.js";
-import { entry, opensEitherCase } from "../../helpers/test-project.js";
+import { ADMIN_COLOR, BRAND_COLOR, RADII } from "../../helpers/fixtures/fixture-css.js";
+import { entry, opensEitherCase } from "../../helpers/fs/test-project.js";
 
 export const PKG = '{"name":"ri-shape","private":true,"type":"module"}\n';
 export const APP =
@@ -558,7 +558,7 @@ export const SHAPES: Readonly<Record<string, Shape>> = {
 		note:
 			"Compared as written, the component's import does not name the entry, and the component is " +
 			"an entry of its own. The answer is the same only because every side of the comparison " +
-			"canonicalises the path (src/project/file-identity.ts): the resolver's answer, the lookup's " +
+			"canonicalises the path (src/project/node/file-identity.ts): the resolver's answer, the lookup's " +
 			"candidate paths and the file the plugin is handed. A differing case (`../Index.css`) is " +
 			"the same shape on a case-insensitive filesystem: the row after the next.",
 	},

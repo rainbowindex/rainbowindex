@@ -8,8 +8,8 @@ import { describe, expect, test } from "vitest";
 import { resolveColorName } from "../../src/theme/color/color-value.js";
 import { appearances } from "../../src/theme/color/appearances.js";
 import { resolveColorSwatch } from "../../src/theme/color/swatch.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { readTheme, themeOf } from "../helpers/theme.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { readTheme, themeOf } from "../helpers/engine/theme.js";
 
 const theme = themeOf(`
 @color {

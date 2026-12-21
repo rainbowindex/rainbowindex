@@ -1,8 +1,9 @@
 /**
  * The entry grammar a scanned directive body is read with: `key: value`
  * entries, or `name { … }` blocks. {@link scanEntries} cuts the text into seven
- * shapes; what a reader makes of the five that are not what it takes is
- * policy.ts's, and a nested `name { … }` block's slots are block.ts's.
+ * shapes ({@link EntryKind}), and the groups readers ask about are named here
+ * once ({@link isKeyed}); what a reader makes of the five that are not what it
+ * takes is policy.ts's, and a nested `name { … }` block's slots are block.ts's.
  *
  * Every entry is the unit of reporting: what is said of one goes through a
  * report scoped to it (`atEntry`), and which codes then span the entry is
@@ -157,6 +158,41 @@ export type ScannedEntry =
 	| UnclosedEntry
 	| UnclosedTextEntry;
 
+/** The seven shapes {@link scanEntries} cuts a body into, by name. */
+export type EntryKind = ScannedEntry["kind"];
+
+/** The entry of kind `K`: `EntryOfKind<"blocked">` is a {@link BlockedEntry}. */
+export type EntryOfKind<K extends EntryKind> = Extract<ScannedEntry, { readonly kind: K }>;
+
+/**
+ * Which kinds state a key and a value with a colon between them, the grouping
+ * every reader of a key asks for (normalizing it, reading a slot by it, naming
+ * an entry by it). A table over every kind, not a list of the ones that do, so
+ * a kind added to {@link ScannedEntry} does not compile until it is placed.
+ * A removal states a key and no value, so it is not keyed: the one reader that
+ * names it by its key ({@link nameOf}) says so itself.
+ */
+const KEYED = {
+	declaration: true,
+	blocked: true,
+	unclosed: true,
+	removal: false,
+	block: false,
+	stray: false,
+	"unclosed-text": false,
+} as const satisfies { readonly [K in EntryKind]: boolean };
+
+/** The kinds {@link KEYED} marks. */
+type KeyedKind = { [K in EntryKind]: (typeof KEYED)[K] extends true ? K : never }[EntryKind];
+
+/** An entry that states `key: value`, whatever follows it: a declaration, a blocked or an unclosed one. */
+export type KeyedEntry = EntryOfKind<KeyedKind>;
+
+/** Whether `entry` states `key: value` ({@link KeyedEntry}). */
+export function isKeyed(entry: ScannedEntry): entry is KeyedEntry {
+	return KEYED[entry.kind];
+}
+
 /**
  * The name an entry states: a block's name, or the key before its colon, once a
  * CSS escape is decoded, so `\32 xl { … }` and `2xl: …` name one thing. Null for
@@ -165,17 +201,9 @@ export type ScannedEntry =
 export function nameOf(entry: DeclarationEntry | BlockEntry): string;
 export function nameOf(entry: ScannedEntry): string | null;
 export function nameOf(entry: ScannedEntry): string | null {
-	switch (entry.kind) {
-		case "block":
-			return entry.name;
-		case "declaration":
-		case "blocked":
-		case "unclosed":
-		case "removal":
-			return entry.key;
-		default:
-			return null;
-	}
+	if (entry.kind === "block") return entry.name;
+	if (isKeyed(entry) || entry.kind === "removal") return entry.key;
+	return null;
 }
 
 /**
@@ -190,6 +218,11 @@ export type BodyEntry = Exclude<ScannedEntry, RemovalEntry>;
  * entry is read as a value is: with no comments left, and `//` in it text.
  */
 const ENTRY_STOPS: WalkHooks = { stops: stopsAt(":;{\n") };
+
+/** What stands between two entries of a body, and is skipped: CSS whitespace and stray semicolons. */
+function isBetweenEntries(code: number): boolean {
+	return isCSSWhitespace(code) || code === CC_SEMICOLON;
+}
 
 /**
  * Where the entry after a `ri-disable-next-line` comment starts: the first
@@ -206,7 +239,7 @@ export function nextEntryStart(css: string, from: number): number {
 		css,
 		from,
 		(code, at) => {
-			if (isCSSWhitespace(code) || code === CC_SEMICOLON) return false;
+			if (isBetweenEntries(code)) return false;
 			open(at);
 			return true;
 		},
@@ -261,12 +294,7 @@ export function* scanEntries(
 	};
 	let i = 0;
 	while (i < src.length) {
-		// Skip whitespace and stray semicolons between entries.
-		while (
-			i < src.length &&
-			(isCSSWhitespace(src.charCodeAt(i)) || src.charCodeAt(i) === CC_SEMICOLON)
-		)
-			i++;
+		i = skipWhile(src, i, isBetweenEntries);
 		if (i >= src.length) return;
 
 		entryStart = i;

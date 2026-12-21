@@ -58,7 +58,7 @@ const OUTLINE_STYLE_SLOT: SlotRegistration = {
 const OUTLINE_STYLE = readSlot(OUTLINE_STYLE_SLOT);
 
 /** The outline's slots, for their registration (engine/support-blocks.ts). */
-export const OUTLINE_SLOTS: readonly SlotRegistration[] = Object.freeze([OUTLINE_STYLE_SLOT]);
+const OUTLINE_SLOTS: readonly SlotRegistration[] = Object.freeze([OUTLINE_STYLE_SLOT]);
 
 function outlineWidth(width: string): UtilityResult {
 	return multi(["outline-style", OUTLINE_STYLE], ["outline-width", width]);
@@ -67,6 +67,9 @@ function outlineWidth(width: string): UtilityResult {
 function outlineStyle(style: string): UtilityResult {
 	return multi([OUTLINE_STYLE_SLOT.name, style], ["outline-style", style]);
 }
+
+/** The slot a corner shape scales every radius by. */
+const ROUNDED_SCALE_SLOT = "--ri-rounded-scale";
 
 /**
  * The corner shapes `corner-*` names. Each resets `--ri-rounded-scale` to 1, so
@@ -77,7 +80,7 @@ const CORNER_SHAPES = ["round", "scoop", "bevel", "notch", "square", "squircle"]
 
 /** A corner shape, named or arbitrary, and the scale reset it brings. */
 function cornerShape(shape: string): UtilityResult {
-	return multi(["corner-shape", shape], ["--ri-rounded-scale", "1"]);
+	return multi(["corner-shape", shape], [ROUNDED_SCALE_SLOT, "1"]);
 }
 
 /**
@@ -91,7 +94,7 @@ const ROUNDED_KEYWORDS: Readonly<Record<string, string>> = Object.freeze({
 
 /** What a numeric radius is multiplied by: the compensation a corner shape
  *  resets ({@link cornerShape}) and `rounded-scale-*` sets. */
-const ROUNDED_SCALE = "var(--ri-rounded-scale, 1)";
+const ROUNDED_SCALE = `var(${ROUNDED_SCALE_SLOT}, 1)`;
 
 const BORDER_STATICS = staticTable(
 	[{ root: "border", property: "border-style", values: BORDER_STYLES }],
@@ -152,7 +155,7 @@ export const BORDER_LADDERS: Readonly<Record<string, Ladder>> = Object.freeze({
 /** `rounded-scale-*`, offered its keyword alone: a scale factor is no integer
  *  worth a completion. */
 const ROUNDED_SCALE_STEPS: Ladder = {
-	property: "--ri-rounded-scale",
+	property: ROUNDED_SCALE_SLOT,
 	keywords: { none: "1" },
 	decimal: "",
 	kinds: [],
@@ -265,5 +268,5 @@ export const BORDERS: Family = {
 		{ roots: ["outline-offset"], resolvers: [ladderReading(OUTLINE_OFFSET), PARENT] },
 	],
 	statics: BORDER_STATICS,
-	support: [{ registrations: OUTLINE_SLOTS }],
+	support: [{ id: "outline", registrations: OUTLINE_SLOTS }],
 };

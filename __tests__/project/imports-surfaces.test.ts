@@ -7,33 +7,30 @@
 
 import { symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createEditorSession } from "../../src/editor/session.js";
-import { buildIn } from "../helpers/cli.js";
-import { expectRules, rulesOn } from "../helpers/compiled-css.js";
-import { codesOf } from "../helpers/diagnostics.js";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { memoryTree } from "../helpers/memory-tree.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
-import { entry, testProject, write } from "../helpers/test-project.js";
-import { occurrences } from "../helpers/text.js";
+import { buildIn } from "../helpers/engine/cli.js";
+import { expectRules, rulesOn } from "../helpers/engine/compiled-css.js";
+import { codesOf } from "../helpers/kit/diagnostics.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { memoryTree } from "../helpers/fs/memory-tree.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
+import { entry, perTestProject, write } from "../helpers/fs/test-project.js";
+import { occurrences } from "../helpers/kit/text.js";
 
-let dir: string;
-beforeEach(() => {
-	dir = testProject({}, { perTest: true });
-});
+const dir = perTestProject();
 
 /** The CLI's `build` of the project, scanning its `.tsx` files: what it built, and what it said. */
 async function build(cssFile?: string) {
-	const { value, codes } = await buildIn(dir, { cssFile, globs: ["src/**/*.tsx"] });
+	const { value, codes } = await buildIn(dir(), { cssFile, globs: ["src/**/*.tsx"] });
 	return { css: value.css, codes };
 }
 
 describe("an @IMPORT, in any case", () => {
 	it("reaches the theme through compileProject", async () => {
 		const css = '@IMPORT "rainbowindex";\n@IMPORT "./tokens.css";';
-		const entryPath = write(dir, "src/index.css", css);
-		write(dir, "src/tokens.css", BRAND_COLOR);
+		const entryPath = write(dir(), "src/index.css", css);
+		write(dir(), "src/tokens.css", BRAND_COLOR);
 		const result = await compileStylesheet(css, ["bg-brand-500"], { cssPath: entryPath });
 		expect(result.css).toContain("--color-brand-500");
 	});
@@ -41,8 +38,8 @@ describe("an @IMPORT, in any case", () => {
 
 describe("compileProject", () => {
 	it("reads directives from an imported file once cssPath is given", async () => {
-		const entryPath = write(dir, "src/index.css", entry('@import "./tokens.css";'));
-		write(dir, "src/tokens.css", BRAND_COLOR);
+		const entryPath = write(dir(), "src/index.css", entry('@import "./tokens.css";'));
+		write(dir(), "src/tokens.css", BRAND_COLOR);
 		const result = await compileStylesheet(entry('@import "./tokens.css";'), ["bg-brand-500"], {
 			cssPath: entryPath,
 		});
@@ -57,9 +54,9 @@ describe("compileProject", () => {
 	});
 
 	it("reads no path from the root, whose root it does not know", async () => {
-		const entryPath = write(dir, "src/index.css", entry('@import "/src/tokens.css";'));
-		write(dir, "src/tokens.css", BRAND_COLOR);
-		write(dir, "src/src/tokens.css", "@color { brand: 0.5 120; }");
+		const entryPath = write(dir(), "src/index.css", entry('@import "/src/tokens.css";'));
+		write(dir(), "src/tokens.css", BRAND_COLOR);
+		write(dir(), "src/src/tokens.css", "@color { brand: 0.5 120; }");
 		const result = await compileStylesheet(entry('@import "/src/tokens.css";'), ["bg-brand-500"], {
 			cssPath: entryPath,
 		});
@@ -71,9 +68,9 @@ describe("compileProject", () => {
 
 describe("the CLI build", () => {
 	it("emits an imported file's tokens, classes, and CSS exactly once", async () => {
-		write(dir, "src/index.css", entry('@import "./tokens.css";'));
-		write(dir, "src/tokens.css", `${BRAND_COLOR}.token-rule { color: red; }`);
-		write(dir, "src/App.tsx", 'export const A = () => <b className="bg-brand-500" />;');
+		write(dir(), "src/index.css", entry('@import "./tokens.css";'));
+		write(dir(), "src/tokens.css", `${BRAND_COLOR}.token-rule { color: red; }`);
+		write(dir(), "src/App.tsx", 'export const A = () => <b className="bg-brand-500" />;');
 
 		const { css, codes } = await build("src/index.css");
 		expect(css).toContain("--color-brand-500");
@@ -89,12 +86,12 @@ describe("the CLI build", () => {
 		// every directive says the layer does not apply to it — which is what Vite
 		// builds from the same stylesheet.
 		write(
-			dir,
+			dir(),
 			"src/index.css",
 			'@layer theme, base;\n@import "./theme.css" layer(theme);\nh1 { font-size: 2rem; }',
 		);
-		write(dir, "src/theme.css", `${BRAND_COLOR}.token-rule { color: red; }`);
-		write(dir, "src/App.tsx", 'export const A = () => <b className="bg-brand-500" />;');
+		write(dir(), "src/theme.css", `${BRAND_COLOR}.token-rule { color: red; }`);
+		write(dir(), "src/App.tsx", 'export const A = () => <b className="bg-brand-500" />;');
 
 		const { css, codes } = await build("src/index.css");
 		expect(css).toContain("--color-brand-500");
@@ -108,12 +105,12 @@ describe("the CLI build", () => {
 	it("writes a file imported with a condition and without one in both places", async () => {
 		// As Vite does: `.a` in `@media print`, and again unconditionally.
 		write(
-			dir,
+			dir(),
 			"src/index.css",
 			'@import "./a.css" print;\n@import "./a.css";\nh1 { font-size: 2rem; }',
 		);
-		write(dir, "src/a.css", ".a { color: red; }");
-		write(dir, "src/App.tsx", 'export const A = () => <b className="a" />;');
+		write(dir(), "src/a.css", ".a { color: red; }");
+		write(dir(), "src/App.tsx", 'export const A = () => <b className="a" />;');
 
 		const { css } = await build("src/index.css");
 		expect(rulesOn(css, ".a").map(({ wrappers, own }) => ({ wrappers, own }))).toEqual([
@@ -123,9 +120,9 @@ describe("the CLI build", () => {
 	});
 
 	it("reads a path from the project's root, as Vite builds it", async () => {
-		write(dir, "src/index.css", '@import "/src/styles/tokens.css";\nh1 { font-size: 2rem; }');
-		write(dir, "src/styles/tokens.css", BRAND_COLOR);
-		write(dir, "src/App.tsx", 'export const A = () => <b className="bg-brand-500" />;');
+		write(dir(), "src/index.css", '@import "/src/styles/tokens.css";\nh1 { font-size: 2rem; }');
+		write(dir(), "src/styles/tokens.css", BRAND_COLOR);
+		write(dir(), "src/App.tsx", 'export const A = () => <b className="bg-brand-500" />;');
 
 		// No `--css`: the barrel is the entry the lookup finds, and its `h1` is built.
 		const { css } = await build();
@@ -140,10 +137,10 @@ describe("the CLI build", () => {
 		// the entry's own identity, so the entry has to be named by the file too:
 		// by the spelling alone the partial's `./index.css` would be a new file,
 		// and the entry's `h1` emitted twice.
-		write(dir, "real/index.css", '@import "./tokens.css";\nh1 { font-size: 2rem; }');
-		write(dir, "real/tokens.css", `@import "./index.css";\n${BRAND_COLOR}`);
-		write(dir, "src/App.tsx", 'export const A = () => <b className="bg-brand-500" />;');
-		symlinkSync(join(dir, "real"), join(dir, "alias"), "dir");
+		write(dir(), "real/index.css", '@import "./tokens.css";\nh1 { font-size: 2rem; }');
+		write(dir(), "real/tokens.css", `@import "./index.css";\n${BRAND_COLOR}`);
+		write(dir(), "src/App.tsx", 'export const A = () => <b className="bg-brand-500" />;');
+		symlinkSync(join(dir(), "real"), join(dir(), "alias"), "dir");
 
 		const { css, codes } = await build("alias/index.css");
 		expectRules(css, ["bg-brand-500"]);
@@ -152,8 +149,8 @@ describe("the CLI build", () => {
 	});
 
 	it("reports an unresolved import instead of failing", async () => {
-		write(dir, "src/index.css", entry('@import "./gone.css";'));
-		write(dir, "src/App.tsx", 'export const A = () => <b className="flex" />;');
+		write(dir(), "src/index.css", entry('@import "./gone.css";'));
+		write(dir(), "src/App.tsx", 'export const A = () => <b className="flex" />;');
 		expect((await build("src/index.css")).codes).toEqual(["RI-1041"]);
 	});
 });

@@ -24,9 +24,9 @@ import { describe, expect, it } from "vitest";
 import { type Generator, GENERATORS, generatorOf } from "../../scripts/generators.mjs";
 import { generatedFiles, pathNames as names } from "../../scripts/lib/generated.mjs";
 import { parseModule } from "../../scripts/lib/ts-module.mjs";
-import { runtimeImportsReachableFrom } from "../helpers/module-graph.js";
-import { holdRule } from "../helpers/policy.js";
-import { REPO_ROOT, readRepoJSON, repoPath } from "../helpers/repo.js";
+import { runtimeImportsReachableFrom } from "../helpers/checkout/module-graph.js";
+import { holdRule } from "../helpers/checkout/policy.js";
+import { REPO_ROOT, readRepoJSON, repoPath } from "../helpers/checkout/repo.js";
 
 type Files = ReadonlyMap<string, string>;
 

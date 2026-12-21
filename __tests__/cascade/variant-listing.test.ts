@@ -14,9 +14,9 @@ import { describe, expect, it } from "vitest";
 import { resolveVariant } from "../../src/cascade/variants.js";
 import { listVariants } from "../../src/cascade/variants/listing.js";
 import { resolveWidthVariant } from "../../src/cascade/width.js";
-import { atRuleOf, stateOf, wrapperSelector } from "../helpers/cascade.js";
-import { holdRule } from "../helpers/policy.js";
-import { themeOf } from "../helpers/theme.js";
+import { atRuleOf, stateOf, wrapperSelector } from "../helpers/engine/cascade.js";
+import { holdRule } from "../helpers/checkout/policy.js";
+import { themeOf } from "../helpers/engine/theme.js";
 
 /** Themes whose decisions reach what a variant writes, each the CSS that makes it. */
 const THEMES: Readonly<Record<string, string>> = {

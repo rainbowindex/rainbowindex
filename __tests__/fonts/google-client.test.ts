@@ -11,7 +11,7 @@ import {
 	metadataFamily,
 	metadataResponse,
 	serveMetadata,
-} from "../helpers/google-fonts.js";
+} from "../helpers/fixtures/google-fonts.js";
 
 /** The fetch's answer when it should have the metadata. */
 async function metadataFetched() {

@@ -2,7 +2,7 @@
  * The colour variables a build writes (theme/color/declarations.ts): a ramp stop as one
  * `light-dark()` of its two appearances, the paper and ink every theme writes,
  * and which entries a stylesheet's demand writes — the shape
- * `colorVariableShape` promises, aliases included.
+ * `colorVariables` promises, aliases included.
  */
 
 import { describe, expect, it } from "vitest";
@@ -17,8 +17,8 @@ import {
 	SHAPE_MATRIX,
 	VIVID,
 	writtenColors,
-} from "../helpers/fixture-colors.js";
-import { readTheme, themeOf } from "../helpers/theme.js";
+} from "../helpers/fixtures/fixture-colors.js";
+import { readTheme, themeOf } from "../helpers/engine/theme.js";
 import { DARK_OFF, paletteOf } from "./palette.js";
 
 describe("a ramp's stops", () => {

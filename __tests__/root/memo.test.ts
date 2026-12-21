@@ -14,7 +14,7 @@ import {
 	weakMemo,
 } from "../../src/memo.js";
 import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
-import { themeOf } from "../helpers/theme.js";
+import { themeOf } from "../helpers/engine/theme.js";
 
 describe("weakMemo", () => {
 	it("computes once per theme object and never for a theme it has not seen", () => {

@@ -8,13 +8,13 @@
  * palette says what a name is.
  */
 
-import { transform } from "lightningcss";
 import { describe, expect, it } from "vitest";
-import { declared, expectNoRules, readRules } from "../helpers/compiled-css.js";
-import { colorMix, colorVar } from "../helpers/emitted.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
-import { entry } from "../helpers/test-project.js";
-import { readTheme } from "../helpers/theme.js";
+import { declared, expectNoRules, readRules } from "../helpers/engine/compiled-css.js";
+import { colorMix, colorVar } from "../helpers/fixtures/emitted.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
+import { entry } from "../helpers/fs/test-project.js";
+import { readTheme } from "../helpers/engine/theme.js";
+import { visit } from "../helpers/kit/css-parse.js";
 
 describe("a CSS colour name as an @color value", () => {
 	/** Compile one `@color` body: the compile, and what it declares for `--color-<name>`. */
@@ -100,7 +100,7 @@ describe("a CSS colour name as an @color value", () => {
 	it("reports a ramp named with no stop (RI-1109), and nothing for a stop, an explicit colour or a variable", () => {
 		// A ramp writes `--color-brand-<stop>` and no bare `--color-brand`, so a
 		// value naming the ramp alone can never resolve. Both halves here say one
-		// sentence at one entry, which is one problem (`placeKey`).
+		// sentence at one entry, which is one problem (`Problems`).
 		expect(readTheme("@color { brand: 0.18 330; duo: brand / brand; }").codes).toEqual(["RI-1109"]);
 		expect(
 			readTheme(
@@ -130,11 +130,7 @@ describe("a colour variable the output reads", () => {
 	 */
 	function undeclared(css: string): string[] {
 		const read = new Set<string>();
-		transform({
-			filename: "x.css",
-			code: Buffer.from(css),
-			visitor: { Variable: ({ name }) => void read.add(name.ident) },
-		});
+		visit(css, { Variable: ({ name }) => void read.add(name.ident) });
 		return [...read]
 			.filter((name) => name.startsWith("--color-"))
 			.filter((name) => declared(css, name.slice(2)).length === 0);

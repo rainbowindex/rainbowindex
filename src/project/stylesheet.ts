@@ -4,8 +4,7 @@
  * hands along, its `@import`s read once whoever asks first. It is read one of
  * two ways: whole now ({@link wholeStylesheet}), as a lookup reads what a
  * project keeps, or on first use ({@link stylesheetOf}), as a pass reads a text
- * most of whose questions need no `@import`. IO-free: the caller passes the
- * resolver.
+ * most of whose questions need no `@import`. The caller passes the resolver.
  */
 
 import {

@@ -15,16 +15,16 @@ import { renderStylesheet } from "../../src/compile/render.js";
 import { diagnostic } from "../../src/diagnostics.js";
 import { expandVariantGroups } from "../../src/editor/index.js";
 import { createCompiler } from "../../src/engine/index.js";
-import { lookUpEntry } from "../../src/project/entry-lookup.js";
+import { lookUpEntry } from "../../src/project/compiler-entry.js";
 import { inlineDirectiveImports } from "../../src/project/imports.js";
 import type { ImportResolver } from "../../src/project/resolver.js";
 import { extractClassesFromSource } from "../../src/scanner/class-extraction.js";
 import { MAX_DIAGNOSTICS } from "../../src/sink.js";
-import { readFile } from "../helpers/candidates.js";
-import { codesOf, hearing, ownCodes, withCode } from "../helpers/diagnostics.js";
-import { spanText } from "../helpers/spans.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
-import { shippedDefaults } from "../helpers/theme.js";
+import { readFile } from "../helpers/engine/candidates.js";
+import { codesOf, hearing, ownCodes, withCode } from "../helpers/kit/diagnostics.js";
+import { spanText } from "../helpers/kit/spans.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
+import { shippedDefaults } from "../helpers/engine/theme.js";
 
 const BROKEN = "@color { brand: banana fruit; }";
 
@@ -121,7 +121,7 @@ describe("the miss a resolver answers with", () => {
 describe("the callbacks and extractors a host calls take a Report", () => {
 	it("extractClassesFromSource and extractClassCandidates report Diagnostics, and hear nothing without one", () => {
 		const input = { path: "/p/src/a.tsx", content: `<div className="${"x".repeat(10_001)}" />` };
-		// Both readings, held to report the same problems (helpers/candidates.ts).
+		// Both readings, held to report the same problems (helpers/engine/candidates.ts).
 		expect(readFile(input).codes).toEqual(["RI-1411"]);
 		// The subject: the build's extractor handed no Report hears nothing.
 		expect(() => extractClassesFromSource(input)).not.toThrow();

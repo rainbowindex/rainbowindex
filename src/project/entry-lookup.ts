@@ -6,64 +6,23 @@
  * between `css` and the candidate paths sits `fallback`, another tool's
  * config, which a host may pass. What a stage holds, when it settles and which
  * of it is the entry is a {@link LookupPolicy}'s to say: the compiler's
- * judgement for {@link lookUpEntry}, a caller's test of the text for a
- * stylesheet to rewrite. IO-free: the answer is data, read whole before the
- * lookup returns — the stop a command makes, or the entry with what else the
- * lookup met.
+ * judgement for the entry (compiler-entry.ts), a caller's test of the text for
+ * a stylesheet to rewrite (accepted-entry.ts). The answer is data, read whole
+ * before the lookup returns — the stop a command makes, or the entry with what
+ * else the lookup met.
  */
 
 import { type Diagnostic, DiagnosticError, diagnostic } from "../diagnostics.js";
 import { joinPath } from "../paths.js";
 import { IS_DEV } from "../runtime.js";
-import { entriesBeside, rankEntries } from "./choose-entry.js";
 import { CONFIG_FILE, type LookupConfig, readProjectConfig, unreadableConfig } from "./config.js";
-import { CSS_ENTRY_CANDIDATES, entryWalkThrough, listedFolders } from "./css-entry.js";
+import { CSS_ENTRY_CANDIDATES, entryWalkThrough } from "./css-entry.js";
 import { findingsOf, type LookupFinding, type PassedOverCandidate } from "./entry-findings.js";
-import { reachesATheme, settlesProjectEntry } from "./entry-kind.js";
-import {
-	type SheetFiles,
-	type SheetReader,
-	type SheetText,
-	sheetReader,
-	type UnreadableCandidate,
-} from "./entry-sheets.js";
-import { type FileMiss, type FileRead, MISSING, readOrMiss } from "./file-miss.js";
-import type { FolderLister } from "./folders.js";
+import type { UnreadableCandidate } from "./entry-sheets.js";
+import type { FileMiss, FileRead } from "./file-miss.js";
+import type { EntryLookupFiles, FolderReadingFiles, HostFiles } from "./host-files.js";
 import type { ImportResolver } from "./resolver.js";
-import type { EntryRelation, EntrySheet } from "./stylesheet.js";
-
-/**
- * How the lookup reads a host's files: synchronously, because a lint rule asks
- * once per file it lints and cannot wait, and the host already holds its files.
- */
-export interface EntryLookupFiles {
-	/**
-	 * The text, or why there is none ({@link FileMiss}): `undefined` reads as
-	 * nothing there, and a throw as a file that cannot be read.
-	 */
-	readonly readText: (path: string) => SheetText;
-	/** `rainbowindex.json`'s text, whole whatever its size; `readText` when left out. */
-	readonly readConfig?: (path: string) => string | undefined;
-	/**
-	 * Every stylesheet under `root`, spelled from `root`, asked only when the
-	 * candidate paths do not settle the entry; the lookup keeps what the walk on
-	 * disk would test, in its order.
-	 */
-	readonly list: (root: string) => Iterable<string>;
-	/** Whether a name can point at `path`; `readText` answering when left out. */
-	readonly isFile?: (path: string) => boolean;
-	/** The one spelling paths are compared by, asked only of a file that is there. */
-	readonly identity?: (path: string) => string;
-}
-
-/**
- * A host's files read a folder at a time, as the disk is: the walk lists only
- * the folders it enters and stops at its budget, so a large tree is not read
- * past the files it tests.
- */
-export interface FolderReadingFiles extends Omit<EntryLookupFiles, "list"> {
-	readonly listFolder: FolderLister;
-}
+import type { EntrySheet } from "./stylesheet.js";
 
 export interface EntryLookupOptions {
 	/** The project's folder: where `rainbowindex.json` is read, the candidate paths are, and the walk starts. */
@@ -104,7 +63,7 @@ export interface StoppedLookup {
  */
 export interface LookupAnswer<E> {
 	readonly kind: "answered";
-	/** The entry under its one spelling ({@link EntryLookupFiles.identity}); `null` with none. */
+	/** The entry under its one spelling ({@link HostFiles.identity}); `null` with none. */
 	readonly entry: E | null;
 	/** The candidate the walk overturned to find the entry, when it did — RI-1620's subject; `null` otherwise. */
 	readonly passedOver: PassedOverCandidate | null;
@@ -144,34 +103,13 @@ export function entrySheetOf(lookup: EntryLookup): EntrySheet | null {
 	return lookup.kind === "answered" && lookup.entry?.kind === "read" ? lookup.entry.sheet : null;
 }
 
-/** The lookup's options but how a stylesheet's `@import`s resolve: what every kind of lookup takes. */
-export type LookupOptions = Omit<EntryLookupOptions, "resolve">;
-
-/** A host's files, read the one way the lookup reads them ({@link hostFiles}). */
-export interface HostFiles extends SheetFiles {
-	/** `rainbowindex.json`'s text, whole whatever its size, or why there is none. */
-	readonly readConfig: (path: string) => FileRead;
-	/** What a folder holds, however the host lists. */
-	readonly listFolder: FolderLister;
-}
-
 /**
- * A host's files, once: a host's `undefined` and throw read as a miss, the
- * defaults filled in, and one way of listing a folder whichever way the host
- * lists. A list is asked only when the walk first needs it.
+ * What every kind of lookup takes but how a stylesheet's `@import`s resolve,
+ * with the host's files as the lookup reads them: a loose host's made so where
+ * it enters (`fromLooseHost`), the disk's as they are.
  */
-function hostFiles(root: string, files: EntryLookupOptions["files"]): HostFiles {
-	return {
-		readText: (path) => readOrMiss((at) => files.readText(at), path),
-		readConfig: (path) =>
-			readOrMiss(
-				(at) => (files.readConfig === undefined ? files.readText(at) : files.readConfig(at)),
-				path,
-			),
-		identity: files.identity ?? ((path: string) => path),
-		listFolder:
-			"listFolder" in files ? files.listFolder : listedFolders(root, () => files.list(root)),
-	};
+export interface HostLookupOptions extends Omit<EntryLookupOptions, "files" | "resolve"> {
+	readonly files: HostFiles;
 }
 
 /** The entry a stage answers with, the others in it that are entries too, and the guess the walk overturned. */
@@ -212,20 +150,19 @@ export interface LookupPolicy<R, E> {
  * list it adds each candidate that may hide the entry to.
  */
 export function stagedLookup<R, E>(
-	options: LookupOptions,
+	options: HostLookupOptions,
 	policyOf: (files: HostFiles, unreadable: UnreadableCandidate[]) => LookupPolicy<R, E>,
 ): StoppedLookup | LookupAnswer<E> {
 	const { root, files } = options;
-	const host = hostFiles(root, files);
 	const unreadable: UnreadableCandidate[] = [];
-	const policy = policyOf(host, unreadable);
+	const policy = policyOf(files, unreadable);
 	const stages = () => {
 		const first = policy.stage(CSS_ENTRY_CANDIDATES.map((path) => joinPath(root, path)));
-		const walk = () => policy.stage(entryWalkThrough(root, host.listFolder));
+		const walk = () => policy.stage(entryWalkThrough(root, files.listFolder));
 		return { first, answering: settledStage(first, walk, policy.settles) };
 	};
 
-	const named = namedEntry(options, host, files.isFile ?? policy.isFile);
+	const named = namedEntry(options, files, files.isFile ?? policy.isFile);
 	if (named?.kind === "stopped") return named;
 	if (named !== null) {
 		// The entry first, so a named entry that cannot be read is met before the
@@ -283,75 +220,6 @@ function answer<E>(
 }
 
 // ---------------------------------------------------------------------------
-// The entry lookup: stages judged as the compiler judges them
-// ---------------------------------------------------------------------------
-
-/**
- * The project's entry, with what the lookup found on the way, read whole now;
- * each stylesheet is read once, however many stages list it
- * (docs/editor-api.md#finding-the-entry).
- */
-export function lookUpEntry(options: EntryLookupOptions): EntryLookup {
-	return stagedLookup(options, (files, unreadable) =>
-		compilerPolicy(sheetReader(files, options.resolve, unreadable)),
-	);
-}
-
-/**
- * The entry lookup's policy: a stage holds the stylesheets that reach a theme,
- * settles once one shows a theme, and ranks its entry ({@link rankEntries});
- * beside a named entry, RI-1619 is what the name does not cover.
- */
-function compilerPolicy(reader: SheetReader): LookupPolicy<EntryRelation, LookedUpEntry> {
-	return {
-		stage: reader.stage,
-		settles: settlesProjectEntry,
-		choose(first, answering) {
-			const { entry, others } = rankEntries(answering);
-			const passedOver =
-				answering === first || entry === null ? null : passedOverFor(first, answering, entry);
-			return { entry, others, passedOver };
-		},
-		entryAt: (path) => lookedUp(reader, path),
-		beside(path, entry, answering) {
-			const imported =
-				entry.kind === "read" && reachesATheme(entry.sheet.relation)
-					? entry.sheet.relation.imported
-					: [];
-			return entriesBeside(path, imported, answering);
-		},
-		isFile: (path) => reader.read(path) !== null,
-	};
-}
-
-/** The entry at `path` as the lookup answers it: read, or why it could not be. */
-function lookedUp(reader: SheetReader, path: string): LookedUpEntry {
-	const sheet = reader.read(path);
-	return sheet === null
-		? { kind: "unread", path, why: reader.missOf(path) ?? MISSING }
-		: { kind: "read", path, sheet };
-}
-
-/**
- * The guess the walk overturned — unless the entry `@import`s it, when nothing
- * of it is lost and its compile reports the unread import (RI-1041).
- */
-function passedOverFor(
-	first: ReadonlyMap<string, EntryRelation>,
-	walked: ReadonlyMap<string, EntryRelation>,
-	entry: string,
-): PassedOverCandidate | null {
-	const guess = rankEntries(first).entry;
-	if (guess === null || (walked.get(entry)?.imported ?? []).includes(guess)) return null;
-	const relation = first.get(guess);
-	return {
-		candidate: guess,
-		unreadImports: relation?.unreadImports ?? [],
-		entry,
-	};
-}
-
-// ---------------------------------------------------------------------------
 // Before looking: a name
 // ---------------------------------------------------------------------------
 
@@ -373,7 +241,7 @@ function missingEntry(path: string, by: string | undefined): Diagnostic {
  * what each stylesheet reaches: an unusable one is RI-1613 even beside a flag.
  */
 function namedEntry(
-	{ root, named, namedBy, fallback }: Omit<LookupOptions, "files">,
+	{ root, named, namedBy, fallback }: Omit<HostLookupOptions, "files">,
 	{ readConfig, identity }: Pick<HostFiles, "readConfig" | "identity">,
 	isFile: (path: string) => boolean,
 ): StoppedLookup | { readonly kind: "named"; readonly path: string } | null {

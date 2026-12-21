@@ -15,7 +15,7 @@ import { REFERENCE_DIRECTIVE } from "../directives/names.js";
 import { type Diagnostic, diagnostic } from "../diagnostics.js";
 import { entrySheetOf } from "../project/entry-lookup.js";
 import { inlineDirectiveImports } from "../project/imports.js";
-import type { Project } from "../project/project.js";
+import type { Project } from "../project/node/project.js";
 import { type ImportResolver, isImportMiss, lookUpImport } from "../project/resolver.js";
 import { specifierFile } from "../project/specifiers.js";
 import type { Stylesheet } from "../project/stylesheet.js";
@@ -36,29 +36,16 @@ export interface ReferencedEntry {
 	readonly target: string;
 }
 
-/** The theme stylesheets a file reads, and what looking for them raised. */
-interface ThemeRead {
-	/** Each stylesheet's text, its `@import`s inlined. */
+/** Where a referencing stylesheet's theme comes from, and what looking for it raised. */
+interface ThemeSource {
+	/** Each stylesheet's text, its `@import`s inlined: none when there was nothing to read. */
 	readonly texts: readonly string[];
 	/** The files those texts were read from. */
 	readonly files: readonly string[];
 	readonly problems: readonly Diagnostic[];
+	/** The last `@reference` target that resolved, which RI-1618 names, or null for the project's own entry. */
+	readonly lastNamed: string | null;
 }
-
-/** Where a referencing stylesheet's theme comes from. */
-type ThemeSource = ThemeRead &
-	(
-		| {
-				/** The file's `@reference` targets, at least one of which resolved. */
-				readonly kind: "named";
-				/** The last target that resolved, which RI-1618 names. */
-				readonly lastNamed: string;
-		  }
-		/** The project's entry, for a file that names no target. */
-		| { readonly kind: "entry" }
-		/** Nothing to read: no target resolved, or the file named none and the project has no entry. */
-		| { readonly kind: "none" }
-	);
 
 /**
  * The stylesheets a file's `@reference` at-rules name, each with its own
@@ -97,9 +84,7 @@ function namedSource(
 		files.push(resolved.path, ...inlined.files);
 		texts.push(inlined.css);
 	}
-	return lastNamed === null
-		? { kind: "none", texts, files, problems }
-		: { kind: "named", lastNamed, texts, files, problems };
+	return { lastNamed, texts, files, problems };
 }
 
 /** Where `sheet` reads its theme from: what it names, through `imports`, or the project's entry. */
@@ -111,14 +96,14 @@ function themeSourceOf(sheet: Stylesheet, project: Project, imports: ImportResol
 	if (named.length > 0) return namedSource(named, from, imports);
 	if (entrySheet !== null) {
 		return {
-			kind: "entry",
+			lastNamed: null,
 			texts: [entrySheet.inlined.css],
 			files: [entrySheet.path, ...entrySheet.inlined.files],
 			problems: [],
 		};
 	}
 	return {
-		kind: "none",
+		lastNamed: null,
 		texts: [],
 		files: [],
 		problems: [
@@ -170,8 +155,8 @@ export function referencedTheme(
 		theme: referencedThemeOf(texts.join("\n")),
 		files: source.files,
 		problems: [...sheet.inlined.diagnostics, ...source.problems],
-		themeRead: source.kind !== "none",
-		entry: source.kind === "named" ? otherEntry(source.files, source.lastNamed, project) : null,
+		themeRead: source.texts.length > 0,
+		entry: source.lastNamed === null ? null : otherEntry(source.files, source.lastNamed, project),
 	};
 }
 

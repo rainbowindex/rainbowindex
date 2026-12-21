@@ -13,7 +13,7 @@ import {
 	groupClose,
 	opensGroup,
 } from "../../src/entries/editor.js";
-import { spanned } from "../helpers/spans.js";
+import { spanned } from "../helpers/kit/spans.js";
 
 /** The members of `text`, as written. */
 const members = (text: string) => classListSpans(text).map((span) => spanned(text, span));

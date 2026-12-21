@@ -11,7 +11,7 @@
 
 import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
-import { repoPath } from "../helpers/repo.js";
+import { repoPath } from "../helpers/checkout/repo.js";
 
 const entry = repoPath("src/entries/browser.ts");
 

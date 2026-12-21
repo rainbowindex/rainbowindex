@@ -17,10 +17,10 @@ import { FLAT_SCALES, type FlatScaleDirective } from "../../src/theme/scales.js"
 import { listThemeTokens } from "../../src/editor/tokens.js";
 import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
 import { enumerateClassNames, UTILITY_VALUE_SPACES } from "../../src/utilities/enumerate.js";
-import { themeValue } from "../helpers/functions.js";
-import { compileStylesheet } from "../helpers/stylesheet.js";
-import { SCALE_VALUES } from "../helpers/directive-samples.js";
-import { readTheme, shippedDefaults, themeOf } from "../helpers/theme.js";
+import { themeValue } from "../helpers/engine/functions.js";
+import { compileStylesheet } from "../helpers/engine/stylesheet.js";
+import { SCALE_VALUES } from "../helpers/fixtures/directive-samples.js";
+import { readTheme, shippedDefaults, themeOf } from "../helpers/engine/theme.js";
 import { added, ownEntries, sampleSheet } from "./kit.js";
 
 const ROWS = (Object.keys(FLAT_SCALES) as FlatScaleDirective[]).map((directive) => ({

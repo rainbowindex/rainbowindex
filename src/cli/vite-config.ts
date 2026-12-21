@@ -14,6 +14,9 @@ import { readImports } from "../js/imports.js";
 import {
 	codeOnly,
 	findMatchingBracket,
+	IDENTIFIER_SOURCE,
+	identifierAt,
+	keywordAt,
 	skipTrivia,
 	splitTopLevelArgs,
 	walkCode,
@@ -45,11 +48,25 @@ export interface ViteConfigRefusal {
 	readonly reason: string;
 }
 
-/** A JavaScript identifier, as a pattern. */
-const IDENTIFIER = "[\\p{ID_Start}$_][\\p{ID_Continue}$]*";
-
 /** Not inside a longer name, and not a property: what a word in code has to be to be that word. */
 const WORD_START = "(?<![\\p{ID_Continue}$.])";
+
+/** The default binding an import clause opens with: `vite` in `import vite, { x } from …`. */
+const DEFAULT_BINDING = new RegExp(`^(${IDENTIFIER_SOURCE})`, "u");
+/** A default import renamed in a list: `{ default as vite }`. */
+const RENAMED_DEFAULT = new RegExp(`\\bdefault\\s+as\\s+(${IDENTIFIER_SOURCE})`, "u");
+/** A `const x = require(` that ends just before a string literal. */
+const REQUIRED_BINDING = new RegExp(
+	`\\b(?:const|let|var)\\s+(${IDENTIFIER_SOURCE})\\s*=\\s*require\\(\\s*$`,
+	"u",
+);
+/** What the module exports as its config: `export default`, or `module.exports =`. */
+const EXPORTED_CONFIG = new RegExp(
+	`${WORD_START}(?:export\\s+default\\s+|module\\.exports\\s*=\\s*)`,
+	"u",
+);
+/** A call of `defineConfig`. */
+const DEFINE_CONFIG_CALL = new RegExp(`${WORD_START}defineConfig\\s*\\(`, "u");
 
 /**
  * `source` with the plugin imported and registered in the config's own `plugins`
@@ -107,17 +124,11 @@ function pluginBinding(source: string, code: string, literals: readonly number[]
 	const statement = readImports(source).find(({ specifier }) => specifier === PLUGIN_MODULE);
 	if (statement !== undefined) {
 		const { clause } = statement;
-		const name =
-			new RegExp(`^(${IDENTIFIER})`, "u").exec(clause) ??
-			new RegExp(`\\bdefault\\s+as\\s+(${IDENTIFIER})`, "u").exec(clause);
+		const name = DEFAULT_BINDING.exec(clause) ?? RENAMED_DEFAULT.exec(clause);
 		return name?.[1] ?? null;
 	}
-	const required = new RegExp(
-		`\\b(?:const|let|var)\\s+(${IDENTIFIER})\\s*=\\s*require\\(\\s*$`,
-		"u",
-	);
 	for (const open of literals) {
-		const name = required.exec(code.slice(0, open))?.[1];
+		const name = REQUIRED_BINDING.exec(code.slice(0, open))?.[1];
 		if (name !== undefined) return name;
 	}
 	return null;
@@ -129,13 +140,10 @@ function pluginBinding(source: string, code: string, literals: readonly number[]
  * wrapped in a call this does not know.
  */
 function configObject(code: string): number {
-	const exported = new RegExp(
-		`${WORD_START}(?:export\\s+default\\s+|module\\.exports\\s*=\\s*)`,
-		"u",
-	).exec(code);
+	const exported = EXPORTED_CONFIG.exec(code);
 	const read = exported === null ? -1 : objectOf(code, exported.index + exported[0].length);
 	if (read !== -1) return read;
-	const call = new RegExp(`${WORD_START}defineConfig\\s*\\(`, "u").exec(code);
+	const call = DEFINE_CONFIG_CALL.exec(code);
 	return call === null ? -1 : objectOf(code, call.index + call[0].length);
 }
 
@@ -173,10 +181,8 @@ function objectOf(code: string, at: number, hops = 0): number {
 		}
 		return objectOf(code, start + 1, hops);
 	}
-	const word = new RegExp(IDENTIFIER, "uy");
-	word.lastIndex = start;
-	const name = word.exec(code)?.[0];
-	if (name === undefined) return -1;
+	const name = identifierAt(code, start);
+	if (name === null) return -1;
 	const end = start + name.length;
 	if (name === "async") return objectOf(code, end, hops);
 	if (name === "function") {
@@ -209,12 +215,14 @@ function arrowResult(code: string, arrow: number, hops: number): number {
  */
 function returnedObject(code: string, open: number, hops: number): number {
 	const close = findMatchingBracket(code, open);
-	const keyword = new RegExp(`${WORD_START}return(?![\\p{ID_Continue}$])`, "uy");
 	let found = -1;
 	walkTopLevel(code, open + 1, close === -1 ? code.length : close, (start, end) => {
-		for (let i = start; i < end; i++) {
-			keyword.lastIndex = i;
-			if (keyword.test(code)) found = objectOf(code, i + "return".length, hops);
+		for (
+			let i = code.indexOf("return", start);
+			i !== -1 && i < end;
+			i = code.indexOf("return", i + 1)
+		) {
+			if (keywordAt(code, i, "return")) found = objectOf(code, i + "return".length, hops);
 		}
 	});
 	return found;

@@ -17,10 +17,10 @@ import {
 	isMaskStopPositionValue,
 } from "../../src/vocabulary/family-values.js";
 import { isMarkerClass, RELATIONAL_NAME_RE } from "../../src/vocabulary/markers.js";
-import { riFor } from "../helpers/merge.js";
-import { declsOf } from "../helpers/resolve.js";
-import { emitted } from "../helpers/rows.js";
-import { compileClasses } from "../helpers/rules.js";
+import { riFor } from "../helpers/engine/merge.js";
+import { declsOf } from "../helpers/engine/resolve.js";
+import { emitted } from "../helpers/engine/emits.js";
+import { compileClasses } from "../helpers/engine/rules.js";
 
 /** `ri()` bound to the shipped defaults, so no merge here reads what another suite published. */
 const ri = riFor();

@@ -15,10 +15,10 @@ import { compareClassesUnder } from "../../src/editor/sort.js";
 import type { ResolvedTheme } from "../../src/theme/resolved-theme.js";
 import { createClassInspector } from "../../src/engine/inspector.js";
 import { hasRuleFor } from "../../scripts/lib/class-rule.mjs";
-import { BRAND_COLOR } from "../helpers/fixture-css.js";
-import { expectInOrder } from "../helpers/order.js";
-import { compileClasses } from "../helpers/rules.js";
-import { themeOf } from "../helpers/theme.js";
+import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
+import { expectInOrder } from "../helpers/kit/order.js";
+import { compileClasses } from "../helpers/engine/rules.js";
+import { themeOf } from "../helpers/engine/theme.js";
 
 const THEME_CSS = `${BRAND_COLOR}@breakpoint { sm: 40rem; lg: 64rem; }`;
 const theme = themeOf(THEME_CSS);

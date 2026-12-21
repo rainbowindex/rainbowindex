@@ -18,8 +18,8 @@
 
 import { describe, expect, it } from "vitest";
 import { GENERATORS } from "../../scripts/generators.mjs";
-import { holdKnown } from "../helpers/policy.js";
-import { readRepoFile, repoFiles } from "../helpers/repo.js";
+import { holdKnown } from "../helpers/checkout/policy.js";
+import { readRepoFile, repoFiles } from "../helpers/checkout/repo.js";
 
 interface Rule {
 	readonly pattern: string;

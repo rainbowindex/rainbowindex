@@ -10,14 +10,14 @@
 import { describe, expect, it, test } from "vitest";
 import { resolvePropsWith } from "../../../src/merge/resolve.js";
 import { acceptsBareModifier } from "../../../src/vocabulary/roots.js";
-import { parsed } from "../../helpers/css-parse.js";
-import { BOX_SHADOW, bakedAlpha, colorMix, shadowColor } from "../../helpers/emitted.js";
-import { riFor, snapshotOf } from "../../helpers/merge.js";
-import { declsOf } from "../../helpers/resolve.js";
-import { emits } from "../../helpers/rows.js";
-import { compileClasses } from "../../helpers/rules.js";
-import { shippedDefaults, themeOf, withFixtures } from "../../helpers/theme.js";
-import { sweepRoots } from "../../helpers/roots.js";
+import { parsed } from "../../helpers/kit/css-parse.js";
+import { BOX_SHADOW, bakedAlpha, colorMix, shadowColor } from "../../helpers/fixtures/emitted.js";
+import { riFor, snapshotOf } from "../../helpers/engine/merge.js";
+import { declsOf } from "../../helpers/engine/resolve.js";
+import { emits } from "../../helpers/engine/emits.js";
+import { compileClasses } from "../../helpers/engine/rules.js";
+import { shippedDefaults, themeOf, withFixtures } from "../../helpers/engine/theme.js";
+import { sweepRoots } from "../../helpers/engine/roots.js";
 
 const theme = withFixtures(
 	["scales"],

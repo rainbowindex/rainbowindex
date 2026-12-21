@@ -9,11 +9,11 @@ import { describe, expect, it, test } from "vitest";
 import { DEFAULT_SHADOWS } from "../../../src/theme/elevation.js";
 import { alphaSlotOf } from "../../../src/utilities/color-slots.js";
 import { MULTIPLIED_COLOR_SLOTS } from "../../../src/utilities/effects/shadow-slots.js";
-import { BOX_SHADOW, bakedAlpha, shadowColor } from "../../helpers/emitted.js";
-import { offered } from "../../helpers/offered.js";
-import { declsOf } from "../../helpers/resolve.js";
-import { emits } from "../../helpers/rows.js";
-import { themeOf } from "../../helpers/theme.js";
+import { BOX_SHADOW, bakedAlpha, shadowColor } from "../../helpers/fixtures/emitted.js";
+import { offered } from "../../helpers/engine/offered.js";
+import { declsOf } from "../../helpers/engine/resolve.js";
+import { emits } from "../../helpers/engine/emits.js";
+import { themeOf } from "../../helpers/engine/theme.js";
 
 /** A theme colour, for the classes that read one. */
 const palette = themeOf("@color { error: 0.35 32; }");

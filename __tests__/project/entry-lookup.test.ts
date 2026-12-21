@@ -21,21 +21,21 @@ import { rankEntries } from "../../src/project/choose-entry.js";
 import { CSS_ENTRY_CANDIDATES } from "../../src/project/css-entry.js";
 import { findingsAbout, passedOverDiagnostic } from "../../src/project/entry-findings.js";
 import { reachesATheme } from "../../src/project/entry-kind.js";
+import { lookUpEntry } from "../../src/project/compiler-entry.js";
 import {
 	type AnsweredLookup,
 	answered,
 	type EntryLookupOptions,
 	entrySheetOf,
-	lookUpEntry,
 	type StoppedLookup,
 } from "../../src/project/entry-lookup.js";
 import type { EntryRelation } from "../../src/project/stylesheet.js";
-import { captureConsole } from "../helpers/console.js";
-import { codesOf } from "../helpers/diagnostics.js";
-import { entryPathOf, stylesheetKind } from "../helpers/entry.js";
-import { ADMIN_COLOR, BRAND_THEME } from "../helpers/fixture-css.js";
-import { type MemoryTree, memoryTree } from "../helpers/memory-tree.js";
-import { entry } from "../helpers/test-project.js";
+import { captureConsole } from "../helpers/kit/console.js";
+import { codesOf } from "../helpers/kit/diagnostics.js";
+import { entryPathOf, stylesheetKind } from "../helpers/engine/entry.js";
+import { ADMIN_COLOR, BRAND_THEME } from "../helpers/fixtures/fixture-css.js";
+import { type MemoryTree, memoryTree } from "../helpers/fs/memory-tree.js";
+import { entry } from "../helpers/fs/test-project.js";
 import { expectSecondEntry } from "./entry/surfaces.js";
 
 const ROOT = "/p";

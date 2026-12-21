@@ -14,8 +14,8 @@ import {
 	slotVariables,
 	systemStack,
 } from "../../src/fonts/model.js";
-import { parseFontBody } from "../helpers/directive-bodies.js";
-import { googleFace, googleSlot, slotOf, stackSlot, systemSlot } from "../helpers/fonts.js";
+import { parseFontBody } from "../helpers/engine/directive-bodies.js";
+import { googleFace, googleSlot, slotOf, stackSlot, systemSlot } from "../helpers/engine/fonts.js";
 
 describe("systemStack", () => {
 	it.each([
@@ -24,6 +24,16 @@ describe("systemStack", () => {
 		["mono", ["ui-monospace", "monospace", "Apple Color Emoji", "Noto Color Emoji"]],
 	] as const)("%s holds its system families and the emoji fonts", (slot, families) => {
 		for (const family of families) expect(systemStack(slot)).toContain(family);
+	});
+
+	it("is, for sans, this stack: the one literal statement of a system stack, which other suites interpolate", () => {
+		expect(systemStack("sans")).toBe(
+			'ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"',
+		);
+	});
+
+	it("is the sans stack for a slot that is not built in", () => {
+		expect(systemStack("display")).toBe(systemStack("sans"));
 	});
 });
 

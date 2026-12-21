@@ -10,7 +10,7 @@
  * resolver hands its answers to the theme before anything here runs.
  */
 
-import { escapeCSSString } from "../css/escape.js";
+import { quoteCSSString } from "../css/escape.js";
 import { asciiLowercase } from "../chars.js";
 import { CSS_WIDE_KEYWORDS } from "../css/keywords.js";
 import { isIdentifier } from "../css/names.js";
@@ -69,7 +69,7 @@ const isIdentifierSequence = (family: string): boolean =>
 		.every((word) => isIdentifier(word) && !RESERVED_FAMILY_WORDS.has(asciiLowercase(word)));
 
 const spellFamily = (family: string, bare: boolean): string =>
-	bare ? family : `"${escapeCSSString(family)}"`;
+	bare ? family : quoteCSSString(family);
 
 /**
  * The tail of a slot's stack: the author's fallbacks, or the slot's system
@@ -99,16 +99,6 @@ function fontStack(slot: FamilySlot, fallbackFamily: string | null): string {
 	return parts.join(", ");
 }
 
-/**
- * The value of `--font-<slot>` for a `reference` slot: the reference verbatim,
- * then the same {@link fallbackTail} every stack ends in. Nothing is quoted or
- * spelled — the family is CSS the author wrote, and quoting it would name a
- * font called `var(--x)`.
- */
-function referenceStack(slot: FamilySlot): string {
-	return `${slot.family}, ${fallbackTail(slot)}`;
-}
-
 // ---------------------------------------------------------------------------
 // Full CSS Generation for a Font Slot
 // ---------------------------------------------------------------------------
@@ -132,8 +122,9 @@ const importRule = (url: string): string => `@import url("${url}");`;
  * in, with the feature and variation settings beside it.
  *
  * - `system`: the slot's system stack, and nothing to load.
- * - `reference`: the `var()`/`env()` as it stands, then the fallbacks
- *   ({@link referenceStack}).
+ * - `reference`: the `var()`/`env()` as it stands, then the same
+ *   {@link fallbackTail} every stack ends in. Nothing is quoted: the family is
+ *   CSS the author wrote, and quoting it would name a font called `var(--x)`.
  * - `manual`: the family and its fallbacks, and nothing to load.
  * - `google`, `local`: a metrics-adjusted fallback `@font-face` (from the
  *   table, or the author's `metrics:`, or none: fonts/metrics.ts), one
@@ -148,7 +139,7 @@ function generateFontCSS(slot: FontSlot): FontOutput {
 			stack = systemStack(slot.slot);
 			break;
 		case "reference":
-			stack = referenceStack(slot);
+			stack = `${slot.family}, ${fallbackTail(slot)}`;
 			break;
 		case "manual":
 		case "google":
