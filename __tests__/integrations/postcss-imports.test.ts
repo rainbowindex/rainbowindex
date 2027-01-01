@@ -11,6 +11,7 @@ import postcss, { type ChildNode } from "postcss";
 import { describe, expect, it } from "vitest";
 import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
 import { declarationsOf } from "../helpers/engine/compiled-css.js";
+import { parseError } from "../helpers/kit/css-parse.js";
 import { expectInOrder } from "../helpers/kit/order.js";
 import { runPostcss } from "../helpers/engine/postcss.js";
 import { entry, testProject } from "../helpers/fs/test-project.js";
@@ -71,6 +72,25 @@ describe("PostCSS plugin — imports it does not consume", () => {
 			["@namespace", namespaceAt],
 			["the first rule", firstRule],
 		]);
+	});
+
+	it.each([
+		["@namespace", "@namespace svg url(http://s.example);"],
+		["@layer statement", "@layer late;"],
+	])("puts a font's own @import ahead of a %s that follows the entry's", async (_what, after) => {
+		// Either one ends the imports, so a browser drops the font's below it.
+		const { css } = await runPostcss(
+			`@layer reset;\n@import url("https://x.example/a.css");\n${after}\n${entry(`@font {\n\tsans: "Inter" from google;\n}\n.x {\n\t@apply font-sans;\n}\n`)}`,
+			{ cwd },
+		);
+		expectInOrder(css, [
+			"@layer reset;",
+			"https://x.example/a.css",
+			"fonts.googleapis.com",
+			after,
+			":root {",
+		]);
+		expect(parseError(css)).toBeNull();
 	});
 });
 

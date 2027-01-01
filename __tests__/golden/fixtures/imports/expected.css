@@ -1,3 +1,5 @@
+@import url("https://example.com/vendor.css");
+
 :root {
   --spacing: 0.25rem;
   --color-paper: light-dark(oklch(1 0 0), oklch(0 0 0));
@@ -204,7 +206,6 @@ html[data-appearance="light"] {
 	border-radius: var(--rounded-roof);
 }
 
-@import url("https://example.com/vendor.css");
 @media screen {
 
 

@@ -11,6 +11,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type BuildOptions, buildCSS } from "../../src/cli/build.js";
+import { optimizeCSS } from "../../src/cli/optimize.js";
 import { loadProjectAnalysis } from "../../src/cli/theme-read.js";
 import { readProjectEntry } from "../../src/compile/client-theme.js";
 import { diagnosticUrl } from "../../src/diagnostics.js";
@@ -19,6 +20,7 @@ import { nodeReading } from "../../src/project/node/project.js";
 import { captureCommands, optionsFor } from "../helpers/engine/cli.js";
 import { expectRules } from "../helpers/engine/compiled-css.js";
 import { codesOf, messagesOf, throwsDiagnostic, withCode } from "../helpers/kit/diagnostics.js";
+import { expectInOrder } from "../helpers/kit/order.js";
 import { consumer, dependency } from "../helpers/fs/package-layout.js";
 import { entry, testProject } from "../helpers/fs/test-project.js";
 
@@ -134,6 +136,27 @@ describe("buildCSS", () => {
 		const result = await build(root, { cssFile: "src/index.css" });
 		expectRules(result.css, ["flex", "p-4"]);
 		expect(result.cssFile).toBe(join(root, "src/index.css"));
+	});
+
+	it("keeps the entry's @imports above what it generates, so --minify can read them", async () => {
+		// The local import is inlined ahead of the remote one, which leaves that one
+		// below a rule: a browser drops it there, and `--minify` failed on it (RI-1626).
+		const root = testProject({
+			"src/App.tsx": '<div className="p-4" />',
+			"src/index.css": `@charset "utf-8";\n@layer reset;\n${entry('@import "./layout.css";\n@import url("https://x.example/a.css");\n.x { color: red; }\n')}`,
+			"src/layout.css": ".layout { display: grid; }\n",
+		});
+		const { css } = await build(root, { cssFile: "src/index.css", globs: ["src/**/*.tsx"] });
+		expectInOrder(css, [
+			"@charset",
+			"@layer reset;",
+			"@import",
+			":root {",
+			".p-4 {",
+			".layout {",
+			".x {",
+		]);
+		expect(optimizeCSS(css)).toContain('@import "https://x.example/a.css";');
 	});
 
 	it("reports a glob it will not scan", async () => {

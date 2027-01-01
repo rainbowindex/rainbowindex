@@ -8,12 +8,16 @@
  * way.
  */
 
-import { isCSSWhitespace, isQuoteCode, skipWhile } from "../chars.js";
+import { asciiLowercase, isCSSWhitespace, isQuoteCode, skipWhile } from "../chars.js";
+import { spliceSpans, type TextSpan } from "../text.js";
 import { trimCSSWhitespace } from "./whitespace.js";
 import { escapeEnd, unescapeIdent, unescapeString } from "./escape.js";
-import { atRules, isCSSAtRuleNamed } from "./at-rules.js";
-import { readString, STYLESHEET } from "./lexer.js";
+import { atRules, isCSSAtRuleNamed, statementAtRule } from "./at-rules.js";
+import { firstCode } from "./comments.js";
+import { preludeEnd, readString, STYLESHEET } from "./lexer.js";
 import { isCallTo } from "./calls.js";
+import { nameEnd } from "./names.js";
+import { blankBlocks } from "./top-level.js";
 
 /** The text read out of one target position, and where the reader stopped. */
 export interface ImportTargetRead {
@@ -143,4 +147,107 @@ const LEADING_STATEMENTS: ReadonlySet<string> = new Set([
  */
 export function isLeadingStatement(name: string, hasBlock: boolean): boolean {
 	return !hasBlock && LEADING_STATEMENTS.has(name);
+}
+
+/**
+ * How many of a stylesheet's leading statements, named in order and in lower
+ * case, an `@import` added to it goes after: as late as CSS still reads one. A
+ * `@namespace` ends the imports, and so does a `@layer` statement that follows
+ * one; a `@charset`, and a `@layer` ahead of the first, do not.
+ */
+export function importsEnd(names: readonly string[]): number {
+	let imported = false;
+	const end = names.findIndex((name) => {
+		if (name === "namespace" || (name === "layer" && imported)) return true;
+		imported ||= name === "import";
+		return false;
+	});
+	return end === -1 ? names.length : end;
+}
+
+/** A stylesheet taken apart where a tool writes rules of its own into it ({@link readLead}). */
+export interface StylesheetLead {
+	/** Its lead as far as CSS reads an `@import` ({@link importsEnd}), comments included, then every other `@import` it holds. */
+	readonly imports: string;
+	/** The rest of its lead: a `@namespace`, and what follows one. */
+	readonly statements: string;
+	/** Everything the lead stands above. */
+	readonly rest: string;
+}
+
+/**
+ * The statement whose at-rule name ends at `afterName`, with the `;` that ends it
+ * — added where the text ends first — and where it ends; null for a block, and
+ * for one that a `;` does not end, inside a `url(` or a comment that never
+ * closes: moved above other text, that one would take the text in with it.
+ */
+function movableStatement(
+	css: string,
+	start: number,
+	afterName: number,
+): { readonly text: string; readonly end: number } | null {
+	const statement = statementAtRule(css, afterName);
+	if (statement === null) return null;
+	const text = `${css.slice(start, statement.preludeEnd)};`;
+	if (preludeEnd(text, afterName - start, STYLESHEET) !== text.length - 1) return null;
+	return { text, end: statement.end };
+}
+
+/**
+ * `css` taken apart at its lead ({@link isLeadingStatement}), so rules written
+ * between the lead and the rest leave every `@import` where CSS reads it.
+ *
+ * An `@import` below the lead is moved up into it. Inlining the imports around
+ * one is what puts it there: `@import "./a.css"; @import url(…);` is a file's
+ * rules and then an import, which a browser drops. postcss-import, and Vite over
+ * a whole bundle, move one up the same way.
+ */
+export function readLead(css: string): StylesheetLead {
+	const names: string[] = [];
+	const texts: string[] = [];
+	let at = 0;
+	for (;;) {
+		const code = firstCode(css.slice(at));
+		if (code === -1 || css[at + code] !== "@") break;
+		const start = at + code;
+		const afterName = nameEnd(css, start + 1);
+		if (afterName === -1) break;
+		const name = asciiLowercase(css.slice(start + 1, afterName));
+		if (!isLeadingStatement(name, false)) break;
+		const statement = movableStatement(css, start, afterName);
+		if (statement === null) break;
+		names.push(name);
+		// The comments above a statement go where it goes.
+		texts.push(css.slice(at, start) + statement.text);
+		at = statement.end;
+	}
+
+	const below = css.slice(at);
+	const moved: string[] = [];
+	const cuts: TextSpan[] = [];
+	if (mayHoldImport(below)) {
+		atRules(
+			blankBlocks(below, STYLESHEET),
+			(name, start, afterName) => {
+				if (!isCSSAtRuleNamed(name, "import")) return undefined;
+				const statement = movableStatement(below, start, afterName);
+				if (statement === null) return undefined;
+				moved.push(statement.text);
+				// With its line break, so a statement on its own line leaves no blank one.
+				const end = statement.end + (below[statement.end] === "\n" ? 1 : 0);
+				cuts.push({ start, end, text: "" });
+				return statement.end;
+			},
+			STYLESHEET,
+		);
+	}
+
+	const split = importsEnd(names);
+	return {
+		imports: [trimCSSWhitespace(texts.slice(0, split).join("")), ...moved]
+			.filter((text) => text !== "")
+			.join("\n"),
+		statements: trimCSSWhitespace(texts.slice(split).join("")),
+		rest: names.length + cuts.length === 0 ? css : trimCSSWhitespace(spliceSpans(below, cuts)),
+	};
 }

@@ -21,6 +21,7 @@ import {
 	rootVariables,
 	rulesFor,
 } from "../helpers/engine/compiled-css.js";
+import { parseError } from "../helpers/kit/css-parse.js";
 import { codesOf, withCode } from "../helpers/kit/diagnostics.js";
 import { BRAND_COLOR } from "../helpers/fixtures/fixture-css.js";
 import { expectInOrder } from "../helpers/kit/order.js";
@@ -57,6 +58,26 @@ describe("renderStylesheet", () => {
 		expect(readRules(rendered.css).at(-1)?.selector).toBe(".hero");
 		expectInOrder(rendered.css, [".flex {", ".hero {"]);
 		expect(rulesFor(rendered.sections.join("\n"), "hero")).toEqual([]);
+	});
+
+	test("the project's leading statements stay above the generated sections", async () => {
+		// Below a rule a browser drops an `@import` and a `@namespace`, and below a
+		// `@namespace` it drops an `@import`, so the font's goes between the two.
+		const css = `@charset "utf-8";\n@layer reset;\n@import url("https://x.example/a.css");\n@namespace svg url(http://s.example);\n@font { sans: "Inter" from google; }\n.hero { color: red; }`;
+		const rendered = createEditorSession({ css }).render(["flex", "font-sans"]);
+		expectInOrder(rendered.css, [
+			"@charset",
+			"@layer reset;",
+			"https://x.example/a.css",
+			"fonts.googleapis.com",
+			"@namespace",
+			":root {",
+			".flex {",
+			".hero {",
+		]);
+		expect(parseError(rendered.css)).toBeNull();
+		expect(rendered.css).toBe((await compileStylesheet(css, ["flex", "font-sans"])).css);
+		expect(rendered.userCSS).toContain("@charset");
 	});
 
 	test("reports compile warnings with their codes", () => {

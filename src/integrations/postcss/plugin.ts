@@ -236,7 +236,12 @@ async function runPass(
 	const sheet = pass.sheet(tree.css, input.from);
 	const compiled: Compilation =
 		decision.kind === "referencing"
-			? compileReferencingStylesheet(sheet, pass.opened().project, pass.imports)
+			? compileReferencingStylesheet(
+					sheet,
+					pass.sheet(input.authored, input.from),
+					pass.opened().project,
+					pass.imports,
+				)
 			: await compileScannedProject({
 					sheet,
 					label: input.label,

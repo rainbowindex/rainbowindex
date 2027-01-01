@@ -88,7 +88,7 @@ Of those forms, 2 share the slash, and what follows it tells them apart: a numbe
 
 An explicit color, a pair or a keyword has no stops. Reference those bare: `bg-surface`.
 
-Every color token is written only when something the build writes reads it: a utility class, your own CSS, another token's value in any family, a `@keyframes` body or an `@register` initial value. Your own CSS includes its comments, so a `var(--color-brand-600)` in a comment keeps that stop. `--color-paper` and `--color-ink` are written on every build.
+Every color token is written only when something the build writes reads it: a utility class, your own CSS, another token's value in any family, a `@keyframes` body or an `@register` initial value. A `var()` in a comment isn't a read. To keep a stop that only a script reads, name a class that uses it: `@source inline("bg-brand-600");`. `--color-paper` and `--color-ink` are written on every build.
 
 ### The default palette and fixed names
 

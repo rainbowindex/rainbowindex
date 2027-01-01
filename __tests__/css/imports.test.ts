@@ -1,13 +1,16 @@
 /**
  * The `@import` prelude readers (src/css/imports.ts): the target an `@import`
- * or `@reference` names, quoted or as a `url()`, and what follows it.
+ * or `@reference` names, quoted or as a `url()`, and what follows it. Then a
+ * stylesheet's lead: what has to stay above rules a tool writes into it.
  */
 
 import { describe, expect, it } from "vitest";
 import {
+	importsEnd,
 	readImportPrelude,
 	readImportTarget,
 	readImportTargets,
+	readLead,
 	readURL,
 } from "../../src/css/imports.js";
 
@@ -101,5 +104,68 @@ describe("a url() with hex escapes in it", () => {
 		[String.raw`url(\31 23)`, "123", 11],
 	] as const)("%j names %j", (text, target, nextIndex) => {
 		expect(readURL(text, 0)).toEqual({ target, nextIndex });
+	});
+});
+
+describe("importsEnd", () => {
+	it.each([
+		[[], 0],
+		[["charset", "layer"], 2],
+		[["charset", "layer", "import", "import"], 4],
+		// CSS drops an `@import` below either of these.
+		[["import", "namespace"], 1],
+		[["import", "layer", "import"], 1],
+		[["namespace"], 0],
+	])("places an @import added to %j after %i of them", (names, end) => {
+		expect(importsEnd(names)).toBe(end);
+	});
+});
+
+describe("readLead", () => {
+	it("takes a stylesheet apart where an @import is last read", () => {
+		expect(
+			readLead(
+				'@charset "utf-8";\n@layer a, b;\n/* fonts */\n@import url(https://x.example/a.css);\n@namespace svg url(http://s.example);\n.x { color: red; }\n',
+			),
+		).toEqual({
+			imports:
+				'@charset "utf-8";\n@layer a, b;\n/* fonts */\n@import url(https://x.example/a.css);',
+			statements: "@namespace svg url(http://s.example);",
+			rest: ".x { color: red; }",
+		});
+	});
+
+	it("moves an @import below a rule up into the lead", () => {
+		// What inlining `@import "./a.css"; @import url(…);` leaves.
+		expect(readLead(".a { color: red; }\n@import url(b.css) screen;\n.b { color: blue; }")).toEqual(
+			{
+				imports: "@import url(b.css) screen;",
+				statements: "",
+				rest: ".a { color: red; }\n.b { color: blue; }",
+			},
+		);
+	});
+
+	it("leaves a stylesheet with no lead as it was written", () => {
+		const css = "\n\n.a { color: red; }\n";
+		expect(readLead(css)).toEqual({ imports: "", statements: "", rest: css });
+	});
+
+	it("reads no @import in a comment, a string or a block", () => {
+		const css =
+			'.a { content: "@import x;"; }\n/* @import "b.css"; */\n@media print { @import "c.css"; }';
+		expect(readLead(css)).toEqual({ imports: "", statements: "", rest: css });
+	});
+
+	it("ends the lead at a @layer block, which is a rule", () => {
+		const css = "@layer base { a { color: red; } }";
+		expect(readLead(css)).toEqual({ imports: "", statements: "", rest: css });
+	});
+
+	it("ends a statement the text ends in, and leaves one that never closes", () => {
+		expect(readLead('@import "a.css"').imports).toBe('@import "a.css";');
+		// Above other text, an open `url(` would take that text in with it.
+		const open = "@import url(a.css";
+		expect(readLead(open)).toEqual({ imports: "", statements: "", rest: open });
 	});
 });

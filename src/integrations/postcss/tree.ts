@@ -12,7 +12,7 @@
  */
 
 import postcss, { type AtRule, type ChildNode, type Root } from "postcss";
-import { isLeadingStatement, readImportPrelude } from "../../css/imports.js";
+import { importsEnd, isLeadingStatement, readImportPrelude } from "../../css/imports.js";
 import { atRules, isCSSAtRuleNamed } from "../../css/at-rules.js";
 import { asciiLowercase } from "../../chars.js";
 import { STYLESHEET } from "../../css/lexer.js";
@@ -181,17 +181,46 @@ export function inlinedTreeOf(root: Root, input: Input, imports: ImportResolver)
 }
 
 /**
- * Move every node of `generated` to the front of `root`, after its preamble, in
- * one splice.
+ * Move every node of `generated` to the front of `root`, after its preamble. The
+ * `@import`s it opens with — a font's — go after the project's own instead,
+ * where CSS still reads one ({@link importsEnd}): below a `@namespace` of the
+ * preamble, or below a `@layer` statement that follows an import, a browser
+ * drops them. `printed` (compile/render.ts) writes the text surfaces' output in
+ * the same order.
+ */
+export function prependGenerated(root: Root, generated: Root): void {
+	const nodes = generated.nodes;
+	// `generated` is discarded by every caller, so it is emptied wholesale rather
+	// than a node at a time ({@link spliceNodes}).
+	generated.nodes = [];
+	const rules = nodes.findIndex((node) => node.type !== "atrule" || !isImport(node));
+	const imports = nodes.slice(0, rules === -1 ? nodes.length : rules);
+
+	// After the last statement of the preamble. With none the generated rules
+	// lead the file.
+	const { statements, end } = preamble(root);
+	const above = importsEnd(statements.map(({ name }) => asciiLowercase(name)));
+	const importsAt = above === 0 ? 0 : root.nodes.indexOf(statements[above - 1]) + 1;
+	if (importsAt === end) {
+		spliceNodes(root, nodes, end);
+		return;
+	}
+	// The later place first, so the earlier one's index still holds.
+	spliceNodes(root, nodes.slice(imports.length), end);
+	spliceNodes(root, imports, importsAt);
+}
+
+/**
+ * Put `nodes`, whose own parent has let go of them, into `root` at `at`, in one
+ * splice.
  *
- * `root.prepend(generated.nodes)` is quadratic twice over, and the generated
- * stylesheet is the large side of this operation — tens of thousands of
- * top-level rules against a few hundred user ones. PostCSS `unshift`s each
- * node into a growing array, and `normalize` detaches each one from
- * `generated` with an `indexOf` + `splice`. Both are O(n) per node.
+ * `root.prepend(nodes)` is quadratic twice over, and the generated stylesheet is
+ * the large side of this operation — tens of thousands of top-level rules
+ * against a few hundred user ones. PostCSS `unshift`s each node into a growing
+ * array, and `normalize` detaches each one from its parent with an `indexOf` +
+ * `splice`. Both are O(n) per node.
  *
- * Neither is work this call needs. `generated` is discarded on the next line,
- * so it can be emptied wholesale rather than a node at a time, and the final
+ * Neither is work this call needs: the nodes are detached already, and the final
  * order is known up front rather than reached by n insertions.
  *
  * The output is byte-identical, which takes one non-obvious step: `Root`
@@ -207,14 +236,8 @@ export function inlinedTreeOf(root: Root, input: Input, imports: ImportResolver)
  * before the visitors, because it marks nothing dirty. The plugin calls it in
  * `Once`, which PostCSS runs ahead of both.
  */
-export function prependGenerated(root: Root, generated: Root): void {
-	const nodes = generated.nodes;
+function spliceNodes(root: Root, nodes: ChildNode[], at: number): void {
 	if (nodes.length === 0) return;
-
-	// After the last statement of the preamble. With none the generated rules
-	// lead the file.
-	const at = preamble(root).end;
-
 	const first = root.first;
 	if (at > 0) {
 		// Its own line, after the last import of the preamble.
@@ -224,7 +247,6 @@ export function prependGenerated(root: Root, generated: Root): void {
 		else delete first.raws.before;
 	}
 
-	generated.nodes = [];
 	for (const node of nodes) node.parent = root;
 	root.nodes = root.nodes.slice(0, at).concat(nodes, root.nodes.slice(at));
 }

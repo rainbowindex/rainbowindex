@@ -25,6 +25,7 @@
  * `[data-theme]` overrides, rule ordering — is the production path.
  */
 
+import { readLead } from "../css/imports.js";
 import { compileCSSFunctions } from "../theme/tokens/functions.js";
 import type { Diagnostic } from "../diagnostics.js";
 import { type CompileInput, compileClasses } from "../engine/index.js";
@@ -46,8 +47,9 @@ export interface RenderInput extends CompileInput {
 	 * The project's own CSS, with RI directives already removed (the entry's
 	 * `stripRIDirectives` does that). Its CSS functions are compiled, it is
 	 * read for `var(--color-…)` and friends before assembly, so a token only
-	 * the user's CSS names survives pruning, and it is appended to the output
-	 * after the generated sections — the same order a real build emits.
+	 * the user's CSS names survives pruning, and it is written after the
+	 * generated sections but for its lead, which goes above them
+	 * ({@link printed}) — the same order a real build emits.
 	 */
 	readonly userCSS: string;
 	/**
@@ -82,7 +84,7 @@ export type RenderStylesheetOptions = {
 
 /** A rendered stylesheet as a build emits it: what every public result of a render carries. */
 export interface PrintedStylesheet {
-	/** The generated sections and `userCSS`, joined as a build would emit them. */
+	/** The generated sections and `userCSS`, joined as a build would emit them: {@link printed}. */
 	css: string;
 	/** Generated output only, in canonical section order. */
 	sections: string[];
@@ -139,12 +141,26 @@ export interface Rendered {
 	readonly classNames: ReadonlySet<string>;
 }
 
-/** `rendered` as a build emits it: the sections' texts, then the user CSS, a blank line apart. */
+/**
+ * `rendered` as a build emits it, a blank line apart: the sections, then the
+ * user CSS, but for what CSS reads only ahead of every rule. The user CSS's
+ * lead — its `@charset`, its `@import`s, a `@layer` order, a `@namespace` — goes
+ * above the sections, as the PostCSS plugin leaves it (`prependGenerated`,
+ * integrations/postcss/tree.ts), and the fonts' own `@import`s right after the
+ * project's: below a rule or a `@namespace`, a browser drops an `@import`.
+ */
 export function printed({ sections, userCSS }: Rendered): PrintedStylesheet {
-	const texts = sectionTexts(sections);
+	const lead = readLead(userCSS);
+	const css = [
+		lead.imports,
+		...sectionTexts(sections.filter(({ kind }) => kind === "imports")),
+		lead.statements,
+		...sectionTexts(sections.filter(({ kind }) => kind !== "imports")),
+		lead.rest,
+	];
 	return {
-		css: userCSS ? [...texts, userCSS].join("\n\n") : texts.join("\n\n"),
-		sections: texts,
+		css: css.filter((text) => text !== "").join("\n\n"),
+		sections: sectionTexts(sections),
 		userCSS,
 	};
 }

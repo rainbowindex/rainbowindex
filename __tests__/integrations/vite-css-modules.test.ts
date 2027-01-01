@@ -222,6 +222,37 @@ describeBuilt("vite build — a stylesheet is judged by its own source", { timeo
 		expectOneEntry(css);
 	});
 
+	it("declares what its rules read of the baseline when the entry is only inlined into it", async () => {
+		// The app links one stylesheet, which imports the entry and is not one. Vite
+		// has inlined the entry into it, so no `:root` in the bundle declares the
+		// spacing and the poles its rules read, and each read nothing.
+		const files = {
+			"src/styles.css": BRAND_SPACING,
+			"src/app/page.css":
+				'@import "../styles.css";\n.page {\n\t@apply p-4;\n\tcolor: var(--color-ink);\n}\n',
+		};
+		const only = await viteBuild(
+			linkedViteApp({ ...files, "src/main.ts": 'import "./app/page.css";\n' }),
+		);
+		expect(compiledAs(only.css)).toBe("referencing");
+		expect(tokenLayer(only.css)).toEqual([
+			"--spacing: 0.5rem;",
+			expect.stringMatching(/^--color-ink: /),
+		]);
+
+		// Linked too, the entry declares them, and the page's copy loses to it.
+		const both = await viteBuild(
+			linkedViteApp({
+				...files,
+				"src/main.ts": 'import "./styles.css";\nimport "./app/page.css";\n',
+			}),
+		);
+		expect(compiledAs(both.css)).toBe("entry");
+		expect(preflightsIn(both.css)).toBe(1);
+		expect(declared(both.css, "spacing")).toEqual(["0.5rem", "0.5rem"]);
+		expect(tokenLayersIn(both.css)).toBe(1);
+	});
+
 	/**
 	 * The same components with the spellings Vite projects write: an alias for
 	 * `src`, and a path from the root. Judged by a source the Node resolver could

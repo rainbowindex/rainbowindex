@@ -43,7 +43,7 @@ Result:
 
 | Field | Type | What it holds |
 | --- | --- | --- |
-| `css` | `string` | The whole stylesheet: `sections`, then `userCSS`. |
+| `css` | `string` | The whole stylesheet: `sections`, then `userCSS`. The `@charset`, `@import`, `@layer` and `@namespace` statements `userCSS` opens with go above both, because a browser drops an `@import` below a rule. |
 | `sections` | `string[]` | The generated output only. |
 | `userCSS` | `string` | Your own CSS, with the directives stripped and the CSS functions compiled. |
 | `classNames` | `string[]` | The classes the compile was handed, plus the ones your own `@apply` names. Stray words from a scan stay here and compile to nothing. |

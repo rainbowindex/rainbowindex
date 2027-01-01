@@ -48,15 +48,22 @@ export interface ReferencingCompilation extends StylesheetCompilation {
 /**
  * Compile `sheet` — a stylesheet of `project` that is not its entry (its
  * `isEntry` is the question) — against the theme it names, read through
- * `imports`, the resolver of the pass it is compiled in. Synchronous: every
- * read it makes is, and the project already holds the entry.
+ * `imports`, the resolver of the pass it is compiled in. `authored` is the file's
+ * own source, before a bundler inlined its imports: `sheet` itself where none did.
+ * Synchronous: every read it makes is, and the project already holds the entry.
  */
 export function compileReferencingStylesheet(
 	sheet: Stylesheet,
+	authored: Stylesheet,
 	project: Project,
 	imports: ImportResolver,
 ): ReferencingCompilation {
-	const { theme, files, problems, themeRead, entry } = referencedTheme(sheet, project, imports);
+	const { theme, files, problems, themeRead, carried, entry } = referencedTheme(
+		sheet,
+		authored,
+		project,
+		imports,
+	);
 	// The file's own `ri-disable` comments are the whole suppression surface here:
 	// a `ri-disable-next-line` guards a directive, and this stylesheet declares
 	// none. What reading them raises is said first, under the suppression it read,
@@ -70,6 +77,6 @@ export function compileReferencingStylesheet(
 		theme,
 		sink,
 		imports: files,
-		tokens: (css) => generateReferencedTokens(theme, css, sink, { themeRead, entry }),
+		tokens: (css) => generateReferencedTokens(theme, css, sink, { themeRead, carried, entry }),
 	};
 }

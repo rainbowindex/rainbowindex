@@ -217,7 +217,7 @@ Result:
 
 | Field | What it holds |
 | --- | --- |
-| `css` | `sections` plus `userCSS`, joined the way a build emits it. |
+| `css` | `sections` plus `userCSS`, joined the way a build emits it: the statements `userCSS` opens with, such as an `@import`, go above the sections. |
 | `sections` | The generated output, in canonical order. |
 | `userCSS` | `userCSS` after its CSS functions were compiled, or `""`. |
 | `diagnostics` | One list: the diagnostics of the CSS functions in `userCSS`, then assembly's, then the compile's, each said once and held to the build's budget (`RI-1013` past it). A caller with a sink of its own reports them through it and the order survives. |

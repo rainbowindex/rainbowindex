@@ -31,7 +31,7 @@ When you set `sources`, or when the CSS contains a positive `@source` glob, the 
 4. It removes the directive at-rules and the Rainbow Index imports from your CSS. A directive nested inside `@media`, `@supports` or `@layer` is removed too, after it's read: the theme is resolved once, at build time, so the wrapper decides nothing and the directive warns `[RI-1036]`. The wrapper stays, with whatever else it holds. Your other CSS stays.
 5. It expands `@apply` (see [below](#apply-expansion)).
 6. It resolves Rainbow Index CSS functions in the declaration values and at-rule preludes of your CSS. Generated CSS (custom utilities, arbitrary values, theme values) arrives with its functions already resolved, on every surface.
-7. It puts the generated CSS sections before your CSS.
+7. It puts the generated CSS sections before your CSS, after the `@charset`, `@import`, `@layer` and `@namespace` statements your CSS opens with. The `@import` a Google font needs goes right after yours, where a browser still reads it.
 8. Warnings surface through `result.warn`, deduplicated, with a limit of 200 per compile.
 
 An unexpected error is rethrown as `[RI-0001]` with the file, line and column, plus a hint about the probable cause.
@@ -89,7 +89,7 @@ A CSS module, such as `Button.module.css` imported from a component, reaches Pos
 - It emits its own rules and [the tokens those rules read](#the-tokens-such-a-file-reads), and nothing else: no utilities, no preflight, no base. Those belong to the entry, since a second copy of them landing after the entry's would override your tokens with the defaults.
 - No source files are scanned for it. What it emits depends on the classes it applies, not on the classes your app uses.
 
-The cost is that the bundle has to carry the entry, which is what an `@import` of it does: the `@import` is left in this file's output and your bundler resolves the compiled entry through it. Under Vite it's already inlined when this plugin runs, so nothing carries it. Link the entry from your app there, as in [vite-plugin.md](vite-plugin.md#link-your-entry-from-your-app).
+The cost is that the bundle has to carry the entry, which is what an `@import` of it does: the `@import` is left in this file's output and your bundler resolves the compiled entry through it. Under Vite it's already inlined when this plugin runs, so nothing carries the preflight and the utilities. Link the entry from your app there, as in [vite-plugin.md](vite-plugin.md#link-your-entry-from-your-app).
 
 ### How the plugin finds the theme
 
@@ -137,7 +137,7 @@ Every pipeline gives a file the same kind. Vite splices the `@import` into the c
 
 The text Vite hands over is judged only when the file's own source reaches nothing of Rainbow Index's: an import only another Vite plugin's own `resolveId` can resolve, or, with this plugin registered in a `postcss.config.*` of your own, an alias declared only in `vite.config`, which that registration can't read. A component that imports the entry that way compiles as a second entry. Declare the alias where that registration reads it (`rainbowindex.json` `aliases`, or tsconfig `paths`: see [Aliases](#aliases)), or import by a relative path or from the root.
 
-What the bundle holds isn't the same, because under Vite the `@import` this plugin would have left in place is gone before it runs. An app that links the entry, as in `import "./styles/app.css"` beside the component, which is what `rainbowindex init` writes, gets one preflight and one `:root`. An app that links only the component gets that component's rules and no theme at all, with no warning. [vite-plugin.md](vite-plugin.md#link-your-entry-from-your-app) has that shape, and the byte cost of the other one.
+What the bundle holds isn't the same, because under Vite the `@import` this plugin would have left in place is gone before it runs. An app that links the entry, as in `import "./styles/app.css"` beside the component, which is what `rainbowindex init` writes, gets one preflight and one `:root`. An app that links only the component gets that component's rules and the tokens they read, but no preflight and no utilities, with no warning. [vite-plugin.md](vite-plugin.md#link-your-entry-from-your-app) has that shape, and the byte cost of the other one.
 
 ### `@reference`
 
@@ -187,7 +187,8 @@ The entry's `:root` carries the tokens its own compile used, so a palette stop o
 ```
 
 - The values come from your theme, the same ones the entry would have written.
-- It declares only the tokens the file's own rules read, whether an `@apply` wrote them or you did. What the entry declares for every project whatever it uses (`--spacing`, the radii, `--color-paper`, `--color-ink`, the `@fluid` bounds) isn't repeated, because the entry's `:root` carries it. With no entry found (`[RI-1615]`) nothing carries it, so the file declares that baseline too, at the built-in defaults its `@apply` was expanded with.
+- It declares only the tokens the file's own rules read, whether an `@apply` wrote them or you did. What the entry declares for every project whatever it uses (`--spacing`, the radii, `--color-paper`, `--color-ink`, the `@fluid` bounds) isn't repeated, because the entry's `:root` carries it. A radius that isn't in the entry, from the theme `@reference` names or from the file's own `@rounded`, is declared like any other token the rules read.
+- Where no entry carries that baseline, the file declares it. With no entry found (`[RI-1615]`), that's all of it, at the built-in defaults its `@apply` was expanded with. With the entry spliced into the file, [as Vite does](#under-vite), it's what the file's rules read of it, at your theme's values.
 - `:where(:root)` has no specificity, so every one of these declarations loses: to the entry's `:root`, to a `[data-theme]` override, to your own `html { … }` and to the copy another module emitted. It can only fill a hole.
 - A token both the entry and a module use is declared twice, because a module can't know which tokens the entry already declared without scanning your sources. The value is the same and the entry's copy wins, as long as `@reference` names the stylesheet your bundle's entry compiled. Name a different theme and the file's rules resolve against what `@reference` names, while the page renders what the entry declared. `[RI-1618]` reports each token where they disagree.
 - With `@cascade`, the block goes in the same layer as the entry's `:root`, under the same layer statement, so a module landing first in the bundle can't reorder your layers.

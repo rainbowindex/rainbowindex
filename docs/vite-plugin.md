@@ -113,7 +113,7 @@ export default defineConfig({ plugins: [rainbowindex()] });
 
 ### Link your entry from your app
 
-Link your entry from your app, not only from a component that `@import`s it. Vite splices an `@import` into the importing file before the plugin sees it, so the entry is never a module of its own here. An app whose JavaScript imports only `components/card.css` gets that component's rules and nothing else: no preflight, no `:root`, no utility layer and no warning. Every other pipeline is safe in that shape, because the component's `@import` survives into its output and the bundler resolves the compiled entry through it.
+Link your entry from your app, not only from a component that `@import`s it. Vite splices an `@import` into the importing file before the plugin sees it, so the entry is never a module of its own here. An app whose JavaScript imports only `components/card.css` gets that component's rules and the tokens they read, and nothing else: no preflight, no utility layer and no warning. Every other pipeline is safe in that shape, because the component's `@import` survives into its output and the bundler resolves the compiled entry through it.
 
 Import the entry from your app (`import "./styles/app.css"`), which is what a `rainbowindex init` project does, and the component can keep its `@import` or use `@reference`.
 

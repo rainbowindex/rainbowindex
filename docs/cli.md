@@ -372,6 +372,8 @@ An `@import` naming a local file or a package stylesheet is read for its directi
 
 **The CLI emits what it reads.** It runs no PostCSS, so an inlined file's own CSS is written into the output once, in import order, inside the at-rule its condition spells when it has one, and the `@import` at-rule is gone. Every subcommand that reads the CSS entry sees the same imported directives.
 
+An `@import` it leaves for the browser stays above everything the build generates, with the `@charset`, `@layer` and `@namespace` statements your stylesheet opens with. One that inlining would leave below a rule is moved up too, because a browser drops it there.
+
 A condition on the import doesn't stop it being read. `@import "./theme.css" layer(theme);`, `… screen;` and `… supports(display: grid);` are inlined inside the at-rules the condition spells, the way postcss-import and Vite inline them: `@media` outside, then `@supports`, then `@layer`. The file's rules stay inside that wrapper. Its directives apply to the whole theme, because a directive has no conditional form, and each one warns `[RI-1036]`. To silence it, import the file without the condition.
 
 A resource query or a fragment names the file without it: `@import "./tokens.css?v=2";` and `@import "./tokens.css#x";` read `./tokens.css`, as webpack and Vite resolve them. The same holds for `@reference`.

@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.2] - 2026-12-20
+
+### Fixed
+
+- **`rainbowindex build`, `compileProject()` and the editor's `render()` keep your `@import`s above what they generate.** An `@import url(…)`, and the `@charset`, `@layer` and `@namespace` statements a stylesheet opens with, came out below the generated rules, where a browser drops an `@import` without a word and `--minify` stopped with `RI-1626`. An `@import` that inlining a local one left below a rule is moved up too. The `sections` and `userCSS` fields are unchanged.
+- **The PostCSS plugin puts a Google font's `@import` where a browser reads it** when your stylesheet has a `@namespace`, or a `@layer` statement after its own `@import`s. It went below them, and the font never loaded.
+- **Under Vite, a stylesheet that imports your entry declares every token its rules read.** In an app that links only that stylesheet, `--spacing`, `--color-paper`, `--color-ink`, the radii and the `@fluid` bounds were declared nowhere, so `p-4` and `var(--color-paper)` resolved to nothing. Preflight and the utilities still need the entry linked: see [Link your entry from your app](https://github.com/rainbowindex/rainbowindex/blob/main/docs/vite-plugin.md#link-your-entry-from-your-app).
+- **A stylesheet that only applies classes declares a radius its entry doesn't have**, one from the theme its `@reference` names or from its own `@rounded`.
+- **docs/theming.md no longer says a `var()` in a comment keeps a color stop.** It never did. `@source inline("bg-brand-600")` keeps one that only a script reads.
+
 ## [1.1.1] - 2026-12-20
 
 ### Fixed

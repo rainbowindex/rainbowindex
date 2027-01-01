@@ -4,6 +4,8 @@
  */
 
 import { diagnostic } from "../diagnostics.js";
+import { withoutComments } from "../css/comments.js";
+import { STYLESHEET } from "../css/lexer.js";
 import { compileCSSFunctions } from "../theme/tokens/functions.js";
 import { printTokenBlock, printTokenDeclaration, type TokenDeclaration } from "../css/print.js";
 import type { ResolvedTheme } from "../theme/resolved-theme.js";
@@ -21,10 +23,15 @@ import { closeDemand, tokenDeclarations } from "./token-layer.js";
 /** What {@link generateReferencedTokens} needs beyond the theme and the text. */
 interface ReferencedTokenOptions {
 	/**
-	 * Whether a theme stylesheet was read, so an entry declares what it writes for
-	 * every project whatever it uses, and this leaves that out.
+	 * Whether a theme stylesheet was read. Without one this writes the whole
+	 * baseline, the tokens an entry declares for every project whatever it uses.
 	 */
 	readonly themeRead: boolean;
+	/**
+	 * The theme of the entry the bundle carries, whose `:root` declares its
+	 * baseline, so this leaves that out; null when nothing carries one.
+	 */
+	readonly carried: ResolvedTheme | null;
 	/** The entry RI-1618 compares with, when the file named another stylesheet. */
 	readonly entry: ReferencedEntry | null;
 }
@@ -40,12 +47,23 @@ function declarationsUnder(
 	);
 }
 
-/** Whether `css` reads any of the variables `names`. */
-function readsAny(css: string, names: ReadonlyMap<string, string>): boolean {
-	for (const [, name] of css.matchAll(VARIABLE_REF_RE)) {
-		if (names.has(`--${name}`)) return true;
+/** The names of the variables `theme`'s entry declares whatever it uses, rendered rather than listed. */
+function baselineOf(theme: ResolvedTheme): ReadonlySet<string> {
+	return new Set(tokenDeclarations(theme, createTokenUsage()).map(([name]) => name));
+}
+
+/** Add every variable `css` reads to `names`, and say whether that added any. */
+function recordVariables(css: string, names: Set<string>): boolean {
+	const before = names.size;
+	for (const [, name] of withoutComments(css, STYLESHEET).matchAll(VARIABLE_REF_RE)) {
+		names.add(`--${name}`);
 	}
-	return false;
+	return names.size > before;
+}
+
+/** `declarations` as text, one to a line. */
+function printDeclarations(declarations: readonly TokenDeclaration[]): string {
+	return declarations.map(printTokenDeclaration).join("\n");
 }
 
 /**
@@ -59,7 +77,10 @@ function readsAny(css: string, names: ReadonlyMap<string, string>): boolean {
  * ({@link closeDemand}), minus the ones the entry writes for every project
  * whatever it uses: `--spacing`, the `@fluid` bounds, the radii, the semantic
  * colours. That baseline is rendered rather than listed, so a family that stops
- * being demand-gated leaves this layer on its own.
+ * being demand-gated leaves this layer on its own. It is the baseline of the
+ * entry the bundle carries (`carried`), not of the theme this file expands
+ * against: a radius only a `@reference`d theme names, or one this file adds, is in
+ * no entry's `:root`, so it is written here when the file reads it.
  *
  * `:where(:root)`, not `:root`, and inside the theme's own layer when it has one:
  * a referencing compile cannot know which tokens the entry already declared,
@@ -69,7 +90,10 @@ function readsAny(css: string, names: ReadonlyMap<string, string>): boolean {
  *
  * With no theme stylesheet read, nothing in the bundle declares the baseline
  * either, and subtracting it would leave the file's rules reading `--spacing`
- * from nowhere, so this emits the whole demand.
+ * from nowhere, so this emits the whole demand. A file a bundler inlined the entry
+ * into may be the only copy of it an app links, and cannot tell, so it writes what
+ * its rules read of the baseline: a duplicate that loses where the entry is linked
+ * too.
  *
  * `report` is where the CSS functions' problems and RI-1618 go.
  */
@@ -77,24 +101,33 @@ export function generateReferencedTokens(
 	theme: ResolvedTheme,
 	css: string,
 	report: Report,
-	{ themeRead, entry }: ReferencedTokenOptions,
+	{ themeRead, carried, entry }: ReferencedTokenOptions,
 ): string | null {
 	const demand = createTokenUsage();
 	// `--spacing` and the poles belong to no family, so `recordTokenReferences`
-	// does not see them, and with no theme read they are what has to be emitted.
+	// does not see them, and with no entry carried they are what has to be emitted.
 	const demanded = recordTokenReferences(css, demand);
-	if (!demanded && themeRead) return null;
-	// The baseline's function problems are the entry's to report: repeating them
-	// would multiply one problem by the number of stylesheets in the project.
-	const baseline = new Map(declarationsUnder(theme, createTokenUsage(), DISCARD));
-	if (!demanded && !readsAny(css, baseline)) return null;
+	if (!demanded && carried === theme) return null;
+	const baseline = baselineOf(theme);
+	const variables = new Set<string>();
+	recordVariables(css, variables);
+	if (!demanded && ![...baseline].some((name) => variables.has(name))) return null;
+	const elsewhere = carried === null ? new Set<string>() : baselineOf(carried);
 	const missing = closeDemand(
 		demand,
-		(read) =>
-			declarationsUnder(theme, read, report).filter(
-				([name, value]) => !themeRead || baseline.get(name) !== value,
-			),
-		(written) => written.map(printTokenDeclaration).join("\n"),
+		(read) => {
+			const declared = declarationsUnder(theme, read, report);
+			if (!themeRead) return declared;
+			for (;;) {
+				const written = declared.filter(
+					([name]) => !baseline.has(name) || (variables.has(name) && !elsewhere.has(name)),
+				);
+				// A value can read the baseline too, one radius another's, and no
+				// family's demand records that.
+				if (!recordVariables(printDeclarations(written), variables)) return written;
+			}
+		},
+		printDeclarations,
 	);
 	if (missing.length === 0) return null;
 	warnReferencedThemeConflicts(missing, demand, entry, report);

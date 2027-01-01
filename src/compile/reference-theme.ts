@@ -128,12 +128,36 @@ export interface ReferencedTheme {
 	 * have to.
 	 */
 	readonly themeRead: boolean;
+	/**
+	 * The theme of the entry the bundle carries beside this file, which declares
+	 * what an entry writes for every project: the project's own, or, where the
+	 * lookup found none, the one `@reference` names. Null when nothing carries one:
+	 * no theme stylesheet was read, or the entry was inlined into this file
+	 * ({@link entryInlined}).
+	 */
+	readonly carried: ResolvedTheme | null;
 	/** The project's entry, when the file named a different stylesheet. */
 	readonly entry: ReferencedEntry | null;
 }
 
 /**
- * The theme of `sheet`. Its own `@import`s are reported here because nothing else
+ * Whether the entry's text is inside `sheet` instead of beside it: the file as
+ * its author wrote it, `authored`, imports the entry, and the text in hand does
+ * not any more. Vite inlines every `@import` before the plugin runs, so the
+ * at-rule a bundler would have resolved the compiled entry through is gone, and
+ * an app that links only this file has no entry in its bundle.
+ */
+function entryInlined(sheet: Stylesheet, authored: Stylesheet, { lookup }: Project): boolean {
+	const entry = entrySheetOf(lookup);
+	if (entry === null || sheet.text === authored.text) return false;
+	return (
+		authored.relation.imported.includes(entry.path) && !sheet.relation.imported.includes(entry.path)
+	);
+}
+
+/**
+ * The theme of `sheet`, whose source before any bundler inlined into it is
+ * `authored`. Its own `@import`s are reported here because nothing else
  * reads them: a referencing stylesheet's theme comes from somewhere else, and an
  * `@import` left in place is why this file turned out to be a referencing one.
  *
@@ -146,17 +170,23 @@ export interface ReferencedTheme {
  */
 export function referencedTheme(
 	sheet: Stylesheet,
+	authored: Stylesheet,
 	project: Project,
 	imports: ImportResolver,
 ): ReferencedTheme {
 	const source = themeSourceOf(sheet, project, imports);
 	const texts = hasEntryActivation(sheet.text) ? [...source.texts, sheet.text] : source.texts;
+	const entry =
+		source.lastNamed === null ? null : otherEntry(source.files, source.lastNamed, project);
+	const themeRead = source.texts.length > 0;
+	const carries = themeRead && !entryInlined(sheet, authored, project);
 	return {
 		theme: referencedThemeOf(texts.join("\n")),
 		files: source.files,
 		problems: [...sheet.inlined.diagnostics, ...source.problems],
-		themeRead: source.texts.length > 0,
-		entry: source.lastNamed === null ? null : otherEntry(source.files, source.lastNamed, project),
+		themeRead,
+		carried: carries ? (entry?.theme ?? referencedThemeOf(source.texts.join("\n"))) : null,
+		entry,
 	};
 }
 

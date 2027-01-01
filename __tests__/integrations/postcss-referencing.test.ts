@@ -245,6 +245,24 @@ describe("PostCSS plugin — the tokens a referencing stylesheet reads", () => {
 		expect(css).not.toContain("--color-ink:");
 	});
 
+	it("declares a radius no entry's `:root` holds: a `@reference`d theme's, or its own", async () => {
+		// The baseline it leaves out is the one the bundle's entry writes, and these
+		// two radii are only in another theme's.
+		const dir = testProject({
+			"src/styles.css": THEME,
+			"design/tokens.css": entry("@rounded {\n\tpill: 3rem;\n\tunread: 4rem;\n}\n"),
+		});
+		const asModule = moduleIn(dir);
+		const named = await asModule(
+			'@reference "../design/tokens.css";\n.btn {\n\t@apply p-4;\n\tborder-radius: var(--rounded-pill);\n}\n',
+		);
+		expect(tokenLayer(named.css)).toEqual(["--rounded-pill: 3rem;"]);
+		const own = await asModule(
+			'@reference "./styles.css";\n@rounded {\n\tchip: 3px;\n}\n.btn {\n\t@apply p-4;\n\tborder-radius: var(--rounded-chip);\n}\n',
+		);
+		expect(tokenLayer(own.css)).toEqual(["--rounded-chip: 3px;"]);
+	});
+
 	it("emits nothing at all for a file that reads no token", async () => {
 		const { css } = await asModule(".btn {\n\t@apply flex;\n}\n");
 		expect(css.trim()).toBe(".btn {\n\tdisplay: flex;\n}");
